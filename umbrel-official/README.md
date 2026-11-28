@@ -3,7 +3,7 @@
 `standby/` at the top of this repository is the one Umbrel package for both
 stores: this repository's community store installs it from there, and the
 official store ([getumbrel/umbrel-apps](https://github.com/getumbrel/umbrel-apps))
-gets a copy of the same folder. It follows the official store's rules:
+gets a copy of the same package. It follows the official store's rules:
 fields in its order, `storage: dataRoot: data`, category `bitcoin`, port
 3102 (3100 is taken there), the data folders committed
 (`data/checkin/.gitkeep`) instead of a hook, and both images pinned to the
@@ -20,8 +20,12 @@ This folder holds what goes with the pull request: `icon.png`, a plain
 
 ## First submission
 
-1. Fork `getumbrel/umbrel-apps` and copy this repository's `standby/` into
-   it as `standby/` (once main has the digest pin for the release).
+1. Fork `getumbrel/umbrel-apps` and copy the three packaging files into
+   it as `standby/`: `standby/umbrel-app.yml`,
+   `standby/docker-compose.yml`, `standby/data/checkin/.gitkeep` (once
+   main has the digest pin for the release). The official store takes
+   only the packaging — the app source stays in this repository and
+   ships inside the pinned image, so do not copy the rest of `standby/`.
 2. For a new app, Umbrel's guidance also asks for, in the fork's copy:
    `icon:` removed (they host it), `gallery: []` and `releaseNotes: ""`
    (they fill them). The linter accepts ours, so this is only if the
@@ -32,17 +36,28 @@ This folder holds what goes with the pull request: `icon.png`, a plain
    `submission` it reports 0 errors and two warnings, both answered below
    (each service sets `security_opt`). It also checks ports: if 3102 or
    3101 has been taken since, change them here, in `standby/`.
-4. Test on an Umbrel (a plain `docker compose up` does not count): install
-   from the fork, open Standby from the dashboard (port 3102), log in with
-   the shown password, finish setup, add a transaction, check in from
-   another device on port 3101; restart the app and check everything is
-   kept.
+4. Test on an Umbrel (a plain `docker compose up` does not count). The
+   fork is a copy of the official store, not a community store: it has
+   no `umbrel-app-store.yml`, so it cannot be added as one, and the app
+   id is already registered on any device with Standby installed — a
+   fresh install from the fork is not possible there. What can be
+   verified before the PR: the linter (step 3), plus the fact that
+   byte-identical packaging is already installed and running through
+   Umbrel on a real device (the community-store install). Optionally,
+   sync the package into the device's local official-store mirror and
+   confirm Umbrel's registry reads it. State honestly in the PR notes
+   what was and was not tested; do not present linting or a raw compose
+   run as Umbrel verification. On a device without Standby, the full
+   check is: install from the fork, open Standby from the dashboard
+   (port 3102), log in with the shown password, finish setup, add a
+   transaction, check in from another device on port 3101; restart the
+   app and check everything is kept.
 5. Open the pull request with the icon and screenshots, and set
    `submission` to its URL (in `standby/` here too).
 
 ## Each release after that
 
-Copy `standby/` into the fork again (after the pin commit) and open a pull
+Copy the three packaging files into the fork again (after the pin commit) and open a pull
 request. Before, test the update on an Umbrel: install the previous
 version, then update and check everything is kept.
 
