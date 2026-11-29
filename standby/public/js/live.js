@@ -165,6 +165,27 @@ function broadcastRouteText(txs) {
   return mara.length + ' go' + (mara.length === 1 ? 'es' : '') + ' to MARA via Slipstream, kept private until MARA mines ' + (mara.length === 1 ? 'it' : 'them')
     + '; ' + pub + ' go' + (pub === 1 ? 'es' : '') + ' out via the primary node, falling back to the secondary.';
 }
+// A set's members that can still go out, and its stale ones.
+function setSendable(set) {
+  var members = setMembersOf(set);
+  var stale = members.filter(function (t) { return txStatus(t).label === 'Stale'; });
+  var toSend = members.filter(function (t) {
+    return stale.indexOf(t) === -1 && !t.broadcasted && !(t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'));
+  });
+  return { members: members, toSend: toSend, stale: stale };
+}
+// "Label: 1 broadcast, 1 submitted to MARA via Slipstream, 1 stale."
+function broadcastSummary(label, results) {
+  var count = function (a) { return results.filter(function (x) { return x.action === a; }).length; };
+  var sent = count('broadcast');
+  var toMara = count('submitted-slipstream');
+  var parts = [];
+  if (sent || !toMara) parts.push(sent + ' broadcast');
+  if (toMara) parts.push(toMara + ' submitted to MARA via Slipstream');
+  if (count('stale')) parts.push(count('stale') + ' stale');
+  if (count('failed')) parts.push(count('failed') + ' failed');
+  return label + ': ' + parts.join(', ') + '.';
+}
 async function broadcastNow(id) {
   var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === id; });
   if (!tx || tx.broadcasted) return;
@@ -188,16 +209,14 @@ async function broadcastNow(id) {
 async function broadcastSetNow(id) {
   var set = (S.bitcoin.sets || []).find(function (s) { return s.id === id; });
   if (!set) return;
-  var members = setMembersOf(set);
-  if (!members.length) return;
-  var label = set.label || 'Untitled set';
   // Only the members that can still go out are counted; stale ones are
   // named as skipped.
-  var stale = members.filter(function (t) { return txStatus(t).label === 'Stale'; });
-  var toSend = members.filter(function (t) {
-    return stale.indexOf(t) === -1 && !t.broadcasted && !(t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'));
-  });
+  var sd = setSendable(set);
+  var members = sd.members;
+  var stale = sd.stale;
+  var toSend = sd.toSend;
   if (!toSend.length) return;
+  var label = set.label || 'Untitled set';
   showConfirm('Broadcast this trigger set?',
     'This will broadcast ' + (toSend.length === members.length && toSend.length > 1 ? 'all ' : '') + toSend.length + ' transaction' + (toSend.length === 1 ? '' : 's') + ' in "' + label + '" for real — the funds move and it cannot be undone. '
       + broadcastRouteText(toSend)
@@ -206,18 +225,8 @@ async function broadcastSetNow(id) {
     async function () {
       try {
         var r = await api('POST', '/api/bitcoin/sets/' + encodeURIComponent(id) + '/broadcast', {});
-        var count = function (a) { return (r.results || []).filter(function (x) { return x.action === a; }).length; };
-        var sent = count('broadcast');
-        var toMara = count('submitted-slipstream');
-        var staleN = count('stale');
-        var failed = count('failed');
-        var parts = [];
-        if (sent || !toMara) parts.push(sent + ' broadcast');
-        if (toMara) parts.push(toMara + ' submitted to MARA via Slipstream');
-        if (staleN) parts.push(staleN + ' stale');
-        if (failed) parts.push(failed + ' failed');
-        var summary = 'Trigger set: ' + parts.join(', ') + '.';
-        setMsg($('btc-all-msg'), summary, failed === 0);
+        var failed = (r.results || []).some(function (x) { return x.action === 'failed'; });
+        setMsg($('btc-all-msg'), broadcastSummary('Trigger set', r.results || []), !failed);
         await load();
         await refreshConfirmations();
       } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
@@ -254,7 +263,7 @@ async function broadcastArmed() {
   // Members are broadcast through their set (their arm lives there), not
   // as standalone txs.
   var pending = (S.bitcoin.txs || []).filter(function (t) { return !txStatus(t).settled && !txStatus(t).pending && !setOfTxId(t.id); });
-  var armedSets = (S.bitcoin.sets || []).filter(function (s) { return s.enabled && !setStatus(s).settled && !setStatus(s).pending && setMembersOf(s).length; });
+  var armedSets = (S.bitcoin.sets || []).filter(function (s) { return s.enabled && !setStatus(s).settled && !setStatus(s).pending && setSendable(s).toSend.length; });
   if (!pending.length && !armedSets.length) {
     setMsg($('arm-all-msg'),
       (S.bitcoin.txs || []).length
@@ -268,11 +277,19 @@ async function broadcastArmed() {
     setMsg($('arm-all-msg'), 'Nothing to broadcast — no armed transactions to broadcast.', true);
     return;
   }
+  // Count what will actually go out: a set's stale members are skipped.
+  var toSend = armed.slice();
+  var staleN = 0;
+  armedSets.forEach(function (s) { var sd = setSendable(s); toSend = toSend.concat(sd.toSend); staleN += sd.stale.length; });
+  var plural = function (n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); };
   var parts = [];
-  if (armed.length) parts.push('the ' + armed.length + ' armed transaction(s)');
-  if (armedSets.length) parts.push('the ' + armedSets.length + ' armed trigger set(s) (' + armedSets.reduce(function (n, s) { return n + setMembersOf(s).length; }, 0) + ' transaction(s))');
+  if (armed.length) parts.push(plural(armed.length, 'armed transaction'));
+  if (armedSets.length) parts.push(plural(armedSets.length, 'armed trigger set'));
   showConfirm('Broadcast armed transactions?',
-    'This will broadcast for real — the funds move and it cannot be undone. This sends only ' + parts.join(' and ') + '; unarmed ones are left alone. Each one is checked first (a stale one is skipped, not sent) and broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
+    'This will broadcast ' + plural(toSend.length, 'transaction') + ' (' + parts.join(' and ') + ') for real — the funds move and it cannot be undone. Unarmed ones are left alone. '
+      + broadcastRouteText(toSend)
+      + (staleN ? ' ' + plural(staleN, 'stale transaction') + ' in those sets ' + (staleN === 1 ? 'is' : 'are') + ' skipped.' : '')
+      + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
     function () { runBroadcastAll(armed, true, 'Broadcast armed', armedSets); },
     'Broadcast — I understand');
 }
@@ -307,10 +324,8 @@ async function runBroadcastAll(targets, armedOnly, label, setTargets) {
       var sr = await api('POST', '/api/bitcoin/sets/' + encodeURIComponent(setTargets[si].id) + '/broadcast', {});
       allResults = allResults.concat(sr.results || []);
     }
-    var sent = allResults.filter(function (x) { return x.action === 'broadcast'; }).length;
-    var stale = allResults.filter(function (x) { return x.action === 'stale'; }).length;
     var failed = allResults.filter(function (x) { return x.action === 'failed'; }).length;
-    var summary = label + ': ' + sent + ' broadcast' + (stale ? ', ' + stale + ' stale' : '') + (failed ? ', ' + failed + ' failed' : '') + '.';
+    var summary = broadcastSummary(label, allResults);
     setMsg($('arm-all-msg'), summary, failed === 0);
     await load();
     await refreshConfirmations();

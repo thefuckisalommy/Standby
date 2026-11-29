@@ -375,7 +375,11 @@
         <h2>All transactions</h2>
         <button class="help-btn" id="help-arm" data-help="arm" aria-label="About this setting" title="About this setting">?</button>
       </div>
-      <p><button id="btn-arm-all" class="primary">Arm all active</button> <button id="btn-disarm-all">Disarm all active</button> <button id="btn-btc-broadcast-armed" class="danger">Broadcast armed</button></p>
+      <div class="arm-row"><button id="btn-arm-all" class="primary">Arm all active</button><button id="btn-disarm-all">Disarm all active</button></div>
+      <div class="arm-danger">
+        <button id="btn-btc-broadcast-armed" class="danger">Broadcast armed</button>
+        <span class="muted">Sends every armed transaction and set now, without waiting for its trigger.</span>
+      </div>
       <p id="arm-all-msg" class="muted"></p>
     </div>
 

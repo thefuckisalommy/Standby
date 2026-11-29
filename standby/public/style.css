@@ -124,6 +124,15 @@ button.primary:hover { background: #e58c1e; }
 button.big { font-size: 18px; padding: 14px 28px; }
 button.danger { border-color: var(--bad); color: var(--bad); }
 button:disabled { opacity: 0.5; cursor: default; }
+/* All transactions: Arm / Disarm as a pair; Broadcast armed apart, below
+   a line, with what it does. On a phone each fills its row. */
+.arm-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.arm-danger { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.arm-danger .muted { font-size: 13.5px; flex: 1 1 220px; }
+@media (max-width: 560px) {
+  .arm-row button { flex: 1 1 0; }
+  .arm-danger button { flex: 1 1 100%; }
+}
 /* The "+ Add a pre-signed transaction" button matches the Getting Started
    button (same popup). */
 .add-open-full { width: 100%; padding: 14px 20px; font-size: 17px; font-weight: 600; }
