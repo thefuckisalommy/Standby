@@ -58,6 +58,7 @@ module.exports = async function nodesRoutes(ctx) {
     const slipstream = armed.filter((r) => r.wouldBroadcast && r.verdict !== 'timelocked' && r.broadcastVia === 'slipstream').length;
     const stale = armed.filter((r) => r.spent && r.spent.length).length;
     const timelocked = armed.filter((r) => r.verdict === 'timelocked').length;
+    const withMara = results.filter((r) => r.verdict === 'with-mara').length;
     // Dry-run all also flags inputs shared by two stored txs (only one can
     // confirm); archived txs are left out.
     const overlaps = body && body.id ? [] : bitcoin.findSharedInputs(state.bitcoin.txs || []);
@@ -72,7 +73,8 @@ module.exports = async function nodesRoutes(ctx) {
         : would + ' of ' + armed.length + ' armed transaction(s) would '
           + (slipstream > 0 && slipstream === would ? 'submit to Slipstream' : 'broadcast')
           + (slipstream > 0 && slipstream < would ? ' (' + slipstream + ' via Slipstream)' : '')
-          + (stale ? ', ' + stale + ' stale' : '') + (timelocked ? ', ' + timelocked + ' timelocked' : '') + '.';
+          + (stale ? ', ' + stale + ' stale' : '') + (timelocked ? ', ' + timelocked + ' timelocked' : '')
+          + (withMara ? ', ' + withMara + ' already broadcast to MARA via Slipstream' : '') + '.';
     return sendJson(res, 200, { ok: true, dryRun: true, results, wouldBroadcast: would > 0, overlaps, note: note + overlapNote });
   }
 

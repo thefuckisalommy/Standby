@@ -68,4 +68,4 @@ function recordRelease(state, tx, record, logEntry) {
 }
 
 
-module.exports = { HISTORY_MAX, pushHistory, shortTxid, firedDetailForRule, firedDetail, noteSetMemberStale, FORWARD_HISTORY_TYPES, forwardMemberHistory, recordRelease };
+module.exports = { HISTORY_MAX, pushHistory, shortTxid, firedDetail, noteSetMemberStale, forwardMemberHistory, recordRelease };

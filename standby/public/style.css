@@ -124,21 +124,15 @@ button.primary:hover { background: #e58c1e; }
 button.big { font-size: 18px; padding: 14px 28px; }
 button.danger { border-color: var(--bad); color: var(--bad); }
 button:disabled { opacity: 0.5; cursor: default; }
-/* The Dry-run all / Broadcast armed buttons stay on one line at 390px
-   (tight gap and padding). */
-.card p.btc-actions { display: flex; gap: 6px; flex-wrap: nowrap; margin-top: 14px; }
-.btc-actions button { flex: 0 1 auto; min-width: 0; padding: 9px 8px; font-size: 14px; white-space: nowrap; }
-/* The "+ Add Tx" pill in the Staged Transactions header. It sits inside
-   the <summary>, so app.js stops its click from toggling the card; the
-   native marker is replaced by a rotating CSS triangle so the header stays
-   one line. */
-#tab-bitcoin details.staged > summary { display: flex; align-items: center; gap: 8px; list-style: none; }
-#tab-bitcoin details.staged > summary::-webkit-details-marker { display: none; }
-#tab-bitcoin details.staged > summary::before { content: '\25bc'; font-size: 14px; flex: 0 0 auto; transition: transform 0.15s ease; }
-#tab-bitcoin details.staged:not([open]) > summary::before { transform: rotate(-90deg); }
-#tab-bitcoin details.staged > summary .sum-text { flex: 1; min-width: 0; }
-.add-tx-pill { flex: 0 0 auto; padding: 5px 12px; font-size: 14px; font-weight: 600; line-height: 1.4; border-radius: 999px; border-color: var(--accent); color: var(--accent); background: transparent; white-space: nowrap; }
-.add-tx-pill:hover { background: var(--accent-bg); }
+/* All transactions: Arm / Disarm as a pair; Broadcast armed apart, below
+   a line, with what it does. On a phone each fills its row. */
+.arm-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.arm-danger { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.arm-danger .muted { font-size: 13.5px; flex: 1 1 220px; }
+@media (max-width: 560px) {
+  .arm-row button { flex: 1 1 0; }
+  .arm-danger button { flex: 1 1 100%; }
+}
 /* The "+ Add a pre-signed transaction" button matches the Getting Started
    button (same popup). */
 .add-open-full { width: 100%; padding: 14px 20px; font-size: 17px; font-weight: 600; }
@@ -171,9 +165,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .empty-state h2 { font-size: 20px; margin: 0 0 10px; }
 .empty-state p { color: var(--muted); font-size: 15px; margin: 0 0 18px; }
 .empty-state button { width: 100%; padding: 14px 20px; font-size: 17px; font-weight: 600; }
-table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
-th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { color: var(--muted); font-weight: 600; }
 pre {
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
   padding: 12px; white-space: pre-wrap; word-break: break-word;
@@ -247,15 +238,6 @@ button.btn-checkin-big { width: 100%; padding: 16px 20px; font-size: 19px; }
   background: #17130d; border-radius: 6px; padding: 10px 14px; margin: 12px 0 4px;
   font-size: 14px; overflow-wrap: break-word;
 }
-/* The Fee line's verdict suffix, coloured like the pills. */
-.fee-verdict.ok { color: var(--ok); }
-.fee-verdict.warn { color: var(--warn); }
-.fee-verdict.bad { color: var(--bad); }
-/* High Risk is the lighter red; Critical Risk keeps the
-   current red. */
-.fee-verdict.bad-soft { color: var(--bad-soft); }
-/* A Fee line with a verdict is clickable (opens the fee pop-out). */
-.tx-card .tx-fee-value { cursor: pointer; }
 /* Dashboard node rows: host left, pill pinned right (Settings keeps its
    own layout). */
 #tab-dashboard .node-lines > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -291,16 +273,6 @@ a { color: var(--accent); }
 }
 .help-btn:hover { color: var(--ink); border-color: var(--muted); }
 .help-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-/* Settings filter row: a dropdown at the top of the
-   Settings tab, above the first card — one row, never two. */
-.settings-filter { display: flex; gap: 8px; align-items: center;
-  margin-bottom: 20px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
-.settings-filter label { font-size: 15px; color: var(--muted); }
-.settings-filter select {
-  background: var(--card); color: var(--ink); border: 1px solid var(--line);
-  border-radius: 6px; padding: 8px 10px; font-size: 15px; cursor: pointer;
-}
 
 /* Fee verdict zone bar, always shown, live as you type; ranges are written
    inside the zones. */
@@ -351,41 +323,10 @@ a { color: var(--accent); }
 /* A switch in a card heading: margin-left auto pins it right, beside the
    "?". */
 .section-head .switch { margin-left: auto; flex-shrink: 0; }
-/* Scrollable table (recent check-ins): room for ~10 rows, scroll for more. */
-.scroll-table { max-height: 400px; overflow-y: auto; }
-.scroll-table thead th { position: sticky; top: 0; background: var(--card); }
-/* A collapsed message card shows only its header row + toggle. */
-.card.collapsed > :not(.section-head) { display: none; }
-/* Transaction card head: one row; the label wraps in the remaining space,
-   the pill is pinned top-right with the arm toggle beside it (settled and
-   pending cards have no toggle). The body is a collapsed Details. */
-/* Archived Transactions is a collapsed <details>. The child combinator
-   keeps nested tx Details summaries at 14px. */
-details.archived > summary { cursor: pointer; font-size: 18px; font-weight: 700; margin: 0 0 6px; }
-/* Every card header on the Transactions tab matches the main summary
-   (18px, bold); the child combinator keeps nested Details summaries at
-   14px. */
-#tab-bitcoin details.pending > summary,
-#tab-bitcoin details.archived > summary,
-#tab-bitcoin details.staged > summary,
+/* The Add form's title matches the other headers. */
 #tab-bitcoin #btc-form-title { font-size: 18px; font-weight: 700; margin: 0 0 6px; }
-/* Zero the Add header's top margin so it lines up with the other card
-   headers. */
 
-/* A tx card nested in its list card: a lighter panel. */
-.tx-card.tx-sub { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: #0d1014; }
-.tx-card .tx-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: nowrap; }
-.tx-card .tx-head b { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 15px; }
-.tx-card .tx-head .pill { flex-shrink: 0; margin-left: auto; }
-/* The toggle is pinned right with the pill — it never shrinks or
-   wraps below the label, however long the label runs. */
-.tx-card .tx-head .switch { flex-shrink: 0; }
-/* The amount, prominent below the header: the BTC figure large,
-   the sats beside it smaller and muted. */
-.tx-amount { font-size: 21px; font-weight: 700; margin-top: 10px; }
-.tx-amount-sats { font-size: 14px; font-weight: 400; color: var(--muted); margin-left: 8px; }
-/* The trigger subcard: an amber-edged box with type, condition and current
-   state. */
+/* A section box in the Edit pop-ups (Transactions, Triggers). */
 .tx-trigger {
   margin-top: 10px; padding: 9px 12px;
   background: var(--bg);
@@ -393,7 +334,7 @@ details.archived > summary { cursor: pointer; font-size: 18px; font-weight: 700;
   border-radius: 8px; font-size: 14.5px; line-height: 1.45;
   overflow-wrap: anywhere;
 }
-/* A tx subcard in a set card: same shape, blue left border. */
+/* The Transactions section: blue left border. */
 .tx-trigger.tx-item { border-left-color: #60a5fa; }
 /* A repeatable entry in the Add modal:
    one boxed panel per transaction, like a rule panel. */
@@ -401,8 +342,8 @@ details.archived > summary { cursor: pointer; font-size: 18px; font-weight: 700;
 .btc-tx-entry:first-child { margin-top: 0; }
 /* Space between the Add modal's set label and the first entry. */
 #btc-tx-list { margin-top: 12px; }
-/* The set modal mirrors the set card: label and arm switch in the header,
-   blue Transactions and orange Triggers sections. */
+/* The set modal: label and arm switch in the header, blue Transactions
+   and orange Triggers sections. */
 .set-head-row { display: flex; align-items: flex-end; gap: 12px; }
 .set-head-row .set-label-wrap { flex: 1 1 auto; min-width: 0; }
 .set-head-row .set-label-wrap label { margin-top: 0; }
@@ -412,16 +353,10 @@ details.archived > summary { cursor: pointer; font-size: 18px; font-weight: 700;
   font-size: 11.5px; font-weight: 700; letter-spacing: 0.6px;
   text-transform: uppercase; margin-bottom: 1px;
 }
-.tx-trigger .now { color: var(--muted); }
-.tx-trigger .tx-trigger-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.tx-trigger-head .tx-trigger-k { flex: 1 1 auto; min-width: 0; }
-.tx-trigger-head .tx-item-amt { flex-shrink: 0; font-weight: 600; }
-.tx-trigger-head .pill { flex-shrink: 0; font-size: 12px; padding: 2px 9px; }
-/* Trigger subcard lines are blocks, so the three rows never run together. */
+/* Section lines are blocks. */
 .tx-trigger span { display: block; }
 /* Rule list in the Add and Edit forms: the "How the rules combine" cards
-   above, one boxed panel per rule (up to 5). A per-rule subcard header is
-   not uppercased, unlike the single-rule header. */
+   above, one boxed panel per rule (up to 5). */
 .rules-label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 4px; }
 .rules-label-row label { margin: 0; }
 .op-section { border: 1px solid var(--line); border-radius: 8px; background: #0d1014; padding: 12px; margin: 12px 0 4px; }
@@ -444,18 +379,6 @@ details.archived > summary { cursor: pointer; font-size: 18px; font-weight: 700;
 /* A member removed in an edit popup stays, dimmed, until save (its button
    becomes Undo). */
 .tx-entry-removed { opacity: 0.55; }
-.tx-rules-combo { color: var(--muted); font-size: 13px; margin: 3px 0 0; }
-/* The first subcard after the combination line sits closer to it. */
-.tx-rules-combo + .tx-trigger { margin-top: 5px; }
-.tx-rules-combo strong { color: var(--ink); }
-.tx-trigger-k.rule-k { text-transform: none; }
-/* Details label/value row: a fixed 120px muted label column so values line
-   up and wrap in their own column. One element per row, so its text reads
-   "Label: value". */
-.tx-kv { display: flex; font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
-.tx-kv-k { color: var(--muted); flex: 0 0 120px; min-width: 120px; }
-.tx-kv-v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-/* The Fee row uses the same 120px label column as the other rows. */
 /* A check-in API key row: label left, dates muted, Revoke right. */
 .api-key-row { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap;
   padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -468,57 +391,8 @@ p.inline-btns { display: flex; gap: 8px; flex-wrap: nowrap; align-items: center;
 /* The status pop-out (broadcast all) lists one line per transaction. */
 .modal ul.plain-list { margin: 8px 0; padding-left: 18px; }
 .modal ul.plain-list li { margin: 4px 0; overflow-wrap: anywhere; }
-.tx-card .tx-details { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
-.tx-card .tx-details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
-/* Per-tx History: collapsed inside Details; a timeline with a coloured dot
-   per event (green confirmed, amber fired/conflict, red failed/stale, grey
-   others), oldest first. */
-.tx-card .tx-history { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
-.tx-card .tx-history summary { cursor: pointer; color: var(--muted); font-size: 14px; }
-.tx-card .timeline { margin: 10px 0 0; padding: 0; list-style: none; position: relative; }
-.tx-card .timeline::before { content: ""; position: absolute; left: 5px; top: 8px; bottom: 8px; width: 1px; background: var(--line); }
-.tx-card .timeline li { position: relative; padding: 0 0 12px 22px; }
-.tx-card .timeline li:last-child { padding-bottom: 2px; }
-.tx-card .timeline .dot { position: absolute; left: 0; top: 5px; width: 11px; height: 11px; border-radius: 50%; background: var(--muted); border: 2px solid var(--card); }
-.tx-card .timeline .dot.ok { background: var(--ok); }
-.tx-card .timeline .dot.warn { background: var(--warn); }
-.tx-card .timeline .dot.bad { background: var(--bad); }
-.tx-card .timeline .ev { font-size: 14px; font-weight: 600; }
-.tx-card .timeline .ev .t { float: right; color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 2px; }
-.tx-card .timeline .det { color: var(--muted); font-size: 13px; margin-top: 1px; }
-/* Inputs and Outputs drop-downs inside Details, styled like the Details
-   summary. Each entry is a kv row truncated to one line that opens a pop-
-   out. The disclosure arrow is drawn on the right ("Inputs: 2 >") and
-   turns down when open. */
-.tx-card .tx-io { margin: 4px 0; }
-.tx-card .tx-io summary { display: flex; cursor: pointer; color: var(--muted); font-size: 14px; list-style: none; }
-.tx-card .tx-io summary::-webkit-details-marker { display: none; }
-.tx-card .tx-io summary::after { content: '>'; margin-left: auto; transition: transform 0.15s ease; }
-.tx-card .tx-io[open ] summary::after { transform: rotate(90deg); }
-/* An entry is one truncated line that opens a pop-out; never expands
-   inline. */
-.tx-card .tx-io-value { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The truncated TXID is clickable — it opens a pop-out with the
-   full value. The pointer cursor (and the title) say so. */
-.tx-card .tx-txid-value { cursor: pointer; }
 /* A shortened txid that opens the full one (Release readiness). */
 .txid-link { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-/* Notes are a small boxed section inside the Details, only when the
-   transaction has notes. */
-.tx-card .tx-mara { color: var(--muted); font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
-.tx-card .tx-notes { color: var(--muted); font-size: 14px; margin: 8px 0 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.tx-card .tx-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-.tx-card .tx-actions button { padding: 6px 12px; font-size: 14px; }
-/* Sent line (green when confirmed, amber unconfirmed, red not found or
-   stale) and shared-input warning; both wrap. */
-.tx-card .tx-sent { color: var(--ok); font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
-.tx-card .tx-bad { color: var(--bad); font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
-.tx-card .tx-warn { color: var(--warn); font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
-.tx-card .tx-dryrun { overflow-wrap: anywhere; }
-/* A broadcast log row is clickable — it pops out the details of that
-   entry. */
-.log-row { cursor: pointer; }
-.log-row:hover { background: var(--panel-2); }
 /* Confirmation dialog for the manual broadcasts. */
 .modal-overlay {
   position: fixed; inset: 0; z-index: 100;
@@ -775,6 +649,17 @@ button.btn-checkin-big { width: auto; flex: 0 0 auto; padding: 12px 22px; font-s
   font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer;
 }
 .iconbtn:hover { background: var(--panel-2); color: var(--ink); }
+/* "+": add a transaction from any tab; an outline like the others, in
+   orange (plus and border). */
+.iconbtn.add { color: var(--accent); border-color: var(--armed-edge); }
+.iconbtn.add:hover { color: var(--accent); background: var(--accent-bg); }
+/* A very narrow phone: the name hides (the logo stays) and the buttons
+   shrink a little, so all five fit on one row. */
+@media (max-width: 380px) {
+  .appbar-title { display: none; }
+  .hdr-actions { gap: 6px; }
+  .iconbtn { min-width: 34px; height: 34px; padding: 0 7px; }
+}
 .iconbtn svg { flex: none; }
 .badge {
   position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px;
@@ -807,59 +692,18 @@ button.btn-checkin-big { width: auto; flex: 0 0 auto; padding: 12px 22px; font-s
   /* The tabs are at the bottom, so the top bar scrolls away with the
      page. */
   header.appbar { position: static; }
-  .iconbtn.wide span { display: none; }
   .alerts-panel { position: fixed; left: 12px; right: 12px; top: 62px; width: auto; }
 }
 
-/* Transactions: each card has an orange edge while armed and is all
-   grey when disarmed; each trigger box takes its trigger type's colour;
-   a set's member boxes are neutral. */
-#tab-bitcoin .tx-card.tx-sub { background: transparent; border-color: var(--line); padding: 14px 16px; }
-#tab-bitcoin .tx-card.tx-sub[data-armed="on"] { border-color: var(--armed-edge); }
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] { border-color: var(--line); }
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"],
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] .tx-amount,
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] .tx-head b,
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] .tx-trigger { color: var(--faint); }
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] .tx-trigger { border-left-color: var(--line-2) !important; }
-.tx-amount { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 .tx-trigger { background: var(--bg); border-left-color: var(--line-2); }
-.tx-trigger[data-type="checkin"] { border-left-color: var(--t-checkin); }
-.tx-trigger[data-type="price"] { border-left-color: var(--t-price); }
-.tx-trigger[data-type="utxo"] { border-left-color: var(--t-utxo); }
-.tx-trigger[data-type="blockheight"] { border-left-color: var(--t-block); }
-.tx-trigger[data-type="setdate"] { border-left-color: var(--t-date); }
-.tx-trigger[data-type="feemarket"] { border-left-color: var(--t-fee); }
-.tx-trigger[data-type="manual"] { border-left-color: var(--t-manual); }
-.tx-trigger[data-type="checkin"] .tx-trigger-k { color: var(--t-checkin); }
-.tx-trigger[data-type="price"] .tx-trigger-k { color: var(--t-price); }
-.tx-trigger[data-type="utxo"] .tx-trigger-k { color: var(--t-utxo); }
-.tx-trigger[data-type="blockheight"] .tx-trigger-k { color: var(--t-block); }
-.tx-trigger[data-type="setdate"] .tx-trigger-k { color: var(--t-date); }
-.tx-trigger[data-type="feemarket"] .tx-trigger-k { color: var(--t-fee); }
 .tx-trigger.tx-item { border-left-color: var(--line-2); background: var(--panel-2); }
-#tab-bitcoin details.staged > summary, #tab-bitcoin details.pending > summary, #tab-bitcoin details.archived > summary { font-size: 16px; font-weight: 600; }
-.tx-actions button { padding: 7px 12px; font-size: 13.5px; }
-/* Disarmed: everything inside is grey (the switch stays usable). */
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] * { color: var(--faint) !important; }
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] button,
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] .tx-trigger,
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] .pill { border-color: var(--line-2) !important; background-color: transparent; }
-#tab-bitcoin .tx-card.tx-sub[data-armed="off"] .tx-trigger-k { color: var(--faint) !important; }
 
-/* Settings and Logs: a comfortable reading width; in Settings, Save is a
-   quiet button (orange is kept for the main action), checkboxes take the
-   accent, the filter is compact. Logs: quiet headers, monospace txids. */
+/* In Settings, Save is a quiet button (orange is kept for the main
+   action) and checkboxes take the accent. */
 #tab-logs { margin: 0 auto; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 #tab-settings button.primary { background: var(--panel-2); color: var(--ink); border-color: var(--line-2); font-weight: 500; }
 #tab-settings button.primary:hover { border-color: var(--accent); background: var(--panel-2); }
-.settings-filter { border-bottom: 0; padding-bottom: 0; }
-.settings-filter select { width: auto; min-width: 220px; }
-th { font-size: 11.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--faint); }
-th, td { border-bottom-color: var(--line); }
-#broadcast-log td:nth-child(3) { font-family: var(--mono); font-size: 13px; }
-.log-row { cursor: pointer; }
 
 /* Transactions: the list (left) and the selected one in full (right).
    The full cards renderBitcoin builds stay out of sight; the detail is
@@ -934,7 +778,6 @@ th, td { border-bottom-color: var(--line); }
 /* The detail. */
 .txv-back { display: none; }
 .txv-empty { margin: 0; }
-#tab-bitcoin .txv-detail details.card { display: none; }
 .card.txv-panel { margin: 0; padding: 0; overflow: visible; }
 .txv-dhead { padding: 18px 22px 14px; }
 .txv-dt { display: flex; align-items: center; gap: 10px; }
@@ -957,8 +800,6 @@ th, td { border-bottom-color: var(--line); }
 .txv-txb1 b { font-weight: 600; }
 .txv-txb .mono { font-family: var(--mono); font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .txv-txb1 .txv-v { color: var(--ink); }
-.txv-txb2 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 6px; padding-left: 46px; font-size: 12.5px; color: var(--muted); }
-.txv-txb2 .pill { font-size: 11px; padding: 0 7px; }
 .txv-txw, .txv-txl { margin-top: 6px; padding-left: 46px; font-size: 12.5px; color: var(--warn); }
 .txv-txl { color: var(--muted); }
 .txv-link { cursor: pointer; }
@@ -1004,7 +845,7 @@ th, td { border-bottom-color: var(--line); }
   .txv-dhead, .txv-sec, .txv-box { padding-left: 16px; padding-right: 16px; }
   .txv-sec .txv-rl { grid-template-columns: 90px minmax(0, 1fr) auto; font-size: 13px; }
   .txv-sec .txv-mini { flex-basis: 50px; }
-  .txv-txb2, .txv-txw, .txv-txl, .txv-txs-state { padding-left: 0; }
+  .txv-txw, .txv-txl, .txv-txs-state { padding-left: 0; }
   .txv-more { margin-left: 0; }
   .txv-dl { margin-left: 0; grid-template-columns: 90px minmax(0, 1fr); }
 }
@@ -1105,7 +946,6 @@ input.set-search { width: 100%; padding: 8px 10px 8px 32px; font-size: 14px; -we
 .setnav-item .dot.accent { background: var(--accent); }
 .setnav-none { padding: 12px 8px; margin: 0; }
 .set-back { display: none; }
-#tab-settings .settings-filter { display: none; }
 .set-group { display: none; }
 .set-group.on { display: block; }
 .set-group-head { margin: 2px 2px 10px; }
@@ -1142,12 +982,12 @@ input.set-search { width: 100%; padding: 8px 10px 8px 32px; font-size: 14px; -we
    fire, so the card reads as off. */
 #checkin-card.ck-off #checkin-tx-bars { opacity: 0.5; }
 
-/* Hide BTC amounts: the eye button (open while amounts show, crossed and
-   orange while hidden) and the Settings card's rows. */
+/* Hide BTC amounts: the eye button (open and orange while amounts show,
+   crossed and grey while hidden) and the Settings card's rows. */
 #btn-amounts .eye-shut { display: none; }
 #btn-amounts.on .eye-open { display: none; }
 #btn-amounts.on .eye-shut { display: block; }
-#btn-amounts.on { color: var(--accent); border-color: var(--armed-edge); }
+#btn-amounts:not(.on) { color: var(--accent); border-color: var(--armed-edge); }
 .set-row { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
 .set-row-t { flex: 1 1 auto; min-width: 0; font-size: 15px; }
 .set-row-t label { margin: 0; font-weight: 400; }

@@ -141,6 +141,7 @@ function showBroadcastDetails(e) {
 function broadcastResultText(r) {
   if (!r) return '';
   if (r.action === 'broadcast') return 'Broadcast via the ' + methodLabel(r.method) + ' node.';
+  if (r.action === 'submitted-slipstream') return 'Submitted to MARA via Slipstream — kept private until MARA mines it.';
   if (r.action === 'stale') return 'Not broadcast — stale: ' + (r.error || 'inputs spent') + '.';
   if (r.action === 'skipped') return 'Skipped — ' + (r.reason || 'already broadcast') + '.';
   return 'Broadcast failed: ' + (r.error || 'unknown error') + '.';
@@ -148,16 +149,54 @@ function broadcastResultText(r) {
 
 // Broadcast Now: one transaction, immediately, on the owner's word.
 // The dialog says plainly that the funds move for real.
+// How the transactions about to be sent go out, by each one's own route
+// (and its public fallback, when they share one).
+function broadcastRouteText(txs) {
+  var one = txs.length === 1;
+  var mara = txs.filter(function (t) { return t.broadcastVia === 'slipstream'; });
+  var pub = txs.length - mara.length;
+  if (!mara.length) return (one ? 'It goes out' : 'Each one goes out') + ' via the primary node, falling back to the secondary if the primary does not answer.';
+  if (!pub) {
+    var fb = mara[0].publicFallbackDays;
+    var same = mara.every(function (t) { return t.publicFallbackDays === fb; });
+    return (one ? 'It goes' : 'They go') + ' to MARA via Slipstream, kept private until MARA mines ' + (one ? 'it' : 'them') + '.'
+      + (same && typeof fb === 'number' ? ' If MARA has not mined ' + (one ? 'it' : 'them') + ' within ' + fb + (fb === 1 ? ' day' : ' days') + ', ' + (one ? 'it is' : 'they are') + ' broadcast publicly.' : '');
+  }
+  return mara.length + ' go' + (mara.length === 1 ? 'es' : '') + ' to MARA via Slipstream, kept private until MARA mines ' + (mara.length === 1 ? 'it' : 'them')
+    + '; ' + pub + ' go' + (pub === 1 ? 'es' : '') + ' out via the primary node, falling back to the secondary.';
+}
+// A set's members that can still go out, and its stale ones.
+function setSendable(set) {
+  var members = setMembersOf(set);
+  var stale = members.filter(function (t) { return txStatus(t).label === 'Stale'; });
+  var toSend = members.filter(function (t) {
+    return stale.indexOf(t) === -1 && !t.broadcasted && !(t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'));
+  });
+  return { members: members, toSend: toSend, stale: stale };
+}
+// "Label: 1 broadcast, 1 submitted to MARA via Slipstream, 1 stale."
+function broadcastSummary(label, results) {
+  var count = function (a) { return results.filter(function (x) { return x.action === a; }).length; };
+  var sent = count('broadcast');
+  var toMara = count('submitted-slipstream');
+  var parts = [];
+  if (sent || !toMara) parts.push(sent + ' broadcast');
+  if (toMara) parts.push(toMara + ' submitted to MARA via Slipstream');
+  if (count('stale')) parts.push(count('stale') + ' stale');
+  if (count('failed')) parts.push(count('failed') + ' failed');
+  return label + ': ' + parts.join(', ') + '.';
+}
 async function broadcastNow(id) {
   var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === id; });
   if (!tx || tx.broadcasted) return;
   var label = txDisplayName(tx);
   showConfirm('Broadcast this transaction?',
-    'This will broadcast "' + label + '" to the network for real — the funds move and it cannot be undone. The inputs are re-checked first (a stale transaction is not sent), then it broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
+    'This will broadcast "' + label + '" for real — the funds move and it cannot be undone. ' + broadcastRouteText([tx])
+      + ' The inputs are re-checked first; if one is already spent, it is not sent.',
     async function () {
       try {
         var r = await api('POST', '/api/bitcoin/txs/' + encodeURIComponent(id) + '/broadcast', {});
-        setMsg($('btc-all-msg'), broadcastResultText(r), r.action === 'broadcast');
+        setMsg($('btc-all-msg'), broadcastResultText(r), r.action === 'broadcast' || r.action === 'submitted-slipstream');
         await load();
         await refreshConfirmations();
       } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
@@ -170,19 +209,24 @@ async function broadcastNow(id) {
 async function broadcastSetNow(id) {
   var set = (S.bitcoin.sets || []).find(function (s) { return s.id === id; });
   if (!set) return;
-  var members = setMembersOf(set);
-  if (!members.length) return;
+  // Only the members that can still go out are counted; stale ones are
+  // named as skipped.
+  var sd = setSendable(set);
+  var members = sd.members;
+  var stale = sd.stale;
+  var toSend = sd.toSend;
+  if (!toSend.length) return;
   var label = set.label || 'Untitled set';
   showConfirm('Broadcast this trigger set?',
-    'This will broadcast all ' + members.length + ' transaction' + (members.length === 1 ? '' : 's') + ' in "' + label + '" to the network for real — the funds move and it cannot be undone. The inputs are re-checked first: a stale member is skipped, not sent, and the rest still broadcast. Each one broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
+    'This will broadcast ' + (toSend.length === members.length && toSend.length > 1 ? 'all ' : '') + toSend.length + ' transaction' + (toSend.length === 1 ? '' : 's') + ' in "' + label + '" for real — the funds move and it cannot be undone. '
+      + broadcastRouteText(toSend)
+      + (stale.length ? ' ' + stale.length + ' stale transaction' + (stale.length === 1 ? ' is' : 's are') + ' skipped.' : '')
+      + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
     async function () {
       try {
         var r = await api('POST', '/api/bitcoin/sets/' + encodeURIComponent(id) + '/broadcast', {});
-        var sent = (r.results || []).filter(function (x) { return x.action === 'broadcast'; }).length;
-        var stale = (r.results || []).filter(function (x) { return x.action === 'stale'; }).length;
-        var failed = (r.results || []).filter(function (x) { return x.action === 'failed'; }).length;
-        var summary = 'Trigger set: ' + sent + ' broadcast' + (stale ? ', ' + stale + ' stale' : '') + (failed ? ', ' + failed + ' failed' : '') + '.';
-        setMsg($('btc-all-msg'), summary, failed === 0);
+        var failed = (r.results || []).some(function (x) { return x.action === 'failed'; });
+        setMsg($('btc-all-msg'), broadcastSummary('Trigger set', r.results || []), !failed);
         await load();
         await refreshConfirmations();
       } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
@@ -219,7 +263,7 @@ async function broadcastArmed() {
   // Members are broadcast through their set (their arm lives there), not
   // as standalone txs.
   var pending = (S.bitcoin.txs || []).filter(function (t) { return !txStatus(t).settled && !txStatus(t).pending && !setOfTxId(t.id); });
-  var armedSets = (S.bitcoin.sets || []).filter(function (s) { return s.enabled && !setStatus(s).settled && !setStatus(s).pending && setMembersOf(s).length; });
+  var armedSets = (S.bitcoin.sets || []).filter(function (s) { return s.enabled && !setStatus(s).settled && !setStatus(s).pending && setSendable(s).toSend.length; });
   if (!pending.length && !armedSets.length) {
     setMsg($('arm-all-msg'),
       (S.bitcoin.txs || []).length
@@ -233,11 +277,16 @@ async function broadcastArmed() {
     setMsg($('arm-all-msg'), 'Nothing to broadcast — no armed transactions to broadcast.', true);
     return;
   }
-  var parts = [];
-  if (armed.length) parts.push('the ' + armed.length + ' armed transaction(s)');
-  if (armedSets.length) parts.push('the ' + armedSets.length + ' armed trigger set(s) (' + armedSets.reduce(function (n, s) { return n + setMembersOf(s).length; }, 0) + ' transaction(s))');
+  // Count what will actually go out: a set's stale members are skipped.
+  var toSend = armed.slice();
+  var staleN = 0;
+  armedSets.forEach(function (s) { var sd = setSendable(s); toSend = toSend.concat(sd.toSend); staleN += sd.stale.length; });
+  var plural = function (n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); };
   showConfirm('Broadcast armed transactions?',
-    'This will broadcast for real — the funds move and it cannot be undone. This sends only ' + parts.join(' and ') + '; unarmed ones are left alone. Each one is checked first (a stale one is skipped, not sent) and broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
+    'This will broadcast ' + plural(toSend.length, 'armed transaction') + ' for real — the funds move and it cannot be undone. Unarmed ones are left alone. '
+      + broadcastRouteText(toSend)
+      + (staleN ? ' ' + plural(staleN, 'stale transaction') + ' ' + (staleN === 1 ? 'is' : 'are') + ' skipped.' : '')
+      + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
     function () { runBroadcastAll(armed, true, 'Broadcast armed', armedSets); },
     'Broadcast — I understand');
 }
@@ -272,10 +321,8 @@ async function runBroadcastAll(targets, armedOnly, label, setTargets) {
       var sr = await api('POST', '/api/bitcoin/sets/' + encodeURIComponent(setTargets[si].id) + '/broadcast', {});
       allResults = allResults.concat(sr.results || []);
     }
-    var sent = allResults.filter(function (x) { return x.action === 'broadcast'; }).length;
-    var stale = allResults.filter(function (x) { return x.action === 'stale'; }).length;
     var failed = allResults.filter(function (x) { return x.action === 'failed'; }).length;
-    var summary = label + ': ' + sent + ' broadcast' + (stale ? ', ' + stale + ' stale' : '') + (failed ? ', ' + failed + ' failed' : '') + '.';
+    var summary = broadcastSummary(label, allResults);
     setMsg($('arm-all-msg'), summary, failed === 0);
     await load();
     await refreshConfirmations();
@@ -302,7 +349,7 @@ $('btn-btc-test-all').addEventListener('click', async function () {
   var before = inactiveIds();
   try {
     var r = await api('POST', '/api/broadcast/test', {});
-    // Each transaction's own result goes in its own card; the line
+    // Each transaction's own result goes in its own detail; the line
     // below is only the aggregate.
     (r.results || []).forEach(function (one) {
       if (one.id) dryRunResults[one.id] = { text: 'Dry-run: ' + (one.note || one.error || ''), ok: !!one.wouldBroadcast,
@@ -338,6 +385,7 @@ async function refreshConfirmations() {
   try {
     var r = await api('GET', '/api/bitcoin/confirmations');
     var bucketChanged = false;
+    var changed = false;
     (r.confirmations || []).forEach(function (c) {
       var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === c.id; });
       if (tx && tx.broadcasted) {
@@ -352,25 +400,15 @@ async function refreshConfirmations() {
         if (c.conflictInput) tx.broadcasted.conflictInput = c.conflictInput; else delete tx.broadcasted.conflictInput;
         var after = txStatus(tx);
         if (before.settled !== after.settled || before.pending !== after.pending) bucketChanged = true;
-      }
-      var card = txCardEls[c.id];
-      if (card && card.sentLine && tx) {
-        card.sentLine.textContent = txBroadcastLine(tx);
-        card.sentLine.className = broadcastLineCls(tx);
-      }
-      // The pill follows the network verdict too (Broadcasted to Failed
-      // and back) without a reload.
-      if (card && card.pill && tx) {
-        var pst = txStatus(tx);
-        card.pill.textContent = pst.label;
-        card.pill.className = 'pill ' + pst.cls;
+        changed = true;
       }
     });
-    // A tx that changed buckets needs a full re-render to move cards;
+    // A tx that changed buckets needs a full re-render to move it;
     // this cannot loop, since buckets only move forward and
     // confirmations are cached for 60 s.
     if (bucketChanged) await load();
-  } catch (e) { /* the last known value stays on the card */ }
+    else if (changed) renderTxIndex();
+  } catch (e) { /* the last known value stays */ }
 }
 
 // Live view: a 1-second timer recomputes the check-in countdown (no
@@ -525,70 +563,6 @@ function patchReadinessRows() {
     }
   });
 }
-// Patch one tx card in place (pills, state lines, sent line, fee suffix,
-// queue line, fallback countdown); nothing structural.
-function patchTxCard(tx, overlapsByTx) {
-  var card = txCardEls[tx.id];
-  if (!card) return;
-  var st = txStatus(tx);
-  var pillCls = st.cls;
-  if (pillCls === 'ok' && overlapsByTx[tx.id] && overlapsByTx[tx.id].length) pillCls = 'warn';
-  card.pill.textContent = txPillText(tx, st);
-  card.pill.className = 'pill ' + pillCls;
-  if (card.row && card.row.dataset) card.row.dataset.armed = armedAttr(tx, st);
-  var ruleSet = triggerSetOf(tx);
-  var ruleStates = triggerStatesOf(tx);
-  (card.rules || []).forEach(function (r, i) {
-    var rule = ruleSet.rules[i];
-    var ts = ruleStates[i] || {};
-    if (r.pillEl) {
-      var rp = rule ? ruleStatePill(rule, ts) : null;
-      if (rp) { r.pillEl.textContent = rp.text; r.pillEl.className = 'pill ' + rp.cls; }
-    }
-    if (r.condEl && rule) r.condEl.textContent = triggerCondition(rule);
-    if (r.nowEl && rule) r.nowEl.textContent = triggerStateLine(rule, ts);
-  });
-  if (card.sentLine) {
-    card.sentLine.textContent = txReleaseLine(tx);
-    card.sentLine.className = broadcastLineCls(tx);
-  }
-  if (card.feeVerdictEl) {
-    var fv = txFeeVerdict(tx);
-    if (fv) {
-      card.feeVerdictEl.textContent = ' — ' + fv;
-      card.feeVerdictEl.className = 'fee-verdict ' + feeVerdictCls(fv);
-    } else {
-      card.feeVerdictEl.textContent = '';
-    }
-  }
-  if (card.maraEl) {
-    var ml = txMaraLine(tx);
-    card.maraEl.textContent = ml;
-    card.maraEl.style.display = ml ? '' : 'none';
-  }
-  if (card.fallbackValueEl) card.fallbackValueEl.textContent = txFallbackText(tx, st);
-}
-// Patch one set card in place: header pill and rule lines.
-function patchSetCard(set) {
-  var card = setCardEls[set.id];
-  if (!card) return;
-  var st = setStatus(set);
-  card.pill.textContent = setPillText(set, st);
-  card.pill.className = 'pill ' + st.cls;
-  if (card.row && card.row.dataset) card.row.dataset.armed = armedAttr(set, st);
-  var ruleSet = triggerSetOf(set);
-  var ruleStates = triggerStatesOf(set);
-  (card.rules || []).forEach(function (r, i) {
-    var rule = ruleSet.rules[i];
-    var ts = ruleStates[i] || {};
-    if (r.pillEl) {
-      var rp = rule ? ruleStatePill(rule, ts) : null;
-      if (rp) { r.pillEl.textContent = rp.text; r.pillEl.className = 'pill ' + rp.cls; }
-    }
-    if (r.condEl && rule) r.condEl.textContent = triggerCondition(rule);
-    if (r.nowEl && rule) r.nowEl.textContent = triggerStateLine(rule, ts);
-  });
-}
 // Patch every live value from the fresh state, never rebuilding lists,
 // inputs or popups, so it can run while the owner types.
 function patchLive(status, checkins, blog) {
@@ -610,9 +584,6 @@ function patchLive(status, checkins, blog) {
   // The Logs tab has no inputs in it — rebuilding its rows is
   // safe any time, even with a pop-out open over it.
   renderLogs(checkins, blog);
-  var overlapsByTx = computeOverlaps();
-  (S.bitcoin.txs || []).forEach(function (tx) { patchTxCard(tx, overlapsByTx); });
-  (S.bitcoin.sets || []).forEach(function (s) { patchSetCard(s); });
   // Settings live updates touch text only, never input values.
   renderNodeStatus('btc-', 'primary', nodeBase('primary', S.bitcoin.nodeBases), conn);
   renderNodeStatus('btc-', 'secondary', nodeBase('secondary', S.bitcoin.nodeBases), conn);
@@ -664,44 +635,6 @@ function tickCheckinCountdownLocal() {
       fillCkLeft(block.children[3], d, windowDays, block.dataset && block.dataset.nextDue, frozen, false);
     });
   }
-  (S.bitcoin.txs || []).forEach(function (tx) {
-    var card = txCardEls[tx.id];
-    if (!card || !card.rules) return;
-    var ruleSet = triggerSetOf(tx);
-    var ruleStates = triggerStatesOf(tx);
-    card.rules.forEach(function (r, i) {
-      var rule = ruleSet.rules[i];
-      var ts = ruleStates[i] || {};
-      if (!rule || rule.type !== 'checkin' || !r.nowEl) return;
-      if (ts.status !== 'on-track' && ts.status !== 'held') return;
-      var d = checkinDaysSince(tx, nowMs);
-      if (d === null) return;
-      var w = (typeof ts.windowDays === 'number' && ts.windowDays > 0) ? ts.windowDays : (rule.params.thresholdDays || 35);
-      r.nowEl.textContent = ts.status === 'on-track'
-        ? d + ' of ' + w + ' days since last check-in'
-        : d + ' of ' + w + ' days elapsed';
-    });
-  });
-  // The same local tick for a set card's shared
-  // check-in rule lines.
-  (S.bitcoin.sets || []).forEach(function (set) {
-    var scard = setCardEls[set.id];
-    if (!scard || !scard.rules) return;
-    var sruleSet = triggerSetOf(set);
-    var sruleStates = triggerStatesOf(set);
-    scard.rules.forEach(function (r, i) {
-      var srule = sruleSet.rules[i];
-      var sts = sruleStates[i] || {};
-      if (!srule || srule.type !== 'checkin' || !r.nowEl) return;
-      if (sts.status !== 'on-track' && sts.status !== 'held') return;
-      var sd = checkinDaysSince(set, nowMs);
-      if (sd === null) return;
-      var sw = (typeof sts.windowDays === 'number' && sts.windowDays > 0) ? sts.windowDays : (srule.params.thresholdDays || 35);
-      r.nowEl.textContent = sts.status === 'on-track'
-        ? sd + ' of ' + sw + ' days since last check-in'
-        : sd + ' of ' + sw + ' days elapsed';
-    });
-  });
 }
 // Hold the scroll position across a structural re-render.
 async function loadPreservingScroll() {

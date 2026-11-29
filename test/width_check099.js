@@ -1,6 +1,6 @@
 // Width check: Chromium (Playwright) at 390px against the app the DOM
-// launcher runs on :3478. Forms, notes, Settings cards, help buttons and
-// filter must fit; readiness rows stay one line; exchange and node pills
+// launcher runs on :3478. Forms, notes, Settings cards and help buttons
+// must fit; readiness rows stay one line; exchange and node pills
 // share a right edge; on a phone the tabs are a bar along the bottom.
 // Exits 0 when every check passes; prints PASS/FAIL per check, then
 // FAILURES: N.
@@ -175,10 +175,10 @@ function check(name, cond, detail) {
   await checkEl('width add: message line with a 64-hex txid fits', '#btc-msg');
 
   // --- Edit popup: every trigger type + the fallback row + notes ---
-  // Open Edit on the first card (Dom Check-in).
+  // Open Edit on the selected transaction.
   await page.evaluate(() => {
-    const card = document.querySelector('.tx-card');
-    const btn = card && [...card.querySelectorAll('button')].find((b) => b.textContent === 'Edit');
+    const acts = document.querySelector('#txv-panel .txv-acts');
+    const btn = acts && [...acts.querySelectorAll('button')].find((b) => b.textContent === 'Edit');
     if (btn) btn.click();
   });
   await page.waitForSelector('#edit-modal.open', { timeout: 5000 });
@@ -448,9 +448,6 @@ function check(name, cond, detail) {
   check('width help: every "?" button is a small circle in the header row, right of its heading, no overlap',
     helpLayout.length === 0, helpLayout.join('; ') || 'all ten OK');
   await checkPage('width help: document has no horizontal overflow with the "?" buttons');
-
-  // (The old "Show:" filter row is gone from view: the Settings list's
-  // search replaces it; its fit is checked above.)
 
   // --- Dashboard tab: the Exchange Status section (0.8.0) ---
   // The launcher seeds a Dom Price tx, so the section is visible.

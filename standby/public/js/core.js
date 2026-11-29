@@ -292,9 +292,6 @@ function showTab(name, updateHash) {
   currentTab = name;
   document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('active', b.dataset.tab === name); });
   document.querySelectorAll('section.tab').forEach(function (s) { s.classList.toggle('active', s.id === 'tab-' + name); });
-  // The Settings filter resets to All each time the tab opens (guarded:
-  // at startup the registry is not assigned yet).
-  if (name === 'settings' && typeof SETTINGS_HELP !== 'undefined') applySettingsFilter('all');
   if (updateHash !== false) {
     try {
       var want = '#' + TAB_HASH[name];

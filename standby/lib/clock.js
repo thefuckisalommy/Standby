@@ -72,4 +72,4 @@ function shouldAsk() {
 // Test only.
 function reset() { samples.length = 0; lastAskMs = 0; wallMinusMono = null; }
 
-module.exports = { observe, offsetMs, status, problem, shouldAsk, reset, MAX_SKEW_MS };
+module.exports = { observe, status, problem, shouldAsk, reset };

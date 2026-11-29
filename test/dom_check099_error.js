@@ -26,82 +26,10 @@ function elText(el) {
   if (el.textContent) return el.textContent;
   return (el.children || []).map(elText).join('');
 }
-function cardTitle(card) {
-  for (const c of card.children) {
-    if (c.className === 'tx-head' && c.children.length) return c.children[0].textContent;
-  }
-  return null;
-}
-function cardButton(card, label) {
-  for (const c of card.children) {
-    if (c.className === 'tx-actions') {
-      for (const b of c.children) { if (b.textContent === label) return b; }
-    }
-  }
-  return null;
-}
-function cardStatus(card) {
-  // the pill lives in the head row, top-right
-  for (const c of card.children) {
-    if (c.className === 'tx-head' && c.children.length) {
-      for (const h of c.children) { if (h.className && h.className.split(' ')[0] === 'pill') return h; }
-    }
-  }
-  return null;
-}
-function cardDetails(card) {
-  for (const c of card.children) { if (c.className === 'tx-details') return c; }
-  return null;
-}
-// Toggle a <details> by hand and fire its listener (the shim has no native
-// behaviour).
-function toggleDetails(el, open) {
-  el.open = open;
-  (el.listeners.toggle || []).forEach((f) => f({ target: el }));
-}
-// True when the card's Details holds a direct child with the given class.
-function detailsContains(card, cls) {
-  const d = cardDetails(card);
-  return !!d && d.children.some((x) => (x.className || '').split(' ').includes(cls));
-}
-// The index of a direct child of the card with the given class, or
-// -1 — so a check can prove one line sits below another on the card.
-function cardChildIndex(card, cls) {
-  return card.children.findIndex((x) => (x.className || '').split(' ').includes(cls));
-}
-function listCards(id) {
-  return (els[id] && els[id].children || []).filter((c) => c.className && c.className.split(' ').includes('tx-card'));
-}
-function txCards() {
-  return listCards('btc-active-list').concat(listCards('btc-pending-list')).concat(listCards('btc-archived-list'));
-}
-function cardByTitle(title) {
-  return txCards().find((c) => cardTitle(c) === title);
-}
-// --- 0.8.0 helpers ---
-function triggerBox(card) {
-  for (const c of card.children) { if (c.className === 'tx-trigger') return c; }
-  return null;
-}
-function triggerParts(card) {
-  // A subcard's three spans (type with pill, condition, state), or null
-  // when missing.
-  const box = triggerBox(card);
-  if (!box || box.children.length < 3) return null;
-  const head = boxHeadParts(box);
-  return {
-    box,
-    k: head.k,
-    pill: head.pill,
-    pillCls: head.pillCls,
-    cond: box.children[1].textContent || '',
-    now: box.children[2].textContent || '',
-  };
-}
-// The card face: every direct child EXCEPT the <details> — the
-// text a user sees without expanding anything.
-function cardFaceText(card) {
-  return card.children.filter((c) => c.className !== 'tx-details').map(elText).join(' ');
+// The names in the Transactions list.
+function txvRowNames() {
+  return ((els['txv-rows'] && els['txv-rows'].children) || []).filter((r) => r.className === 'txv-row')
+    .map((r) => elText(r.children[0].children[0]));
 }
 // Readiness blocks: one .readiness-tx per active tx, a row (label, status
 // pill, optional fee pill) and a state line.
@@ -248,40 +176,6 @@ function panelRowVisible(panel, rowId) {
   const row = findById(panel, rowId);
   return !!(row && row.style.display !== 'none');
 }
-// Every .tx-trigger box on a card, in order — a one-rule card
-// has exactly one, a multi-rule card one per rule.
-function triggerBoxes(card) {
-  return card.children.filter((c) => c.className === 'tx-trigger');
-}
-// The subcard header row: type key plus per-rule pill (none for manual).
-function boxHeadParts(box) {
-  const head = box && box.children[0];
-  if (!head || !(head.className || '').split(' ').includes('tx-trigger-head')) return { k: '', pill: null, pillCls: null };
-  const pillEl = head.children[1];
-  return {
-    k: (head.children[0] && head.children[0].textContent) || '',
-    pill: pillEl ? (pillEl.textContent || '') : null,
-    pillCls: pillEl ? (pillEl.className || '') : null,
-  };
-}
-function boxParts(box) {
-  if (!box || box.children.length < 3) return null;
-  const head = boxHeadParts(box);
-  return {
-    k: head.k,
-    pill: head.pill,
-    pillCls: head.pillCls,
-    cond: box.children[1].textContent || '',
-    now: box.children[2].textContent || '',
-  };
-}
-// The AND/OR combination line above a multi-rule card's
-// subcards, or null for a one-rule card.
-function comboLine(card) {
-  const c = card.children.find((x) => (x.className || '').split(' ').includes('tx-rules-combo'));
-  return c ? elText(c) : null;
-}
-
 class El {
   constructor(tag) {
     this.tagName = (tag || 'div').toUpperCase();
@@ -337,13 +231,12 @@ class El {
   querySelectorAll() { return []; }
 }
 
-// The tab bar, the tab sections and the burger links, modelled so
+// The tab bar and the tab sections, modelled so
 // the app's tab code has something to switch (copied from 094).
 function tabModels() {
   if (!els.__tabbtn) {
     els.__tabbtn = {};
     els.__tabsec = {};
-    els.__burger = {};
     ['dashboard', 'bitcoin', 'settings', 'logs'].forEach(function (t) {
       var b = new El('button');
       b.dataset.tab = t;
@@ -353,9 +246,6 @@ function tabModels() {
       s.id = 'tab-' + t;
       if (t === 'dashboard') s.classList.add('active');
       els.__tabsec[t] = s;
-      var a = new El('a');
-      a.dataset.tabLink = t;
-      els.__burger[t] = a;
     });
   }
   return els;
@@ -375,7 +265,6 @@ global.document = {
   querySelectorAll: (sel) => {
     if (sel === '#tabs button') return tabEls();
     if (sel === 'section.tab') return tabSections();
-    if (sel === '#burger-menu a[data-tab-link]') { tabModels(); return Object.values(els.__burger); }
     return [];
   },
   createElement: (tag) => new El(tag),
@@ -551,8 +440,8 @@ function errorCardVisible() {
     (st1.bitcoin.txs || []).length === 1 && (st1.bitcoin.txs[0] || {}).label === 'Dom Error', (st1.bitcoin.txs || []).length);
   await rerender(appJs); // simulate the reload
   check('error: error card hidden again after restore + reload', !errorCardVisible(), '');
-  check('error: tx card visible again after restore + reload',
-    txCards().some((c) => cardTitle(c) === 'Dom Error'), txCards().map(cardTitle).join(', '));
+  check('error: the tx is listed again after restore + reload',
+    txvRowNames().includes('Dom Error'), txvRowNames().join(', '));
 
   // --- break it again, start fresh --------------------------------------
   await stopApp();

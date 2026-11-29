@@ -19,6 +19,8 @@
   <div class="hdr-actions">
     <!-- Hide BTC amounts: dots in place of amounts (Settings > Safety). -->
     <button class="iconbtn" id="btn-amounts" type="button" style="display:none" title="Hide amounts" aria-label="Hide amounts" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><svg class="eye-shut" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 9 6 9 6a17 17 0 01-2.6 3.2M6.6 6.6C4.3 8.2 3 12 3 12s4 6 9 6a9 9 0 004.2-1M9.9 9.9a3 3 0 004.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+    <!-- Add a transaction from anywhere (the same pop-up as "+ Add"). -->
+    <button class="iconbtn add" id="btn-add-tx" type="button" title="Add a transaction" aria-label="Add a transaction"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
     <!-- Alerts: what needs a look now (header.js). -->
     <div class="alerts">
       <button class="iconbtn" id="btn-alerts" type="button" title="Alerts" aria-label="Alerts" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg><span class="badge" id="alerts-count" style="display:none"></span></button>
@@ -297,19 +299,6 @@
         <button type="button" class="txv-back" id="txv-back">‹ Transactions</button>
         <div class="card txv-empty" id="txv-empty"><p class="muted">Select a transaction to see it in full.</p></div>
         <div class="card txv-panel" id="txv-panel" style="display:none"></div>
-        <details class="card staged" id="btc-card" open>
-          <summary><span class="sum-text">Active</span><button id="btn-btc-add-pill" class="add-tx-pill" type="button">+ Add Tx</button></summary>
-          <div id="btc-active-list"></div>
-        </details>
-        <details class="card pending" id="pending-card" open>
-          <summary>Pending</summary>
-          <div id="btc-pending-list"></div>
-        </details>
-        <details class="card archived" id="archived-card">
-          <summary>Archived</summary>
-          <p class="muted">Transactions that have already been broadcast, or whose inputs were declared spent.</p>
-          <div id="btc-archived-list"></div>
-        </details>
       </div>
     </div>
   </section>
@@ -331,19 +320,6 @@
     </div>
     <div class="set-content" id="set-content">
     <button type="button" class="set-back" id="set-back">‹ Settings</button>
-    <div class="settings-filter" id="settings-filter">
-      <label for="filter-select">Show:</label>
-      <select id="filter-select" aria-label="Filter settings">
-        <option value="all" selected>All settings</option>
-        <option value="general">General</option>
-        <option value="checkin">Check-in Trigger</option>
-        <option value="price">BTC Price Trigger</option>
-        <option value="utxo">UTXO Trigger</option>
-        <option value="blockheight">Block Height Trigger</option>
-        <option value="setdate">Set Date Trigger</option>
-        <option value="feemarket">Fee Market Trigger</option>
-      </select>
-    </div>
 
     <div class="set-group" id="sg-safety" data-group="safety">
       <div class="set-group-head"><h1>Safety</h1><p class="lead">Pause or hold what would fire.</p></div>
@@ -401,7 +377,11 @@
         <h2>All transactions</h2>
         <button class="help-btn" id="help-arm" data-help="arm" aria-label="About this setting" title="About this setting">?</button>
       </div>
-      <p><button id="btn-arm-all" class="primary">Arm all active</button> <button id="btn-disarm-all">Disarm all active</button> <button id="btn-btc-broadcast-armed" class="danger">Broadcast armed</button></p>
+      <div class="arm-row"><button id="btn-arm-all" class="primary">Arm all active</button><button id="btn-disarm-all">Disarm all active</button></div>
+      <div class="arm-danger">
+        <button id="btn-btc-broadcast-armed" class="danger">Broadcast armed</button>
+        <span class="muted">Sends every armed transaction and set now, without waiting for its trigger.</span>
+      </div>
       <p id="arm-all-msg" class="muted"></p>
     </div>
 
@@ -889,6 +869,27 @@
     <div id="set-rules-list"></div>
     <p><button type="button" id="set-add-rule" class="rule-add">+ Add rule</button></p>
     <p id="set-rules-cap-note" class="muted" style="display:none">Maximum 5 rules per trigger set.</p>
+    </div>
+    <div id="set-route-section">
+      <label for="set-route">Broadcast via</label>
+      <select id="set-route">
+        <option value="public" selected>Public mempool</option>
+        <option value="slipstream">Slipstream (MARA)</option>
+        <option value="mixed" id="set-route-mixed" disabled hidden>Mixed — pick one for all</option>
+      </select>
+      <div id="set-fallback-row" style="display:none">
+        <label for="set-fallback">Public Fallback</label>
+        <select id="set-fallback">
+          <option value="" selected>Never</option>
+          <option value="1">1 day</option>
+          <option value="3">3 days</option>
+          <option value="7">7 days</option>
+          <option value="14">14 days</option>
+          <option value="30">30 days</option>
+          <option value="60">60 days</option>
+          <option value="90">90 days</option>
+        </select>
+      </div>
     </div>
     <p>
       <button id="btn-set-save" class="primary">Save changes</button>

@@ -160,4 +160,4 @@ async function refreshPriceIfStale() {
   } catch (e) { console.error('price refresh failed:', e); }
 }
 
-module.exports = { priceSourcesOf, priceSourceError, priceAgreementPctOf, checkCadenceSecondsOf, fetchPriceCached, NODE_FEE_CACHE_TTL_MS, fetchNodeFeesCached, fetchTipHeightsCached, priceCacheForState, exchangeStatusFor, refreshPriceIfStale };
+module.exports = { priceSourcesOf, priceSourceError, priceAgreementPctOf, checkCadenceSecondsOf, fetchPriceCached, fetchNodeFeesCached, fetchTipHeightsCached, priceCacheForState, exchangeStatusFor, refreshPriceIfStale };

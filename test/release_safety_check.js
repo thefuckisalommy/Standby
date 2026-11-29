@@ -136,6 +136,29 @@ let receiver;
   assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'pending').label, 'Tx renamed');
   console.log('PASS pending and archived sets are label-only on the server');
 
+  // A stale member does not lock its set: trigger, arm, members and route
+  // still change for the members that can be sent.
+  s = seed();
+  s.bitcoin.txs = [
+    { ...tx, id: 'live', broadcastVia: 'public' },
+    { ...tx, id: 'stale', broadcastVia: 'public', release: { status: 'stale', error: 'inputs spent' } },
+    { ...tx, id: 'extra' },
+  ];
+  s.bitcoin.sets = [{ id: 'stale-set', enabled: true, txIds: ['live', 'stale'], trigger: manual }];
+  store.saveState(data, s);
+  assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', JSON.stringify({ trigger: checkinTrig, triggerConfirmed: true }), s, 'PUT')).status, 200);
+  assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', '{"enabled":false}', s, 'PUT')).status, 200);
+  assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', '{"broadcastVia":"slipstream"}', s, 'PUT')).status, 200);
+  assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', '{"txIds":["live","extra"]}', s, 'PUT')).status, 200);
+  fresh = store.loadState(data);
+  const staleSet = fresh.bitcoin.sets.find((x) => x.id === 'stale-set');
+  assert.equal(JSON.stringify(staleSet.trigger.rules.map((x) => x.type)), '["checkin"]');
+  assert.equal(staleSet.enabled, false);
+  assert.equal(JSON.stringify(staleSet.txIds), '["live","extra"]');
+  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'live').broadcastVia, 'slipstream');
+  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'stale').broadcastVia, 'public');
+  console.log('PASS a stale member does not lock its set');
+
   for (const missing of [false, true]) {
     s = seed(); s.settings.graceEnabled = false;
     store.saveState(data, s); store.saveState(data, s);

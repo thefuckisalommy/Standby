@@ -1,8 +1,8 @@
 // Standby DOM checks: runs the page's scripts (public/js/) in Node against a minimal DOM
 // shim (El class, document/window/fetch stubs) and checks the rendered UI:
-// cards and trigger subcards, readiness rows, exchange and node rows,
+// the transactions list and detail, readiness rows, exchange and node rows,
 // check-in bars, the grace card, Getting Started, the Add popup, status
-// pills, Settings cards, help and filter, history, rule sets, trigger sets
+// pills, Settings cards and help, history, rule sets, trigger sets
 // and the live view. Runs against the app on :3478, seeded by
 // dom_launcher099.py (armed txs of each trigger type, one check-in, one
 // release check). setInterval is captured, not scheduled, so the process
@@ -19,111 +19,140 @@ function elText(el) {
   if (el.textContent) return el.textContent;
   return (el.children || []).map(elText).join('');
 }
-function cardTitle(card) {
-  for (const c of card.children) {
-    if (c.className === 'tx-head' && c.children.length) return c.children[0].textContent;
+// --- Transactions (js/txview.js) ---
+// A "card" is the detail of one transaction or set: its section is
+// chosen, its row clicked and the detail panel's children kept. The
+// list's own view (section, selection, phone screen) is put back after.
+const TXV_SECS = ['active', 'pending', 'archived'];
+function kidsWith(el, cls) { return ((el && el.children) || []).filter((c) => (c.className || '').split(' ').includes(cls)); }
+function kidWith(el, cls) { return kidsWith(el, cls)[0] || null; }
+function txvListRows() { return kidsWith(els['txv-rows'], 'txv-row'); }
+function txvRowName(r) { return elText(kidWith(kidWith(r, 'txv-r1'), 'txv-name')); }
+function txvView() {
+  return {
+    sec: TXV_SECS.find((x) => els['txv-seg-' + x] && els['txv-seg-' + x].classList.contains('on')) || 'active',
+    key: (txvListRows().find((r) => r.classList.contains('sel')) || { dataset: {} }).dataset.key || null,
+    open: !!(els['txv'] && els['txv'].classList.contains('detail-open')),
+  };
+}
+function txvRestore(v) {
+  els['txv-seg-' + v.sec].click();
+  const r = txvListRows().find((x) => x.dataset.key === v.key);
+  if (r) r.click();
+  if (!v.open) els['txv-back'].click();
+}
+function snapCard() {
+  const p = els['txv-panel'];
+  return p && p.style.display !== 'none' ? { children: p.children.slice() } : null;
+}
+// Every card in one section ('active', 'pending' or 'archived').
+function listCards(sec) {
+  const v = txvView();
+  els['txv-seg-' + sec].click();
+  const out = [];
+  const n = txvListRows().length;
+  for (let i = 0; i < n; i++) {
+    const r = txvListRows()[i];
+    if (!r) continue;
+    r.click();
+    const c = snapCard();
+    if (c) out.push(c);
+  }
+  txvRestore(v);
+  return out;
+}
+function txCards() {
+  return TXV_SECS.reduce((a, x) => a.concat(listCards(x)), []);
+}
+function cardByTitle(title) {
+  const v = txvView();
+  let found = null;
+  for (const x of TXV_SECS) {
+    els['txv-seg-' + x].click();
+    const r = txvListRows().find((y) => txvRowName(y) === title);
+    if (r) { r.click(); found = snapCard(); break; }
+  }
+  txvRestore(v);
+  return found;
+}
+// Select a card in the list (left selected) and return its detail.
+function selectCard(title) {
+  for (const x of TXV_SECS) {
+    els['txv-seg-' + x].click();
+    const r = txvListRows().find((y) => txvRowName(y) === title);
+    if (r) { r.click(); return snapCard(); }
   }
   return null;
 }
-function cardButton(card, label) {
-  for (const c of card.children) {
-    if (c.className === 'tx-actions') {
-      for (const b of c.children) { if (b.textContent === label) return b; }
-    }
+// Which section a card's row is in, or null.
+function cardSection(title) {
+  const v = txvView();
+  let found = null;
+  for (const x of TXV_SECS) {
+    els['txv-seg-' + x].click();
+    if (txvListRows().some((y) => txvRowName(y) === title)) { found = x; break; }
   }
-  return null;
+  txvRestore(v);
+  return found;
+}
+function cardHead(card) { return card ? kidWith(card, 'txv-dhead') : null; }
+function cardTitle(card) {
+  const h = kidWith(cardHead(card), 'txv-dt');
+  const t = h && h.children.find((c) => c.tagName === 'H2');
+  return t ? t.textContent : null;
 }
 function cardStatus(card) {
-  // the pill lives in the head row, top-right
-  for (const c of card.children) {
-    if (c.className === 'tx-head' && c.children.length) {
-      for (const h of c.children) { if (h.className && h.className.split(' ')[0] === 'pill') return h; }
-    }
-  }
-  return null;
+  return kidWith(kidWith(kidWith(cardHead(card), 'txv-dt'), 'txv-armwrap'), 'pill');
 }
-function cardDetails(card) {
-  for (const c of card.children) { if (c.className === 'tx-details') return c; }
-  // Card-level Details: null for every card now (a tx's Details lives in
-  // its blue tx subcard; see txItemDetails).
-  for (const c of card.children) {
-    if (c.className === 'tx-trigger') {
-      for (const b of c.children) { if (b.className === 'tx-details') return b; }
-    }
-  }
-  return null;
+function cardSwitch(card) {
+  const sw = kidWith(kidWith(kidWith(cardHead(card), 'txv-dt'), 'txv-armwrap'), 'switch');
+  return sw ? sw.children.find((c) => c.tagName === 'INPUT') : null;
 }
-// A tx's Details, inside its blue .tx-item subcard.
-function txItemDetails(card) {
-  for (const c of card.children) {
-    if ((c.className || '').split(' ').includes('tx-item')) {
-      for (const b of c.children) { if (b.className === 'tx-details') return b; }
-    }
-  }
-  return null;
+const BUTTON_NAMES = { 'Dry-run': 'Dry run', 'Broadcast Now': 'Broadcast' };
+function cardButton(card, label) {
+  const want = BUTTON_NAMES[label] || label;
+  return (kidWith(cardHead(card), 'txv-acts') || { children: [] }).children.find((b) => b.textContent === want) || null;
 }
-// Details inside a trigger subcard: always null now, and the checks assert
-// that.
-function detailsInTriggerBox(card) {
-  const boxes = triggerBoxes(card);
-  if (!boxes.length) return null;
-  const box = boxes[boxes.length - 1];
-  return box.children.find((c) => c.className === 'tx-details') || null;
+// A section of the detail by its heading ("Fires when", "Transactions").
+function cardSec(card, title) {
+  return kidsWith(card, 'txv-sec').find((x) => elText(kidWith(kidWith(x, 'txv-sh'), 'txv-k')) === title) || null;
 }
+// One block per transaction in the detail.
+function txBlocks(card) { return kidsWith(cardSec(card, 'Transactions'), 'txv-txb'); }
 // Toggle a <details> by hand and fire its listener (the shim has no native
 // behaviour).
 function toggleDetails(el, open) {
   el.open = open;
   (el.listeners.toggle || []).forEach((f) => f({ target: el }));
 }
-// True when the tx's Details holds a direct child with the given class.
-function detailsContains(card, cls) {
-  const d = txItemDetails(card);
-  return !!d && d.children.some((x) => (x.className || '').split(' ').includes(cls));
-}
-// The index of a direct child of the card with the given class, or
-// -1 — so a check can prove one line sits below another on the card.
-function cardChildIndex(card, cls) {
-  return card.children.findIndex((x) => (x.className || '').split(' ').includes(cls));
-}
-// Index of a direct child with exactly this class (an includes() match
-// cannot tell 'tx-trigger' from 'tx-trigger tx-item').
-function cardChildExactIndex(card, cls) {
-  return card.children.findIndex((x) => x.className === cls);
-}
-function listCards(id) {
-  return (els[id] && els[id].children || []).filter((c) => c.className && c.className.split(' ').includes('tx-card'));
-}
-function txCards() {
-  return listCards('btc-active-list').concat(listCards('btc-pending-list')).concat(listCards('btc-archived-list'));
-}
-function cardByTitle(title) {
-  return txCards().find((c) => cardTitle(c) === title);
-}
-// --- 0.8.0 helpers ---
-function triggerBox(card) {
-  for (const c of card.children) { if (c.className === 'tx-trigger') return c; }
-  return null;
-}
-function triggerParts(card) {
-  // A subcard's three spans (type with pill, condition, state), or null
-  // when missing.
-  const box = triggerBox(card);
-  if (!box || box.children.length < 3) return null;
-  const head = boxHeadParts(box);
-  return {
-    box,
-    k: head.k,
-    pill: head.pill,
-    pillCls: head.pillCls,
-    cond: box.children[1].textContent || '',
-    now: box.children[2].textContent || '',
-  };
-}
-// The card face: every direct child EXCEPT the <details> — the
-// text a user sees without expanding anything.
+// Everything the detail shows, as text.
 function cardFaceText(card) {
-  return card.children.filter((c) => c.className !== 'tx-details').map(elText).join(' ');
+  return card ? card.children.map(elText).join(' ') : '';
+}
+// One transaction's Details in the detail, opened, read and closed again:
+// { Fee: '…', 'Broadcast via': '…', … }, or null.
+function txDetailsOf(title, i = 0) {
+  const v = txvView();
+  let out = null;
+  for (const x of TXV_SECS) {
+    els['txv-seg-' + x].click();
+    const r = txvListRows().find((y) => txvRowName(y) === title);
+    if (!r) continue;
+    r.click();
+    const tog = () => kidWith(txBlocks(snapCard())[i], 'txv-more');
+    if (tog()) {
+      tog().click();
+      const dl = kidWith(txBlocks(snapCard())[i], 'txv-dl');
+      if (dl) {
+        out = {};
+        for (let k = 0; k + 1 < dl.children.length; k += 2) out[elText(dl.children[k])] = elText(dl.children[k + 1]);
+      }
+      tog().click();
+    }
+    break;
+  }
+  txvRestore(v);
+  return out;
 }
 // Readiness blocks: one .readiness-tx per active trigger set, a
 // .readiness-tx-row (label, status pill, fee pill on a standalone row)
@@ -171,18 +200,16 @@ function readinessMembers(label) {
       kids: (c.children || []).length,
     }));
 }
-// A card's shared-input warning lines, in stored order (elements and text,
-// so a tick test can check identity).
+// A card's status line (sent, submitted, failed) under its first
+// transaction, or ''.
+function statusLineOf(card) {
+  return card ? elText(kidWith(txBlocks(card)[0], 'txv-txl')) : '';
+}
+// A card's warning lines (shared input, timelock), in order.
 function warnLines(card) {
   if (!card) return null;
   const out = [];
-  for (const c of card.children) {
-    if ((c.className || '').split(' ').includes('tx-item')) {
-      for (const k of c.children) {
-        if ((k.className || '').split(' ').includes('tx-warn')) out.push({ el: k, text: k.textContent || '' });
-      }
-    }
-  }
+  txBlocks(card).forEach((b) => kidsWith(b, 'txv-txw').forEach((k) => out.push({ el: k, text: k.textContent || '' })));
   return out;
 }
 // Check-in bars: label, fill width, caption and class ('frozen' when
@@ -335,39 +362,38 @@ function panelRowVisible(panel, rowId) {
   const row = findById(panel, rowId);
   return !!(row && row.style.display !== 'none');
 }
-// Every .tx-trigger box on a card, in order — a one-rule card
-// has exactly one, a multi-rule card one per rule.
+// The detail's trigger lines, one per rule ("Fires when").
 function triggerBoxes(card) {
-  return card.children.filter((c) => c.className === 'tx-trigger');
+  return kidsWith(kidWith(cardSec(card, 'Fires when'), 'txv-rules'), 'txv-rl');
 }
-// The subcard header row: type key plus per-rule pill (none for manual).
-function boxHeadParts(box) {
-  const head = box && box.children[0];
-  if (!head || !(head.className || '').split(' ').includes('tx-trigger-head')) return { k: '', pill: null, pillCls: null };
-  // Find the pill by class: children[1] may be the BTC amount.
-  const pillEl = (head.children || []).find((c) => (c.className || '').split(' ').includes('pill'));
-  return {
-    k: (head.children[0] && head.children[0].textContent) || '',
-    pill: pillEl ? (pillEl.textContent || '') : null,
-    pillCls: pillEl ? (pillEl.className || '') : null,
-  };
-}
+// One trigger line: its type word, AND / OR, its Met pill, and the full
+// condition and state (the hover title, "condition · state").
 function boxParts(box) {
-  if (!box || box.children.length < 3) return null;
-  const head = boxHeadParts(box);
+  if (!box) return null;
+  const ty = kidWith(box, 'txv-ty');
+  const op = kidWith(ty, 'txv-op');
+  const pill = kidWith(box, 'pill');
+  const crt = kidWith(kidWith(box, 'txv-cr'), 'txv-crt');
+  const title = (crt && crt.title) || '';
+  const cut = title.indexOf(' · ');
   return {
-    k: head.k,
-    pill: head.pill,
-    pillCls: head.pillCls,
-    cond: box.children[1].textContent || '',
-    now: box.children[2].textContent || '',
+    box,
+    k: ty ? elText(ty.children[ty.children.length - 1]) : '',
+    op: op ? op.textContent : null,
+    pill: pill ? pill.textContent : null,
+    pillCls: pill ? pill.className.split(' ').filter((c) => c !== 'txv-st').join(' ') : null,
+    words: crt ? crt.textContent : '',
+    cond: cut === -1 ? title : title.slice(0, cut),
+    now: cut === -1 ? '' : title.slice(cut + 3),
   };
 }
-// The AND/OR combination line above a multi-rule card's
-// subcards, or null for a one-rule card.
+function triggerParts(card) {
+  return card ? boxParts(triggerBoxes(card)[0]) : null;
+}
+// AND / OR between a card's rules, or null for one rule.
 function comboLine(card) {
-  const c = card.children.find((x) => (x.className || '').split(' ').includes('tx-rules-combo'));
-  return c ? elText(c) : null;
+  const p = boxParts(triggerBoxes(card)[1]);
+  return p ? p.op : null;
 }
 
 class El {
@@ -438,13 +464,12 @@ class El {
   }
 }
 
-// The tab bar, the tab sections and the burger links, modelled so
+// The tab bar and the tab sections, modelled so
 // the app's tab code has something to switch (copied from 094).
 function tabModels() {
   if (!els.__tabbtn) {
     els.__tabbtn = {};
     els.__tabsec = {};
-    els.__burger = {};
     ['dashboard', 'bitcoin', 'settings', 'logs'].forEach(function (t) {
       var b = new El('button');
       b.dataset.tab = t;
@@ -454,9 +479,6 @@ function tabModels() {
       s.id = 'tab-' + t;
       if (t === 'dashboard') s.classList.add('active');
       els.__tabsec[t] = s;
-      var a = new El('a');
-      a.dataset.tabLink = t;
-      els.__burger[t] = a;
     });
   }
   return els;
@@ -476,7 +498,6 @@ global.document = {
   querySelectorAll: (sel) => {
     if (sel === '#tabs button') return tabEls();
     if (sel === 'section.tab') return tabSections();
-    if (sel === '#burger-menu a[data-tab-link]') { tabModels(); return Object.values(els.__burger); }
     return [];
   },
   createElement: (tag) => new El(tag),
@@ -566,33 +587,31 @@ function check(name, cond, detail) {
   check('check-in card static: no total check-ins count anywhere on the page',
     idx.indexOf('total') === -1, '');
 
-  // --- 1. trigger subcard on each of the seven cards ---
+  // --- 1. the trigger line of each of the seven ---
   // The UTXO condition shows the outpoint as 'f4184f…:1'.
   const trigExpect = {
-    'Dom Check-in': { k: 'TRIGGER - CHECK-IN', cond: 'Fires when you don\u2019t check in for 35 days', now: 'of 35 days since last check-in' },
-    'Dom Price': { k: 'TRIGGER - BTC PRICE', cond: 'Fires when BTC price \u2265 $150,000', now: 'BTC price currently $98,200' },
-    'Dom UTXO': { k: 'TRIGGER - UTXO', cond: 'Fires when UTXO f4184f\u2026:1 is spent', now: 'still unspent' },
-    'Dom Manual': { k: 'TRIGGER - MANUAL', cond: 'Never fires \u2014 manual only', now: 'Waiting for manual broadcast' },
-    'Dom Blockheight': { k: 'TRIGGER - BLOCK HEIGHT', cond: 'Fires when the chain reaches block 950,000', now: 'Chain at block 900,000 of 950,000' },
-    'Dom Setdate': { k: 'TRIGGER - SET DATE', cond: 'Fires on Dec 31, 2029, 7:00 PM', now: 'fires on Dec 31, 2029, 7:00 PM' },
-    'Dom Feemarket': { k: 'TRIGGER - FEE MARKET', cond: 'Fires when tx fees are <= 0.5 sat/vB', now: 'Economy fee currently 1 sat/vB' },
+    'Dom Check-in': { k: 'Check-in', cond: 'Fires when you don\u2019t check in for 35 days', now: 'of 35 days since last check-in' },
+    'Dom Price': { k: 'Price', cond: 'Fires when BTC price \u2265 $150,000', now: 'BTC price currently $98,200' },
+    'Dom UTXO': { k: 'UTXO', cond: 'Fires when UTXO f4184f\u2026:1 is spent', now: 'still unspent' },
+    'Dom Manual': { k: 'Manual', cond: 'Never fires \u2014 manual only', now: 'Waiting for manual broadcast' },
+    'Dom Blockheight': { k: 'Block', cond: 'Fires when the chain reaches block 950,000', now: 'Chain at block 900,000 of 950,000' },
+    'Dom Setdate': { k: 'Date', cond: 'Fires on Dec 31, 2029, 7:00 PM', now: 'fires on Dec 31, 2029, 7:00 PM' },
+    'Dom Feemarket': { k: 'Fees', cond: 'Fires when tx fees are <= 0.5 sat/vB', now: 'Economy fee currently 1 sat/vB' },
   };
   for (const label of Object.keys(trigExpect)) {
     const card = cardByTitle(label);
     const parts = card && triggerParts(card);
     const exp = trigExpect[label];
-    check('trigger 0.8.0: "' + label + '" subcard has exactly 3 rows (header / condition / state)',
-      !!parts && parts.box && parts.box.children.filter((c) => c.className !== 'tx-details').length === 3,
-      parts ? 'children=' + parts.box.children.length : 'no subcard');
-    check('details in tx subcard: "' + label + '" Details lives inside its blue tx subcard, never inside a trigger subcard (0.8.7 fix, round 3)',
-      !!card && !!txItemDetails(card) && !detailsInTriggerBox(card), '');
+    check('trigger: "' + label + '" has one trigger line and one transaction',
+      !!card && triggerBoxes(card).length === 1 && txBlocks(card).length === 1, card ? triggerBoxes(card).length + '/' + txBlocks(card).length : 'no card');
     check('trigger 0.8.0: "' + label + '" has the type label "' + exp.k + '"', !!parts && parts.k === exp.k, parts ? parts.k : 'no subcard');
     check('trigger 0.8.0: "' + label + '" condition reads "' + exp.cond + '"', !!parts && parts.cond === exp.cond, parts ? parts.cond : 'no subcard');
     check('trigger 0.8.0: "' + label + '" state line reads "' + exp.now + '"', !!parts && parts.now.indexOf(exp.now) !== -1, parts ? parts.now : 'no subcard');
   }
-  check('trigger 0.8.0: the card is a trigger set — amount, then the sub-line, then the blue tx subcard with Details inside it, then the trigger subcard(s)',
-    cards0.length === 7 && cards0.every((c) => cardChildIndex(c, 'tx-amount') === 1 && cardChildIndex(c, 'tx-item') === 3 && cardChildExactIndex(c, 'tx-trigger') === 4 && !!txItemDetails(c) && !detailsInTriggerBox(c) && cardChildIndex(c, 'tx-details') === -1),
-    cards0.map((c) => cardChildIndex(c, 'tx-amount') + '/' + cardChildIndex(c, 'tx-item') + '/' + cardChildExactIndex(c, 'tx-trigger') + '/' + cardChildIndex(c, 'tx-details')).join(' '));
+  check('trigger: each detail reads head, the two boxes, Fires when, then Transactions',
+    cards0.length === 7 && cards0.every((c) => c.children.slice(0, 4).map((x) => x.className).join(',') === 'txv-dhead,txv-boxes,txv-sec,txv-sec'
+      && !!cardSec(c, 'Fires when') && c.children.indexOf(cardSec(c, 'Fires when')) < c.children.indexOf(cardSec(c, 'Transactions'))),
+    cards0.map((c) => c.children.map((x) => x.className).join(',')).join(' | '));
 
   // --- 2. the readiness card: one block per armed tx ---
   const blocks = readinessBlocks();
@@ -628,19 +647,14 @@ function check(name, cond, detail) {
   }
 
   // --- 3. Fee and route live inside Details ---
-  // Checked by class, not text ('Dom Feemarket' contains 'Fee').
   for (const label of Object.keys(trigExpect)) {
     const card = cardByTitle(label);
-    const faceKids = card ? card.children.filter((c) => c.className !== 'tx-details') : [];
-    const hasFeeRow = faceKids.some((c) => (c.className || '').split(' ').includes('tx-fee'));
-    const hasRouteRow = faceKids.some((c) => (c.className || '').split(' ').includes('tx-route'));
-    check('details 0.8.1: "' + label + '" face has no Fee row and no Broadcast via row', !!card && !hasFeeRow && !hasRouteRow, faceKids.map((c) => c.className).join(','));
-    const det = card && txItemDetails(card);
-    check('details 0.8.0: "' + label + '" Details exists and starts collapsed', !!det && det.open === false, det ? 'open=' + det.open : 'no Details');
-    if (det) toggleDetails(det, true);
-    check('details 0.8.0: "' + label + '" Details holds the Fee row and the Broadcast via row once opened',
-      !!card && detailsContains(card, 'tx-fee') && detailsContains(card, 'tx-route'),
-      card ? (txItemDetails(card) ? txItemDetails(card).children.map((x) => x.className).join(',') : 'no tx-item Details') : 'no card');
+    const blk = card && txBlocks(card)[0];
+    check('details: "' + label + '" Details starts closed (no Fee or Broadcast via showing)',
+      !!blk && !kidWith(blk, 'txv-dl') && !!kidWith(blk, 'txv-more'), blk ? blk.children.map((x) => x.className).join(',') : 'no card');
+    const det = txDetailsOf(label);
+    check('details: "' + label + '" Details holds the Fee and Broadcast via once opened',
+      !!det && 'Fee' in det && 'Broadcast via' in det, det ? Object.keys(det).join(',') : 'no Details');
   }
 
   // --- 4. the check-in strip is visible with an armed check-in tx ---
@@ -1331,16 +1345,13 @@ function check(name, cond, detail) {
     !!rbPrice && rbPrice.state === 'Fires when BTC price \u2265 $150,000', rbPrice ? rbPrice.state : 'no block');
   const priceCard2 = cardByTitle('Dom Price');
   const partsPrice = priceCard2 && triggerParts(priceCard2);
-  check('exchange status: the Dom Price subcard has exactly 3 rows',
-    !!partsPrice && partsPrice.box && partsPrice.box.children.filter((c) => c.className !== 'tx-details').length === 3,
-    partsPrice ? 'children=' + partsPrice.box.children.length : 'no subcard');
-  check('exchange status: the Dom Price subcard row 1 is the header "TRIGGER - BTC PRICE"',
-    !!partsPrice && partsPrice.k === 'TRIGGER - BTC PRICE', partsPrice ? partsPrice.k : 'no subcard');
-  check('exchange status: the Dom Price subcard row 2 is the condition "Fires when BTC price ≥ $150,000"',
+  check('exchange status: the Dom Price trigger line is the Price type',
+    !!partsPrice && partsPrice.k === 'Price', partsPrice ? partsPrice.k : 'no subcard');
+  check('exchange status: the Dom Price trigger condition is the condition "Fires when BTC price ≥ $150,000"',
     !!partsPrice && partsPrice.cond === 'Fires when BTC price \u2265 $150,000', partsPrice ? partsPrice.cond : 'no subcard');
-  check('exchange status: the Dom Price subcard row 3 is only the current price "BTC price currently $98,200"',
+  check('exchange status: the Dom Price trigger state is only the current price "BTC price currently $98,200"',
     !!partsPrice && partsPrice.now === 'BTC price currently $98,200', partsPrice ? partsPrice.now : 'no subcard');
-  check('exchange status: the Dom Price subcard row 3 has no source note (no provider names, no parenthesis)',
+  check('exchange status: the Dom Price trigger state has no source note (no provider names, no parenthesis)',
     !!partsPrice && partsPrice.now.indexOf('CoinGecko') === -1 && partsPrice.now.indexOf('Coinbase') === -1
     && partsPrice.now.indexOf('(') === -1 && partsPrice.now.indexOf('·') === -1,
     partsPrice ? partsPrice.now : 'no subcard');
@@ -1349,23 +1360,13 @@ function check(name, cond, detail) {
   check('dry-run source detail: the Dom Price card has a Dry-run button', !!priceDry, '');
   if (priceDry) priceDry.click();
   await new Promise((r) => setTimeout(r, 2500));
+  // The detail shows the last dry run (its full note, with the price
+  // sources, is in the Logs; the API tests check its text).
   const priceCard3 = cardByTitle('Dom Price');
-  let dryLine = '';
-  if (priceCard3) {
-    // The dry-run line lives inside the blue tx subcard.
-    const dryKids = [];
-    for (const c of priceCard3.children) {
-      dryKids.push(c);
-      if ((c.className || '').split(' ').includes('tx-item')) {
-        for (const b of c.children) dryKids.push(b);
-      }
-    }
-    for (const c of dryKids) {
-      if (c.className && c.className.split(' ').includes('tx-dryrun')) dryLine = c.textContent || '';
-    }
-  }
-  check('dry-run source detail: a dry run of the price tx shows the source detail in its notes',
-    dryLine.indexOf('Price sources: CoinGecko $98,200 · Coinbase $98,200') !== -1, dryLine || 'no dry-run line');
+  const drySec = priceCard3 && kidsWith(priceCard3, 'txv-sec').find((x) => elText(kidWith(kidWith(x, 'txv-sh'), 'txv-k')).indexOf('Last dry run') === 0);
+  const dryLine = drySec ? elText(kidWith(drySec, 'txv-checks')) : '';
+  check('dry-run source detail: the Dom Price detail shows its last dry run',
+    dryLine.indexOf('ready, nothing broadcast') !== -1, dryLine || 'no dry-run section');
   // Degraded: clear the price cache, then a release check shows one source
   // down.
   const failCg2 = await realFetch('http://127.0.0.1:18275/__test__/price', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1687,33 +1688,16 @@ function check(name, cond, detail) {
     els['btc-primary-rpc-password'].type === 'password' && els['btc-primary-rpc-password-show'].title === 'Show password',
     els['btc-primary-rpc-password'].type);
 
-  // --- 11. Staged Transactions card ---
-  // A <details>, open by default.
-  check('staged card: the card is titled "Active" (static HTML)',
-    idx.indexOf('<span class="sum-text">Active</span>') !== -1 && idx.indexOf('id="btc-card"') !== -1, '');
-  check('staged card: the old "Pre-signed Bitcoin transactions" title is gone (static HTML)',
+  // --- 11. The old full cards are gone ---
+  check('tx tab static: the old Active / Pending / Archived cards are gone',
+    ['btc-card', 'pending-card', 'archived-card', 'btc-active-list', 'btn-btc-add-pill'].every((id) => idx.indexOf('id="' + id + '"') === -1), '');
+  check('tx tab static: the old "Pre-signed Bitcoin transactions" title is gone (static HTML)',
     idx.indexOf('Pre-signed Bitcoin transactions') === -1, '');
-  const btcTag = (idx.match(/<details[^>]*id="btc-card"[^>]*>/) || [''])[0];
-  check('staged card: the card is a <details> open by default (static HTML)',
-    btcTag.indexOf('<details') === 0 && btcTag.indexOf(' open') !== -1, btcTag);
-  // Behaviour: the card starts open, collapses, and reopens.
-  const btcCard = document.getElementById('btc-card');
-  btcCard.open = true; // the HTML ships with the open attribute (verified above)
-  check('staged card: open by default', btcCard.open === true, 'open=' + btcCard.open);
-  toggleDetails(btcCard, false);
-  check('staged card: collapsing closes it', btcCard.open === false, 'open=' + btcCard.open);
-  toggleDetails(btcCard, true);
-  check('staged card: expanding reopens it', btcCard.open === true, 'open=' + btcCard.open);
 
   // --- 11b. Add popup ---
-  // The form lives in #add-modal, opened by Getting Started, the button at
-  // the bottom of the tab, and "+ Add Tx". There is no Broadcast all
-  // button.
-  check('add popup static: the oval "+ Add Tx" pill is in the Staged header',
-    idx.indexOf('id="btn-btc-add-pill"') !== -1 && idx.indexOf('+ Add Tx') !== -1, '');
-  check('add popup static: the pill is an oval (add-tx-pill class)',
-    idx.indexOf('class="add-tx-pill"') !== -1, '');
-  check('add popup static: the bottom open button reads "+ Add a pre-signed transaction"',
+  // The form lives in #add-modal, opened by Getting Started and the list's
+  // "+ Add". There is no Broadcast all button.
+  check('add popup static: the list has its "+ Add" button',
     idx.indexOf('id="btn-btc-add-open"') !== -1 && idx.indexOf('id="btn-btc-add-open" class="primary add-open-full"') !== -1, '');
   check('add popup static: the Add modal exists with the form inside',
     idx.indexOf('id="add-modal"') !== -1 && idx.indexOf('id="btc-hex"') !== -1
@@ -1726,22 +1710,17 @@ function check(name, cond, detail) {
     idx.indexOf('id="btn-btc-broadcast-armed"') !== -1, '');
   check('add popup static: "+ New trigger set" button is gone (removed Nov 21 — "+ Add Tx" is the way to create a set)',
     idx.indexOf('btn-btc-new-set') === -1 && idx.indexOf('New trigger set') === -1, '');
-  // The pill opens the popup. Its click is stopped before it reaches
-  // the summary, so the card stays open.
-  els['btn-btc-add-pill'].click();
-  check('add popup: the "+ Add Tx" pill opens the popup',
+  els['btn-btc-add-open'].click();
+  check('add popup: "+ Add" opens the popup',
     els['add-modal'] && els['add-modal'].classList.contains('open'),
     els['add-modal'] ? 'open=' + els['add-modal'].classList.contains('open') : 'no add-modal');
-  check('add popup: opening it from the pill does NOT collapse the Staged card',
-    btcCard.open === true, 'open=' + btcCard.open);
   // The X closes it.
   els['add-modal-x'].click();
   check('add popup: the X closes the popup',
     els['add-modal'] && !els['add-modal'].classList.contains('open'),
     els['add-modal'] ? 'open=' + els['add-modal'].classList.contains('open') : 'no add-modal');
-  // The bottom open button opens it too.
   els['btn-btc-add-open'].click();
-  check('add popup: the bottom "+ Add a pre-signed transaction" button opens the popup',
+  check('add popup: it opens again after the X',
     els['add-modal'] && els['add-modal'].classList.contains('open'),
     els['add-modal'] ? 'open=' + els['add-modal'].classList.contains('open') : 'no add-modal');
   els['btn-btc-add-cancel'].click();
@@ -1750,21 +1729,22 @@ function check(name, cond, detail) {
     els['add-modal'] ? 'open=' + els['add-modal'].classList.contains('open') : 'no add-modal');
 
   // --- 11c. Transactions list and detail (js/txview.js) ---
-  // One row per active card, the Active count matches, exactly one card
-  // is selected (the first row's), and each card carries a 4-cell
-  // summary strip.
+  // One row per active transaction or set (none a set member), the
+  // Active count matches, and exactly one is selected and shown (the
+  // first row's).
   const txvRows = () => els['txv-rows'].children.filter((r) => r.className === 'txv-row');
-  const activeCards = els['btc-active-list'].children.filter((c) => (c.className || '').indexOf('tx-card') !== -1);
-  const selCards = () => ['btc-active-list', 'btc-pending-list', 'btc-archived-list']
-    .flatMap((id) => els[id].children).filter((c) => c.classList && c.classList.contains('txv-sel'));
-  check('tx list: one row per active card',
-    txvRows().length === activeCards.length && activeCards.length >= 2,
-    'rows=' + txvRows().length + ' cards=' + activeCards.length);
+  const st11 = await (await fetch('/api/state')).json();
+  const members11 = new Set((st11.bitcoin.sets || []).flatMap((x) => x.txIds || []));
+  const activeN = (st11.bitcoin.txs || []).filter((t) => !members11.has(t.id) && !t.broadcasted && !t.release).length + (st11.bitcoin.sets || []).length;
+  const shownTitle = () => cardTitle(snapCard());
+  const selRows = () => txvRows().filter((r) => r.classList.contains('sel'));
+  check('tx list: one row per active transaction or set',
+    txvRows().length === activeN && activeN >= 2, 'rows=' + txvRows().length + ' want=' + activeN);
   check('tx list: the Active count matches the rows',
     els['txv-n-active'].textContent === String(txvRows().length), 'count=' + els['txv-n-active'].textContent);
-  check('tx list: exactly one card is shown, the first row’s',
-    selCards().length === 1 && cardTitle(selCards()[0]) === elText(txvRows()[0].children[0].children[0]),
-    'selected=' + selCards().length);
+  check('tx list: exactly one card is selected and shown, the first row’s',
+    selRows().length === 1 && selRows()[0] === txvRows()[0] && shownTitle() === txvRowName(txvRows()[0]),
+    'selected=' + selRows().length + ' shown=' + shownTitle());
   // A list card: name, then its arm switch; one line per trigger; one
   // line per transaction. The detail: two boxes (Sends, Made of).
   const firstRow = txvRows()[0];
@@ -1783,12 +1763,12 @@ function check(name, cond, detail) {
   const row2Name = elText(row2.children[0].children[0]);
   row2.click();
   check('tx list: tapping a row shows that card',
-    selCards().length === 1 && cardTitle(selCards()[0]) === row2Name, 'want ' + row2Name);
+    shownTitle() === row2Name, 'want ' + row2Name + ' got ' + shownTitle());
   check('tx list: tapping a row opens its screen (phone)', els['txv'].classList.contains('detail-open'), '');
   els['txv-back'].click();
   check('tx list: back returns to the list', !els['txv'].classList.contains('detail-open'), '');
   check('tx list: the selection stays after going back',
-    selCards().length === 1 && cardTitle(selCards()[0]) === row2Name, '');
+    shownTitle() === row2Name && selRows().length === 1, '');
   // Search narrows the rows; clearing it brings them back.
   els['txv-search'].value = 'zz-no-such-transaction';
   els['txv-search'].fire('input');
@@ -1796,13 +1776,13 @@ function check(name, cond, detail) {
     txvRows().length === 0 && els['txv-rows'].children.some((c) => (c.className || '').indexOf('txv-none') !== -1), '');
   els['txv-search'].value = '';
   els['txv-search'].fire('input');
-  check('tx list: clearing the search brings the rows back', txvRows().length === activeCards.length, 'rows=' + txvRows().length);
+  check('tx list: clearing the search brings the rows back', txvRows().length === activeN, 'rows=' + txvRows().length);
   // The Archived switch lists archived items (none yet, so it says so).
   els['txv-seg-archived'].click();
   check('tx list: the Archived switch is selected and its list is shown',
     els['txv-seg-archived'].classList.contains('on') && !els['txv-seg-active'].classList.contains('on'), '');
   els['txv-seg-active'].click();
-  check('tx list: back on Active, its rows return', txvRows().length === activeCards.length, 'rows=' + txvRows().length);
+  check('tx list: back on Active, its rows return', txvRows().length === activeN, 'rows=' + txvRows().length);
 
   // --- 11d. Settings groups and the Save bar (js/setview.js) ---
   // An edit in a section that saves shows the bar, naming the section;
@@ -2981,7 +2961,7 @@ function check(name, cond, detail) {
     { key: 'keys', title: 'Check-in API keys', bodyPhrase: 'The keys that can check in through the API', appliesPhrase: 'Check-in triggers only' },
     { key: 'backup', title: 'Data backup', bodyPhrase: 'Back up or restore everything Standby knows', appliesPhrase: 'General' },
   ];
-  // The App version card has no "?"; it is still filtered as General.
+  // The App version card has no "?".
   for (const h of HELP_KEYS) {
     check('help static: the ' + h.title + ' card has a "?" button in the served HTML',
       idx.indexOf('id="help-' + h.key + '"') !== -1, h.key);
@@ -3033,38 +3013,16 @@ function check(name, cond, detail) {
   check('help cadence: the served app.js no longer says the price and fee caches match the interval',
     appJs.indexOf('The price and fee caches match this interval') === -1, '');
 
-  // --- 23. Settings filter + trimmed card text ---
-  // The filter reads the same triggers array as the "?" pop-out
-  // (SETTINGS_HELP); cards keep at most one short hint line.
-  const CARD_KEYS = ['vacation', 'arm', 'nodes', 'price-sources', 'grace', 'agreement', 'cadence', 'fee', 'keys', 'backup', 'version'];
-  function visibleCards() {
-    return CARD_KEYS.filter((k) => (els['card-' + k] && els['card-' + k].style.display) !== 'none');
-  }
-  // Static: the filter dropdown, its eight options in order,
-  // All selected by default, and every card has its id.
-  check('filter static: the filter dropdown exists at the top of the Settings tab, before the first card',
-    idx.indexOf('id="filter-select"') !== -1
-    && idx.indexOf('id="filter-select"') < idx.indexOf('id="card-vacation"'), '');
-  const filterLabels = ['All settings', 'General', 'Check-in Trigger', 'BTC Price Trigger', 'UTXO Trigger', 'Block Height Trigger', 'Set Date Trigger', 'Fee Market Trigger'];
-  let filterOrderOk = true;
-  let lastPos = idx.indexOf('id="filter-select"');
-  for (const lbl of filterLabels) {
-    const p = idx.indexOf('>' + lbl + '<', lastPos);
-    if (p === -1) { filterOrderOk = false; break; }
-    lastPos = p;
-  }
-  check('filter static: the eight options read All settings / General / Check-in Trigger / BTC Price Trigger / UTXO Trigger / Block Height Trigger / Set Date Trigger / Fee Market Trigger, in that order',
-    filterOrderOk, '');
-  check('filter static: there is no Manual option (manual has no trigger-specific settings)',
-    idx.indexOf('>Manual<') === -1, '');
-  check('filter static: All settings is selected by default',
-    idx.indexOf('<option value="all" selected>All settings</option>') !== -1, '');
+  // --- 23. Settings card text and the "?" pop-outs ---
+  // Each card keeps at most one short hint; the "?" pop-out names the
+  // trigger types a setting applies to (SETTINGS_HELP).
+  const CARD_KEYS = ['vacation', 'arm', 'amounts', 'nodes', 'price-sources', 'grace', 'agreement', 'cadence', 'fee', 'keys', 'backup', 'version'];
   for (const k of CARD_KEYS) {
-    check('filter static: the ' + k + ' card has its id for the filter',
+    check('settings static: the ' + k + ' card has its id',
       idx.indexOf('id="card-' + k + '"') !== -1, k);
   }
-  check('filter static: the served CSS styles the filter dropdown',
-    (await realFetch(BASE + '/style.css').then((r) => r.text())).indexOf('.settings-filter select') !== -1, '');
+  check('settings static: the old "Show:" filter is gone (the list\u2019s search replaced it)',
+    idx.indexOf('id="filter-select"') === -1 && idx.indexOf('id="settings-filter"') === -1, '');
   // Long descriptions are gone from the page; each card keeps at most one
   // hint.
   const TRIMMED_GONE = [
@@ -3102,40 +3060,6 @@ function check(name, cond, detail) {
     && appJs.indexOf('Toggle the secondary off to use the primary alone') !== -1
     && appJs.indexOf('price decides') !== -1
     && appJs.indexOf('Standby evaluates all triggers together every X seconds') !== -1, '');
-  // Dynamic: the default is All (everything visible).
-  check('filter default: all eleven cards are visible before any filter click',
-    JSON.stringify(visibleCards()) === JSON.stringify(CARD_KEYS), 'visible=' + visibleCards().join(', '));
-  // Set the filter dropdown to a value and fire its change
-  // event, the way a user picking an option would.
-  function setFilter(name) {
-    els['filter-select'].value = name;
-    els['filter-select'].change();
-  }
-  function checkFilter(name, expected) {
-    setFilter(name);
-    const vis = visibleCards();
-    check('filter ' + name + ': shows exactly the right cards',
-      JSON.stringify(vis) === JSON.stringify(expected), 'visible=' + vis.join(', '));
-    check('filter ' + name + ': the dropdown reads ' + name,
-      els['filter-select'].value === name, 'value=' + els['filter-select'].value);
-  }
-  checkFilter('general', ['arm', 'nodes', 'fee', 'backup', 'version']);
-  checkFilter('checkin', ['vacation', 'grace', 'keys']);
-  checkFilter('price', ['price-sources', 'grace', 'agreement', 'cadence']);
-  checkFilter('utxo', ['grace', 'cadence']);
-  checkFilter('blockheight', ['grace', 'cadence']);
-  checkFilter('setdate', ['grace', 'cadence']);
-  checkFilter('feemarket', ['grace', 'cadence']);
-  checkFilter('all', CARD_KEYS);
-  // A hidden card is display:none, so its inputs are not
-  // reachable.
-  setFilter('price');
-  check('filter hidden: under BTC Price the Vacation card is display:none (its inputs are not reachable)',
-    els['card-vacation'] && els['card-vacation'].style.display === 'none',
-    els['card-vacation'] && els['card-vacation'].style.display);
-  setFilter('all');
-  // For one card per category, the "Applies to" label and the filter
-  // visibility agree (same array).
   function helpLabel(key) {
     els['help-' + key].click();
     const details = els['modal-details'] && els['modal-details'].innerHTML;
@@ -3144,40 +3068,18 @@ function check(name, cond, detail) {
     return m ? m[1] : '';
   }
   const TRUTH = [
-    { key: 'vacation', label: 'Check-in triggers only', visible: ['all', 'checkin'] },
-    { key: 'grace', label: 'Check-in, BTC price, UTXO, Block height, Set date, and Fee market triggers', visible: ['all', 'checkin', 'price', 'utxo', 'blockheight', 'setdate', 'feemarket'] },
-    { key: 'cadence', label: 'BTC price, UTXO, Block height, Set date, and Fee market triggers', visible: ['all', 'price', 'utxo', 'blockheight', 'setdate', 'feemarket'] },
-    { key: 'fee', label: 'General — not tied to a specific trigger', visible: ['all', 'general'] },
-    { key: 'keys', label: 'Check-in triggers only', visible: ['all', 'checkin'] },
-    { key: 'nodes', label: 'General — not tied to a specific trigger', visible: ['all', 'general'] },
+    { key: 'vacation', label: 'Check-in triggers only' },
+    { key: 'grace', label: 'Check-in, BTC price, UTXO, Block height, Set date, and Fee market triggers' },
+    { key: 'cadence', label: 'BTC price, UTXO, Block height, Set date, and Fee market triggers' },
+    { key: 'fee', label: 'General — not tied to a specific trigger' },
+    { key: 'keys', label: 'Check-in triggers only' },
+    { key: 'nodes', label: 'General — not tied to a specific trigger' },
   ];
-  // The App version card has no pop-out; its filter visibility is checked
-  // above.
   for (const t of TRUTH) {
     const label = helpLabel(t.key);
-    check('single source: the ' + t.key + ' "?" pop-out label is "' + t.label + '"',
+    check('help: the ' + t.key + ' "?" pop-out says it applies to "' + t.label + '"',
       label === t.label, label);
-    for (const f of ['all', 'general', 'checkin', 'price', 'utxo', 'blockheight', 'setdate', 'feemarket']) {
-      setFilter(f);
-      const shown = (els['card-' + t.key] && els['card-' + t.key].style.display) !== 'none';
-      check('single source: the ' + t.key + ' card is ' + (t.visible.indexOf(f) !== -1 ? 'visible' : 'hidden')
-        + ' under the ' + f + ' filter, matching its "' + t.label + '" label',
-        shown === (t.visible.indexOf(f) !== -1),
-        'display=' + (els['card-' + t.key] && els['card-' + t.key].style.display));
-    }
   }
-  setFilter('all');
-  // Bitcoin nodes is general (every trigger needs it to broadcast), so it
-  // shows under General only.
-  setFilter('general');
-  const nodesUnderGeneral = (els['card-nodes'] && els['card-nodes'].style.display) !== 'none';
-  setFilter('utxo');
-  const nodesUnderUtxo = (els['card-nodes'] && els['card-nodes'].style.display) !== 'none';
-  setFilter('checkin');
-  const nodesUnderCheckin = (els['card-nodes'] && els['card-nodes'].style.display) !== 'none';
-  check('nodes general-only: the Bitcoin nodes card is visible under General and hidden under UTXO and Check-in',
-    nodesUnderGeneral && !nodesUnderUtxo && !nodesUnderCheckin,
-    'general=' + nodesUnderGeneral + ' utxo=' + nodesUnderUtxo + ' checkin=' + nodesUnderCheckin);
   // App version card: last in General settings, from /api/health.
   check('app version static: the card exists after the backup card, with the version line',
     idx.indexOf('id="card-version"') !== -1 && idx.indexOf('id="card-version"') > idx.indexOf('id="card-backup"')
@@ -3189,47 +3091,33 @@ function check(name, cond, detail) {
   check('app version: the installed version reads ' + APP_VERSION + ' (from /api/health)',
     els['app-version'] && els['app-version'].textContent === APP_VERSION,
     els['app-version'] && els['app-version'].textContent);
-  setFilter('general');
-  check('app version: the card is visible under General',
-    els['card-version'] && els['card-version'].style.display !== 'none',
-    els['card-version'] && els['card-version'].style.display);
-  setFilter('all');
 
   // --- 24. per-tx History ---
   // Nested in Details, collapsed, oldest first: 'added' naming the rule
   // (server wording, straight apostrophe), then §21's 'disarmed' and
   // 'armed'.
+  // A detail's History: its toggle and its list (newest first).
   function cardHistory(card) {
-    const det = txItemDetails(card);
-    if (!det) return null;
-    for (const d of det.children) { if (d.className === 'tx-history') return d; }
-    return null;
+    const sec = card && kidsWith(card, 'txv-sec').find((x) => elText(kidWith(x, 'txv-more')).indexOf('History') !== -1);
+    return sec ? { sec, tog: kidWith(sec, 'txv-more'), list: sec.children.find((c) => c.className === 'timeline') || null } : null;
   }
+  // Its rows, oldest first.
   function histRows(card) {
     const h = cardHistory(card);
-    if (!h) return null;
-    for (const c of h.children) {
-      if (c.className === 'timeline') return c.children;
-    }
-    return null;
+    return h && h.list ? h.list.children.slice().reverse() : null;
   }
   const histCard = cardByTitle('Dom Check-in');
-  check('history 0.8.2: the card has a History collapsible',
-    !!cardHistory(histCard), histCard ? 'has history' : 'no history');
-  check('history 0.8.2: History is collapsed by default',
-    !!cardHistory(histCard) && cardHistory(histCard).open === false,
-    cardHistory(histCard) ? 'open=' + cardHistory(histCard).open : 'no history');
-  check('history 0.8.2: History is nested inside Details, last child of it',
-    !!histCard && !!cardHistory(histCard)
-    && (() => {
-      const det = txItemDetails(histCard);
-      return !!det && det.children[det.children.length - 1] === cardHistory(histCard);
-    })()
-    && cardChildIndex(histCard, 'tx-trigger') < cardChildIndex(histCard, 'tx-actions'),
-    histCard ? 'trigger=' + cardChildIndex(histCard, 'tx-trigger') + ' actions=' + cardChildIndex(histCard, 'tx-actions') : 'no card');
+  const hist0 = cardHistory(histCard);
+  check('history 0.8.2: the detail has a History toggle', !!hist0 && !!hist0.list, hist0 ? 'has history' : 'no history');
+  check('history 0.8.2: History is closed by default',
+    !!hist0 && !!hist0.list && hist0.list.style.display === 'none', hist0 && hist0.list ? 'display=' + hist0.list.style.display : 'no history');
+  check('history: History is the last section of the detail',
+    !!hist0 && histCard.children[histCard.children.length - 1] === hist0.sec, '');
+  check('history: the detail lists it newest first',
+    !!hist0 && !!hist0.list && elText(hist0.list.children[0].children[1]).indexOf('Armed') === 0, hist0 && hist0.list && hist0.list.children[0] ? elText(hist0.list.children[0].children[1]) : 'no rows');
   const hRows = histCard ? histRows(histCard) : null;
   const hTypes = hRows ? hRows.map((r) => elText(r.children[1])) : [];
-  check('history 0.8.2: oldest first — the first row is the added event',
+  check('history 0.8.2: the oldest row is the added event',
     !!hRows && hRows.length >= 1 && elText(hRows[0].children[1]) === 'Transaction added',
     hRows ? hRows.length + ' rows, first=' + (hRows[0] ? elText(hRows[0].children[1]) : '') : 'no rows');
   check('history 0.8.2: the arm-all disarm + re-arm from §21 logged too',
@@ -3254,11 +3142,11 @@ function check(name, cond, detail) {
     && elText(hRowsM[0].children[2]) === 'Never fires — manual only'
     && JSON.stringify(hTypesM) === JSON.stringify(['Transaction added', 'Disarmed', 'Armed']),
     hRowsM ? JSON.stringify(hTypesM) + ' / ' + elText(hRowsM[0].children[2]) : 'no manual history');
-  // Toggling History open flips it (the listener is wired).
-  const hDet = cardHistory(histCard);
-  if (hDet) toggleDetails(hDet, true);
-  check('history 0.8.2: toggling History open flips it',
-    !!hDet && hDet.open === true, hDet ? 'open=' + hDet.open : 'no history');
+  // The toggle opens it, and closes it again.
+  if (hist0 && hist0.tog) hist0.tog.click();
+  check('history 0.8.2: the History toggle opens it',
+    !!hist0 && !!hist0.list && hist0.list.style.display === '', hist0 && hist0.list ? 'display=' + hist0.list.style.display : 'no history');
+  if (hist0 && hist0.tog) hist0.tog.click();
 
   // --- 25. rule sets ---
   // An OR set (price >= 150000 or height 1,000,000) and an AND set (check-
@@ -3288,10 +3176,10 @@ function check(name, cond, detail) {
   const orCard = cardByTitle('Dom Rules OR');
   const orBoxes = orCard ? triggerBoxes(orCard) : [];
   check('rule sets 0.8.2: the OR card has two subcards', orBoxes.length === 2, 'boxes=' + orBoxes.length);
-  check('rule sets 0.8.2: the OR combination line reads "Broadcasts when ANY rule fires"',
-    !!orCard && comboLine(orCard) === 'Broadcasts when ANY rule fires', orCard ? comboLine(orCard) : 'no card');
-  check('rule sets 0.8.2: the OR subcards read "Rule 1 \u2014 BTC Price" / "Rule 2 \u2014 Block height"',
-    orBoxes.length === 2 && boxParts(orBoxes[0]).k === 'Rule 1 \u2014 BTC Price' && boxParts(orBoxes[1]).k === 'Rule 2 \u2014 Block height',
+  check('rule sets: the OR card joins its rules with OR',
+    !!orCard && comboLine(orCard) === 'OR', orCard ? comboLine(orCard) : 'no card');
+  check('rule sets: the OR card\'s lines read Price / Block',
+    orBoxes.length === 2 && boxParts(orBoxes[0]).k === 'Price' && boxParts(orBoxes[1]).k === 'Block',
     orBoxes.map((b) => boxParts(b) && boxParts(b).k).join(' / '));
   check('rule sets 0.8.2: the OR subcard conditions are the two rules',
     orBoxes.length === 2 && boxParts(orBoxes[0]).cond === 'Fires when BTC price \u2265 $150,000' && boxParts(orBoxes[1]).cond === 'Fires when the chain reaches block 1,000,000',
@@ -3302,10 +3190,10 @@ function check(name, cond, detail) {
   const andCard = cardByTitle('Dom Rules AND');
   const andBoxes = andCard ? triggerBoxes(andCard) : [];
   check('rule sets 0.8.2: the AND card has two subcards', andBoxes.length === 2, 'boxes=' + andBoxes.length);
-  check('rule sets 0.8.2: the AND combination line reads "Broadcasts when ALL rules hold"',
-    !!andCard && comboLine(andCard) === 'Broadcasts when ALL rules hold', andCard ? comboLine(andCard) : 'no card');
-  check('rule sets 0.8.2: the AND subcards read "Rule 1 \u2014 Check-in" / "Rule 2 \u2014 BTC Price"',
-    andBoxes.length === 2 && boxParts(andBoxes[0]).k === 'Rule 1 \u2014 Check-in' && boxParts(andBoxes[1]).k === 'Rule 2 \u2014 BTC Price',
+  check('rule sets: the AND card joins its rules with AND',
+    !!andCard && comboLine(andCard) === 'AND', andCard ? comboLine(andCard) : 'no card');
+  check('rule sets: the AND card\'s lines read Check-in / Price',
+    andBoxes.length === 2 && boxParts(andBoxes[0]).k === 'Check-in' && boxParts(andBoxes[1]).k === 'Price',
     andBoxes.map((b) => boxParts(b) && boxParts(b).k).join(' / '));
   check('rule sets 0.8.2: the AND check-in condition keeps the app wording (don\u2019t)',
     andBoxes.length === 2 && boxParts(andBoxes[0]).cond === 'Fires when you don\u2019t check in for 35 days',
@@ -3335,8 +3223,8 @@ function check(name, cond, detail) {
   check('rule sets 0.8.2: a one-rule card still has exactly one subcard and no combination line',
     !!oneCard && triggerBoxes(oneCard).length === 1 && comboLine(oneCard) === null,
     oneCard ? 'boxes=' + triggerBoxes(oneCard).length + ' combo=' + comboLine(oneCard) : 'no card');
-  check('rule sets 0.8.2: the one-rule subcard header is still "TRIGGER - BTC PRICE"',
-    !!oneCard && boxParts(triggerBoxes(oneCard)[0]).k === 'TRIGGER - BTC PRICE',
+  check('rule sets: the one-rule line reads Price, with no AND / OR',
+    !!oneCard && boxParts(triggerBoxes(oneCard)[0]).k === 'Price' && boxParts(triggerBoxes(oneCard)[0]).op === null,
     oneCard ? boxParts(triggerBoxes(oneCard)[0]).k : 'no card');
   // (0.8.2 v2) A one-rule card gets the same pill; a manual rule
   // gets none; the UTXO-unknown tx reads "Unknown" (amber).
@@ -3520,9 +3408,13 @@ function check(name, cond, detail) {
     !!parts26a && parts26a.now.indexOf('$98,200') !== -1, parts26a ? parts26a.now : 'no box');
   const rRow26 = priceCard26 ? (els['readiness-txs'].children || []).find((c) => c.dataset && c.dataset.txId === domPrice26.id) : null;
   check('live view: the Dom Price readiness row exists', !!rRow26, '');
-  const det26 = priceCard26 ? txItemDetails(priceCard26) : null;
-  if (det26) toggleDetails(det26, true);
-  check('live view: the Dom Price Details open before the tick', !!det26 && det26.open === true, det26 ? 'open=' + det26.open : 'no details');
+  // Leave Dom Price selected with its Details open, to see both survive
+  // the tick.
+  const sel26 = selectCard('Dom Price');
+  const more26 = sel26 && kidWith(txBlocks(sel26)[0], 'txv-more');
+  if (more26) more26.click();
+  const det26open = () => { const c = snapCard(); return !!c && cardTitle(c) === 'Dom Price' && !!kidWith(txBlocks(c)[0], 'txv-dl'); };
+  check('live view: the Dom Price Details open before the tick', det26open(), '');
   // Open the cadence gate: the last fetch was the re-render load.
   await sleep26(11000);
   const setP160 = await realFetch('http://127.0.0.1:18275/__test__/price', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usd: 160000 }) });
@@ -3536,17 +3428,16 @@ function check(name, cond, detail) {
   const tick26 = liveTickFn();
   check('live view: the app registers a 1-second live timer', !!tick26, '');
   if (tick26) await tick26();
-  check('live view: the price card is the SAME element after the tick (patched in place, not rebuilt)',
-    !!priceCard26 && cardByTitle('Dom Price') === priceCard26, '');
-  const parts26b = priceCard26 ? boxParts(triggerBoxes(priceCard26)[0]) : null;
+  const parts26b = boxParts(triggerBoxes(snapCard())[0]);
   check('live view: after the tick the price pill reads Met',
     !!parts26b && parts26b.pill === 'Met', parts26b ? parts26b.pill : 'no box');
   check('live view: after the tick the price line reads $160,000',
     !!parts26b && parts26b.now.indexOf('$160,000') !== -1, parts26b ? parts26b.now : 'no box');
   check('live view: the readiness row is the SAME element after the tick',
     !!rRow26 && (els['readiness-txs'].children || []).indexOf(rRow26) !== -1, '');
-  check('live view: the open Details stay open across the tick',
-    !!det26 && det26.open === true, det26 ? 'open=' + det26.open : 'no details');
+  check('live view: the selection and its open Details stay across the tick', det26open(), '');
+  const less26 = kidWith(txBlocks(snapCard())[0], 'txv-more');
+  if (less26) less26.click();
   check('live view: the Dashboard tab stays active across the tick',
     !!(els.__tabbtn && els.__tabbtn.dashboard && els.__tabbtn.dashboard.classList.contains('active')), '');
   check('live view: no overall freshness line — the element is gone',
@@ -3613,10 +3504,8 @@ function check(name, cond, detail) {
   const parts26c = priceCard26 ? boxParts(triggerBoxes(priceCard26)[0]) : null;
   check('live view: the price line behind the popup updates to $98,200',
     !!parts26c && parts26c.now.indexOf('$98,200') !== -1, parts26c ? parts26c.now : 'no box');
-  check('live view: the new tx does NOT appear while the popup is open (structural change deferred)',
-    !cardByTitle('Dom Live New'), '');
-  check('live view: the price card is still the same element after the modal tick',
-    !!priceCard26 && cardByTitle('Dom Price') === priceCard26, '');
+  check('live view: the list behind the popup shows the new tx (only the popup is left alone)',
+    !!cardByTitle('Dom Live New'), '');
   els['btn-btc-add-cancel'].click();
   check('live view: Cancel closes the popup', !!(els['add-modal'] && !els['add-modal'].classList.contains('open')), '');
   const tick26c = liveTickFn();
@@ -3670,13 +3559,13 @@ function check(name, cond, detail) {
   const conf27 = await fetch('/api/bitcoin/confirmations');
   check('archived row: the confirmations refresh runs', conf27.status === 200, 'status=' + conf27.status);
   await rerender(appJs);
-  const archCards27 = listCards('btc-archived-list');
+  const archCards27 = listCards('archived');
   const archCard27 = archCards27.find((c) => cardTitle(c) === 'Dom Archived');
   check('archived row: the broadcasted tx renders in the Archived Transactions card',
     !!archCard27, archCards27.map((c) => cardTitle(c)).join(','));
   check('archived row: its face reads Broadcasted',
     !!archCard27 && cardFaceText(archCard27).indexOf('Broadcasted') !== -1, archCard27 ? cardFaceText(archCard27) : 'no card');
-  const activeCards27 = listCards('btc-active-list');
+  const activeCards27 = listCards('active');
   check('archived row: it leaves the staged list',
     !activeCards27.some((c) => cardTitle(c) === 'Dom Archived'), activeCards27.map((c) => cardTitle(c)).join(','));
   if (arch27Id) {
@@ -3734,95 +3623,64 @@ function check(name, cond, detail) {
   check('readiness set: two new rows for three new txs (the set counts once, not per member)',
     (readinessBlocks() || []).length === rbBefore28 + 2,
     'before=' + rbBefore28 + ' after=' + (readinessBlocks() || []).length);
-  const setCard28 = listCards('btc-active-list').find((c) => cardTitle(c) === 'Dom Set');
-  check('set card: the set renders in the Staged Transactions card', !!setCard28,
-    listCards('btc-active-list').map((c) => cardTitle(c)).join(','));
-  check('set card: its face shows the summed total (0.00560003 BTC)',
-    !!setCard28 && cardFaceText(setCard28).indexOf('0.00560003 BTC') !== -1, setCard28 ? cardFaceText(setCard28) : 'no card');
-  check('set card: its face reads armed',
-    !!setCard28 && cardFaceText(setCard28).indexOf('armed') !== -1, setCard28 ? cardFaceText(setCard28) : 'no card');
-  check('set card: its face names 2 transactions and 1 shared trigger',
-    !!setCard28 && cardFaceText(setCard28).indexOf('2 transactions \u00b7 1 shared trigger') !== -1, setCard28 ? cardFaceText(setCard28) : 'no card');
+  const setCard28 = listCards('active').find((c) => cardTitle(c) === 'Dom Set');
+  check('set card: the set is listed under Active', !!setCard28,
+    listCards('active').map((c) => cardTitle(c)).join(','));
+  const boxes28 = setCard28 ? kidWith(setCard28, 'txv-boxes') : null;
+  check('set card: Sends shows the summed total (0.00560003 BTC)',
+    !!boxes28 && elText(boxes28.children[0]).indexOf('0.00560003 BTC') !== -1, boxes28 ? elText(boxes28.children[0]) : 'no card');
+  check('set card: its pill reads armed',
+    !!setCard28 && !!cardStatus(setCard28) && cardStatus(setCard28).textContent === 'armed', setCard28 && cardStatus(setCard28) ? cardStatus(setCard28).textContent : 'no card');
+  check('set card: Made of names 2 transactions and 1 trigger',
+    !!boxes28 && elText(boxes28.children[1]).indexOf('2 transactions') !== -1 && elText(boxes28.children[1]).indexOf('1 trigger') !== -1, boxes28 ? elText(boxes28.children[1]) : 'no card');
   check('set card: members have no standalone card',
     !cardByTitle('Dom Set M1') && !cardByTitle('Dom Set M2'), '');
   check('set card: the standalone tx still renders alongside',
     !!cardByTitle('Dom Solo'), '');
-  const items28 = setCard28 ? setCard28.children.filter((c) => (c.className || '').split(' ').includes('tx-item')) : [];
-  check('set card: two blue-edged transaction subcards', items28.length === 2, 'got ' + items28.length);
-  check('set card: the transaction subcards sit ABOVE the trigger subcard',
-    !!setCard28 && items28.length === 2
-    && setCard28.children.findIndex((x) => (x.className || '').split(' ').includes('tx-item')) !== -1
-    && setCard28.children.findIndex((x) => (x.className || '').split(' ').includes('tx-item'))
-      < setCard28.children.findIndex((x) => x.className === 'tx-trigger'), '');
-  const itemHead28 = items28.length ? elText(items28[0].children[0]) : '';
-  check('set card: member 1 subcard names its txid',
+  const items28 = setCard28 ? txBlocks(setCard28) : [];
+  check('set card: one block per transaction', items28.length === 2, 'got ' + items28.length);
+  check('set card: Fires when sits above Transactions',
+    !!setCard28 && setCard28.children.indexOf(cardSec(setCard28, 'Fires when')) < setCard28.children.indexOf(cardSec(setCard28, 'Transactions')), '');
+  const itemHead28 = items28.length ? elText(kidWith(items28[0], 'txv-txb1')) : '';
+  check('set card: member 1 names its txid',
     itemHead28.indexOf(setM1Txid.slice(0, 16)) !== -1, itemHead28);
-  const itemHead28b = items28.length > 1 ? elText(items28[1].children[0]) : '';
-  check('set card: member 2 subcard names its txid',
+  const itemHead28b = items28.length > 1 ? elText(kidWith(items28[1], 'txv-txb1')) : '';
+  check('set card: member 2 names its txid',
     itemHead28b.indexOf(setM2Txid.slice(0, 16)) !== -1, itemHead28b);
-  const itemDet28 = items28.length ? items28[0].children.find((x) => x.className === 'tx-details') : null;
-  check('set card: member 1 subcard has its own Details dropdown', !!itemDet28, '');
+  check('set card: member 1 carries its BTC amount (0.00140001 BTC)',
+    !!items28.length && kidsWith(items28[0].children[0], 'txv-v').some((x) => elText(x) === '0.00140001 BTC'),
+    items28.length ? itemHead28 : 'no items');
+  check('set card: member 1 has its own Details toggle', !!items28.length && !!kidWith(items28[0], 'txv-more'), '');
+  const itemDet28 = txDetailsOf('Dom Set', 0);
   check('set card: the member Details carries the per-tx note',
-    !!itemDet28 && elText(itemDet28).indexOf('M1 note') !== -1, itemDet28 ? elText(itemDet28) : 'no details');
-  check('set card: member 1 subcard head has no Fee line (fee lives in Details)',
-    !!items28.length && items28[0].children.filter((x) => x.className !== 'tx-details').every((x) => elText(x).indexOf('Fee ') === -1),
-    items28.length ? items28[0].children.map((x) => x.className).join(',') : 'no items');
+    !!itemDet28 && itemDet28.Notes === 'M1 note', itemDet28 ? JSON.stringify(itemDet28) : 'no details');
+  check('set card: member 1 shows no Fee until Details open',
+    !!items28.length && !kidWith(items28[0], 'txv-dl'), '');
   check('set card: member 1 Details holds the Fee row',
-    detailsContains(setCard28, 'tx-fee'), '');
-  // One History per set card (the set's); member subcards have none.
-  const itemHist28 = itemDet28 ? itemDet28.children.find((x) => x.className === 'tx-history') : null;
-  check('set card: member 1 Details carries NO History (single history — the set own)',
-    !itemHist28, itemDet28 ? 'children=' + itemDet28.children.map((x) => x.className).join(',') : 'no details');
-  const itemDet28b = items28.length > 1 ? items28[1].children.find((x) => x.className === 'tx-details') : null;
-  const itemHist28b = itemDet28b ? itemDet28b.children.find((x) => x.className === 'tx-history') : null;
-  check('set card: member 2 Details carries NO History either',
-    !itemHist28b, itemDet28b ? 'children=' + itemDet28b.children.map((x) => x.className).join(',') : 'no details');
-  check('set card: member 1 subcard head carries its BTC amount (0.00140001 BTC, right-aligned in the head)',
-    !!items28.length && elText(items28[0].children[0]).indexOf('0.00140001 BTC') !== -1,
-    items28.length ? elText(items28[0].children[0]) : 'no items');
-  check('set card: member 1 subcard has no separate amount row (the head is followed straight by Details)',
-    !!items28.length && items28[0].children[1] && items28[0].children[1].className === 'tx-details',
-    items28.length ? items28[0].children.map((x) => x.className).join(',') : 'no items');
+    !!itemDet28 && 'Fee' in itemDet28, itemDet28 ? Object.keys(itemDet28).join(',') : 'no details');
   const trig28 = setCard28 ? triggerBoxes(setCard28) : [];
-  check('set card: exactly one verbatim trigger subcard', trig28.length === 1, 'got ' + trig28.length);
+  check('set card: exactly one trigger line', trig28.length === 1, 'got ' + trig28.length);
   const trigParts28 = trig28.length ? boxParts(trig28[0]) : null;
-  check('set card: the trigger subcard reads SET DATE',
-    !!trigParts28 && trigParts28.k.indexOf('SET DATE') !== -1, trigParts28 ? trigParts28.k : 'no box');
+  check('set card: the trigger line reads Date',
+    !!trigParts28 && trigParts28.k === 'Date', trigParts28 ? trigParts28.k : 'no box');
   check('set card: the trigger pill reads Not met (future date)',
     !!trigParts28 && trigParts28.pill === 'Not met', trigParts28 ? trigParts28.pill : 'no box');
-  // The set's shared History is its own collapsible above the actions, and
-  // the only History on the card: members' trails are backfilled into it,
-  // tagged with the member.
-  const hist28 = setCard28 ? setCard28.children.find((x) => x.className === 'tx-history') : null;
-  check('set card: ONE shared History as its own collapsible', !!hist28, '');
-  check('set card: the shared History is collapsed by default',
-    !!hist28 && hist28.open === false, hist28 ? 'open=' + hist28.open : 'no history');
+  // The set's shared History is the only one: members' trails are
+  // backfilled into it, tagged with the member.
+  const hist28 = cardHistory(setCard28);
+  check('set card: ONE shared History', !!hist28 && kidsWith(setCard28, 'txv-sec').filter((x) => !!kidWith(x, 'txv-more') && elText(kidWith(x, 'txv-more')).indexOf('History') !== -1).length === 1, '');
+  check('set card: the shared History is closed by default',
+    !!hist28 && hist28.list.style.display === 'none', hist28 ? 'display=' + hist28.list.style.display : 'no history');
   check('set card: the History names the creation',
-    !!hist28 && elText(hist28).indexOf('Set created with 2 transactions') !== -1, hist28 ? elText(hist28) : 'no history');
-  check('set card: the shared History sits above the actions row',
-    !!setCard28 && !!hist28
-    && setCard28.children.findIndex((x) => x === hist28) !== -1
-    && setCard28.children.findIndex((x) => x === hist28) < setCard28.children.findIndex((x) => x.className === 'tx-actions'), '');
-  if (hist28) toggleDetails(hist28, true);
-  check('set card: toggling the shared History open flips it',
-    !!hist28 && hist28.open === true, hist28 ? 'open=' + hist28.open : 'no history');
+    !!hist28 && elText(hist28.list).indexOf('Set created with 2 transactions') !== -1, hist28 ? elText(hist28.list) : 'no history');
   check('set card: the shared History shows the backfilled member trails, tagged',
-    !!hist28 && elText(hist28).indexOf('"Dom Set" - Tx 1') !== -1 && elText(hist28).indexOf('"Dom Set" - Tx 2') !== -1, hist28 ? elText(hist28) : 'no history');
-  check('set card: exactly ONE History at card level (the set own)',
-    !!setCard28 && setCard28.children.filter((x) => x.className === 'tx-history').length === 1, '');
-  check('set card: the standalone tx keeps its own History in its Details',
-    !!cardByTitle('Dom Solo') && detailsContains(cardByTitle('Dom Solo'), 'tx-history'), '');
-  check('set card: no set-level Details dropdown',
-    !!setCard28 && !cardDetails(setCard28), '');
-  check('set card: the actions row has Dry-run / Edit / Delete / Broadcast Now',
-    !!setCard28 && ['Dry-run', 'Edit', 'Delete', 'Broadcast Now'].every((b) => !!cardButton(setCard28, b)), '');
-  const head28 = setCard28 ? setCard28.children.find((x) => x.className === 'tx-head') : null;
-  check('set card: one arm/disarm toggle in the header',
-    !!head28 && head28.children.some((x) => (x.className || '').split(' ').includes('switch')), '');
-  const tick28 = liveTickFn();
-  if (tick28) await tick28();
-  check('set card: the live tick patches in place (same element)',
-    !!setCard28 && cardByTitle('Dom Set') === setCard28, '');
+    !!hist28 && elText(hist28.list).indexOf('"Dom Set" - Tx 1') !== -1 && elText(hist28.list).indexOf('"Dom Set" - Tx 2') !== -1, hist28 ? elText(hist28.list) : 'no history');
+  check('set card: the standalone tx keeps its own History',
+    !!cardHistory(cardByTitle('Dom Solo')), '');
+  check('set card: the buttons are Dry run / Edit / Broadcast / Delete',
+    !!setCard28 && ['Dry-run', 'Edit', 'Delete', 'Broadcast Now'].every((b) => !!cardButton(setCard28, b))
+    && !cardButton(setCard28, 'Broadcast publicly'), '');
+  check('set card: one arm/disarm switch in the header', !!cardSwitch(setCard28), '');
   if (set28Id) {
     const delSet28 = await fetch('/api/bitcoin/sets/' + set28Id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('set card: the set deletes', delSet28.status === 200, 'status=' + delSet28.status);
@@ -3832,8 +3690,7 @@ function check(name, cond, detail) {
   check('set card: the members render standalone again',
     !!cardByTitle('Dom Set M1') && !!cardByTitle('Dom Set M2'), '');
   check('set card: the freed members show their own History again (their trails survived the set)',
-    !!cardByTitle('Dom Set M1') && detailsContains(cardByTitle('Dom Set M1'), 'tx-history')
-    && !!cardByTitle('Dom Set M2') && detailsContains(cardByTitle('Dom Set M2'), 'tx-history'), '');
+    !!cardHistory(cardByTitle('Dom Set M1')) && !!cardHistory(cardByTitle('Dom Set M2')), '');
   for (const id of [setM1Id, setM2Id, solo28Id]) {
     if (!id) continue;
     const del28 = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
@@ -3862,23 +3719,23 @@ function check(name, cond, detail) {
   const dryStale = await fetch('/api/broadcast/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ setId: staleSet28Id }) });
   check('set stale pill: the set dry-run runs', dryStale.status === 200, 'status=' + dryStale.status);
   await rerender(appJs);
-  const staleCard28 = listCards('btc-active-list').find((c) => cardTitle(c) === 'Dom Stale Set');
-  check('set stale pill: the set stays in the Staged Transactions card (not archived)',
-    !!staleCard28, listCards('btc-active-list').map((c) => cardTitle(c)).join(','));
-  check('set stale pill: the set is NOT in the Archived Transactions card',
-    !listCards('btc-archived-list').some((c) => cardTitle(c) === 'Dom Stale Set'), '');
-  check('set stale pill: the set face still reads armed',
-    !!staleCard28 && cardFaceText(staleCard28).indexOf('armed') !== -1, staleCard28 ? cardFaceText(staleCard28) : 'no card');
-  const staleItems28 = staleCard28 ? staleCard28.children.filter((c) => (c.className || '').split(' ').includes('tx-item')) : [];
-  check('set stale pill: two transaction subcards', staleItems28.length === 2, 'got ' + staleItems28.length);
-  const staleHead28 = staleItems28.length ? boxHeadParts(staleItems28[0]) : null;
-  check('set stale pill: the spent member subcard carries a pill saying stale',
-    !!staleHead28 && staleHead28.pill === 'stale', staleHead28 ? staleHead28.pill : 'no head');
+  const staleCard28 = listCards('active').find((c) => cardTitle(c) === 'Dom Stale Set');
+  check('set stale pill: the set stays under Active (not archived)',
+    !!staleCard28, listCards('active').map((c) => cardTitle(c)).join(','));
+  check('set stale pill: the set is NOT under Archived',
+    !listCards('archived').some((c) => cardTitle(c) === 'Dom Stale Set'), '');
+  check('set stale pill: the set still reads armed',
+    !!staleCard28 && !!cardStatus(staleCard28) && cardStatus(staleCard28).textContent === 'armed', staleCard28 && cardStatus(staleCard28) ? cardStatus(staleCard28).textContent : 'no card');
+  const staleItems28 = staleCard28 ? txBlocks(staleCard28) : [];
+  check('set stale pill: two transaction blocks', staleItems28.length === 2, 'got ' + staleItems28.length);
+  const memberPill28 = (b) => kidWith(kidWith(b, 'txv-txs-state'), 'pill');
+  const staleHead28 = staleItems28.length ? memberPill28(staleItems28[0]) : null;
+  check('set stale pill: the spent member carries a pill saying Stale',
+    !!staleHead28 && staleHead28.textContent === 'Stale', staleHead28 ? staleHead28.textContent : 'no pill');
   check('set stale pill: the stale pill is red',
-    !!staleHead28 && staleHead28.pillCls === 'pill bad', staleHead28 ? staleHead28.pillCls : 'no head');
-  const liveHead28 = staleItems28.length > 1 ? boxHeadParts(staleItems28[1]) : null;
-  check('set stale pill: the live member subcard carries no pill',
-    !!liveHead28 && liveHead28.pill === null, liveHead28 ? liveHead28.pill : 'no head');
+    !!staleHead28 && staleHead28.className === 'pill bad', staleHead28 ? staleHead28.className : 'no pill');
+  check('set stale pill: the live member carries no pill',
+    staleItems28.length > 1 && !memberPill28(staleItems28[1]), '');
   if (staleSet28Id) {
     const delStaleSet = await fetch('/api/bitcoin/sets/' + staleSet28Id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('set stale pill: the set deletes', delStaleSet.status === 200, 'status=' + delStaleSet.status);
@@ -3972,20 +3829,19 @@ function check(name, cond, detail) {
     els['btc-hex'].value === '' && els['btc-tx-list'].children.length === 0 && setLabelEl28c().value === '',
     'hex=' + (els['btc-hex'] && els['btc-hex'].value) + ' children=' + els['btc-tx-list'].children.length + ' label=' + setLabelEl28c().value);
   await rerender(appJs);
-  const addCard28c = listCards('btc-active-list').find((c) => cardTitle(c) === 'Dom Add Set');
-  check('add trigger set: the set renders in the Staged Transactions card', !!addCard28c,
-    listCards('btc-active-list').map((c) => cardTitle(c)).join(','));
+  const addCard28c = listCards('active').find((c) => cardTitle(c) === 'Dom Add Set');
+  check('add trigger set: the set is listed under Active', !!addCard28c,
+    listCards('active').map((c) => cardTitle(c)).join(','));
   check('add trigger set: its face shows the summed total (0.00900003 BTC)',
     !!addCard28c && cardFaceText(addCard28c).indexOf('0.00900003 BTC') !== -1,
     addCard28c ? cardFaceText(addCard28c) : 'no card');
-  const addItems28c = addCard28c ? addCard28c.children.filter((c) => (c.className || '').split(' ').includes('tx-item')) : [];
-  check('add trigger set: two blue-edged transaction subcards', addItems28c.length === 2, 'got ' + addItems28c.length);
-  check('add trigger set: each tx subcard holds its own Details',
-    addItems28c.length === 2 && addItems28c.every((it) => !!it.children.find((x) => x.className === 'tx-details')), '');
-  check('add trigger set: one orange trigger subcard below them, holding no Details',
-    !!addCard28c && triggerBoxes(addCard28c).length === 1 && !detailsInTriggerBox(addCard28c),
+  const addItems28c = addCard28c ? txBlocks(addCard28c) : [];
+  check('add trigger set: one block per transaction', addItems28c.length === 2, 'got ' + addItems28c.length);
+  check('add trigger set: each transaction has its own Details toggle',
+    addItems28c.length === 2 && addItems28c.every((it) => !!kidWith(it, 'txv-more')), '');
+  check('add trigger set: one shared trigger line',
+    !!addCard28c && triggerBoxes(addCard28c).length === 1,
     addCard28c ? 'boxes=' + triggerBoxes(addCard28c).length : 'no card');
-  // The set popup's Edit can add a transaction; Cancel saves nothing.
   const editBtn28c = addCard28c ? cardButton(addCard28c, 'Edit') : null;
   if (editBtn28c) editBtn28c.click();
   check('add trigger set: Edit opens the set modal',
@@ -4028,19 +3884,17 @@ function check(name, cond, detail) {
   await rerender(appJs);
   // A freed member is a set of one: blue tx subcard (Details inside) above
   // its trigger.
-  const solo28c = m2prefix28c ? listCards('btc-active-list').find((c) => cardFaceText(c).indexOf(m2prefix28c) !== -1) : null;
+  const solo28c = m2prefix28c ? listCards('active').find((c) => cardFaceText(c).indexOf(m2prefix28c) !== -1) : null;
   check('add trigger set: the freed member renders standalone again', !!solo28c, '');
   check('add trigger set: the standalone card is titled with its short txid (no per-tx label, never "Untitled transaction")',
     !!solo28c && cardTitle(solo28c) === m2prefix28c + '…', solo28c ? cardTitle(solo28c) : 'no card');
   check('add trigger set: a standalone card carries NO .tx-single class any more',
     !!solo28c && !(solo28c.className || '').split(' ').includes('tx-single'), solo28c ? solo28c.className : 'no card');
-  const soloItems28c = solo28c ? solo28c.children.filter((c) => (c.className || '').split(' ').includes('tx-item')) : [];
-  check('add trigger set: the standalone card has ONE blue tx subcard', soloItems28c.length === 1, 'got ' + soloItems28c.length);
-  check('add trigger set: the standalone Details lives inside its tx subcard',
-    soloItems28c.length === 1 && !!txItemDetails(solo28c), '');
-  check('add trigger set: the standalone trigger subcard holds no Details',
-    !!solo28c && triggerBoxes(solo28c).length === 1 && !detailsInTriggerBox(solo28c), '');
-  // Editing it opens the set-shaped edit popup.
+  const soloItems28c = solo28c ? txBlocks(solo28c) : [];
+  check('add trigger set: the standalone card has ONE transaction, with its Details toggle',
+    soloItems28c.length === 1 && !!kidWith(soloItems28c[0], 'txv-more'), 'got ' + soloItems28c.length);
+  check('add trigger set: the standalone card has one trigger line',
+    !!solo28c && triggerBoxes(solo28c).length === 1, '');
   const soloEdit28c = solo28c && cardButton(solo28c, 'Edit');
   check('add trigger set: the standalone card has an Edit button', !!soloEdit28c, '');
   if (soloEdit28c) soloEdit28c.click();
@@ -4073,7 +3927,7 @@ function check(name, cond, detail) {
     idx.indexOf('id="edit-rules-cap-note" class="muted" style="display:none">Maximum 5 rules per trigger set.') !== -1, '');
   check('one construct: the set modal\'s save button says "Save changes" (static HTML)',
     idx.indexOf('id="btn-set-save" class="primary">Save changes<') !== -1, '');
-  const solo28d = m2prefix28c ? listCards('btc-active-list').find((c) => cardTitle(c) === m2prefix28c + '…') : null;
+  const solo28d = m2prefix28c ? listCards('active').find((c) => cardTitle(c) === m2prefix28c + '…') : null;
   check('one construct: the standalone card is still there to edit', !!solo28d, '');
   const soloEdit28d = solo28d && cardButton(solo28d, 'Edit');
   if (soloEdit28d) soloEdit28d.click();
@@ -4129,15 +3983,15 @@ function check(name, cond, detail) {
     && m2tx28d.trigger.params && m2tx28d.trigger.params.thresholdDays === 35,
     m2tx28d ? JSON.stringify(m2tx28d.trigger) : 'no tx');
   await rerender(appJs);
-  const promo28d = set28d ? listCards('btc-active-list').find((c) => cardTitle(c) === 'Untitled set') : null;
+  const promo28d = set28d ? listCards('active').find((c) => cardTitle(c) === 'Untitled set') : null;
   check('one construct: the promoted card renders as a set card', !!promo28d, '');
   check('one construct: the promoted card shows the summed total (0.00590003 BTC)',
     !!promo28d && cardFaceText(promo28d).indexOf('0.00590003 BTC') !== -1,
     promo28d ? cardFaceText(promo28d) : 'no card');
-  const promoItems28d = promo28d ? promo28d.children.filter((c) => (c.className || '').split(' ').includes('tx-item')) : [];
-  check('one construct: the promoted card has two blue tx subcards', promoItems28d.length === 2, 'got ' + promoItems28d.length);
-  check('one construct: the promoted card says "2 transactions · 1 shared trigger"',
-    !!promo28d && cardFaceText(promo28d).indexOf('2 transactions · 1 shared trigger') !== -1,
+  const promoItems28d = promo28d ? txBlocks(promo28d) : [];
+  check('one construct: the promoted card has two transactions', promoItems28d.length === 2, 'got ' + promoItems28d.length);
+  check('one construct: the promoted card says "2 transactions" and "1 trigger"',
+    !!promo28d && cardFaceText(promo28d).indexOf('2 transactions') !== -1 && cardFaceText(promo28d).indexOf('1 trigger') !== -1,
     promo28d ? cardFaceText(promo28d) : 'no card');
   // Removing a member from the set: the set keeps the rest,
   // the removed transaction returns to standalone.
@@ -4176,7 +4030,7 @@ function check(name, cond, detail) {
   await rerender(appJs);
   // With one member left, its remove is disabled; clicking anyway changes
   // nothing.
-  const one28d = listCards('btc-active-list').find((c) => cardTitle(c) === 'Untitled set');
+  const one28d = listCards('active').find((c) => cardTitle(c) === 'Untitled set');
   const oneEdit28d = one28d && cardButton(one28d, 'Edit');
   if (oneEdit28d) oneEdit28d.click();
   check('one construct: the one-member set modal lists one member',
@@ -4246,7 +4100,7 @@ function check(name, cond, detail) {
   // Disarm behind an open modal so the tick patches the set row in place.
   const rdyRowEl = (els['readiness-txs'].children || []).find((c) => c.dataset && c.dataset.setId === rdySetId);
   check('readiness set: the set row element exists', !!rdyRowEl, '');
-  els['btn-btc-add-pill'].click();
+  els['btn-btc-add-open'].click();
   check('readiness set: the Add modal opens (structural changes defer to the patch)',
     els['add-modal'] && els['add-modal'].classList.contains('open'),
     els['add-modal'] ? 'open=' + els['add-modal'].classList.contains('open') : 'no add-modal');
@@ -4370,7 +4224,7 @@ function check(name, cond, detail) {
   const rdyFLineEls = (rdyFRowEl ? rdyFRowEl.children : []).filter((c) => (c.className || '').split(' ').includes('readiness-tx-member'));
   check('readiness members: the two member line elements exist',
     rdyFLineEls.length === 2, 'got ' + rdyFLineEls.length);
-  els['btn-btc-add-pill'].click();
+  els['btn-btc-add-open'].click();
   check('readiness members: the Add modal opens (structural changes defer to the patch)',
     els['add-modal'] && els['add-modal'].classList.contains('open'),
     els['add-modal'] ? 'open=' + els['add-modal'].classList.contains('open') : 'no add-modal');
@@ -4473,28 +4327,27 @@ function check(name, cond, detail) {
   await rerender(appJs);
   const warnSetCard = cardByTitle('Dom Warn Set');
   const warnSetLines = warnLines(warnSetCard);
-  check('warnings name members: the set card carries 2 warning lines (one per member subcard)',
+  check('warnings name members: the set carries 2 warning lines (one per member)',
     !!warnSetLines && warnSetLines.length === 2, warnSetLines ? 'got ' + warnSetLines.length : 'no lines');
   check('warnings name members: member 1 names the other member as "Dom Warn Set" - Tx 2',
-    !!warnSetLines && warnSetLines[0].text === 'Warning: shares input f4184fc59640:9 with "Dom Warn Set" - Tx 2, "Dom Warn Solo" — only one of them can ever be confirmed.',
+    !!warnSetLines && warnSetLines[0].text === 'Shares an input with "Dom Warn Set" - Tx 2, "Dom Warn Solo": only one of them can confirm.',
     warnSetLines ? warnSetLines[0].text : 'no lines');
   check('warnings name members: member 2 names the other member as "Dom Warn Set" - Tx 1',
-    !!warnSetLines && warnSetLines[1].text === 'Warning: shares input f4184fc59640:9 with "Dom Warn Set" - Tx 1, "Dom Warn Solo" — only one of them can ever be confirmed.',
+    !!warnSetLines && warnSetLines[1].text === 'Shares an input with "Dom Warn Set" - Tx 1, "Dom Warn Solo": only one of them can confirm.',
     warnSetLines ? warnSetLines[1].text : 'no lines');
   const warnSoloCard = cardByTitle('Dom Warn Solo');
   const warnSoloLines = warnLines(warnSoloCard);
   check('warnings name members: the standalone names both members by set + number',
     !!warnSoloLines && warnSoloLines.length === 1
-    && warnSoloLines[0].text === 'Warning: shares input f4184fc59640:9 with "Dom Warn Set" - Tx 1, "Dom Warn Set" - Tx 2 — only one of them can ever be confirmed.',
+    && warnSoloLines[0].text === 'Shares an input with "Dom Warn Set" - Tx 1, "Dom Warn Set" - Tx 2: only one of them can confirm.',
     warnSoloLines ? warnSoloLines.map((l) => l.text).join(' | ') : 'no lines');
   check('warnings name members: NO "Untitled" or "Unknown" in any warning line',
     !!warnSetLines && !!warnSoloLines
     && warnSetLines.concat(warnSoloLines).every((l) => l.text.indexOf('Untitled') === -1 && l.text.indexOf('Unknown') === -1),
     warnSetLines ? warnSetLines.map((l) => l.text).join(' | ') : 'no lines');
-  // The tick patch leaves the warnings alone.
-  const warnCardBefore = cardByTitle('Dom Warn Set');
-  const warnElsBefore = warnLines(warnCardBefore);
-  els['btn-btc-add-pill'].click();
+  // The tick leaves the warnings as they were.
+  const warnElsBefore = warnLines(cardByTitle('Dom Warn Set'));
+  els['btn-btc-add-open'].click();
   check('warnings name members: the Add modal opens (structural changes defer to the patch)',
     els['add-modal'] && els['add-modal'].classList.contains('open'),
     els['add-modal'] ? 'open=' + els['add-modal'].classList.contains('open') : 'no add-modal');
@@ -4504,12 +4357,10 @@ function check(name, cond, detail) {
   const tickWarn = liveTickFn();
   check('warnings name members: the app registers a 1-second live timer', !!tickWarn, '');
   if (tickWarn) await tickWarn();
-  check('warnings name members: the tick keeps the same set card element (patched, not rebuilt)',
-    !!warnCardBefore && cardByTitle('Dom Warn Set') === warnCardBefore, '');
   const warnLinesAfter = warnLines(cardByTitle('Dom Warn Set'));
-  check('warnings name members: after the tick the warning lines are the SAME elements with the SAME text',
+  check('warnings name members: after the tick the warning lines read the same',
     !!warnLinesAfter && warnLinesAfter.length === 2
-    && warnLinesAfter.every((l, i) => l.el === warnElsBefore[i].el && l.text === warnElsBefore[i].text),
+    && warnLinesAfter.every((l, i) => l.text === warnElsBefore[i].text),
     warnLinesAfter ? warnLinesAfter.map((l) => l.text).join(' | ') : 'no lines');
   check('warnings name members: after the tick still no "Untitled" or "Unknown" in the warnings',
     !!warnLinesAfter && warnLinesAfter.every((l) => l.text.indexOf('Untitled') === -1 && l.text.indexOf('Unknown') === -1),
@@ -4635,6 +4486,33 @@ function check(name, cond, detail) {
     if (!line28h[label]) continue;
     const delL = await fetch('/api/bitcoin/txs/' + line28h[label], { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('broadcast line: ' + label + ' removed', delL.status === 200, 'status=' + delL.status);
+  }
+  await rerender(appJs);
+
+  // --- 28h2. a Slipstream submission: MARA's queue position on its line ---
+  // Before MARA is first asked the line says it is waiting; once asked,
+  // the position and how long ago (checked hourly).
+  const addM28 = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ txHex: craftHex(25, 113005), label: 'Dom Line MARA', broadcastVia: 'slipstream', trigger: { type: 'manual', params: {} } }) });
+  check('mara line: Dom Line MARA adds', addM28.status === 201, 'status=' + addM28.status);
+  const addM28Json = addM28.status === 201 ? await addM28.json() : {};
+  const m28 = addM28Json.tx || {};
+  const sub28 = new Date(Date.now() - 2 * 3600000).toISOString();
+  setDomTxFate('Dom Line MARA', { status: 'submitted-slipstream', kind: 'release', trigger: 'manual', txid: m28.txid, method: 'slipstream', submittedAt: sub28 }, null);
+  await rerender(appJs);
+  const maraLine0 = statusLineOf(cardByTitle('Dom Line MARA'));
+  check('mara line: before MARA is asked, the line says it is waiting',
+    /^Submitted to Slipstream \(MARA\) .+ — waiting for MARA to mine it\.$/.test(maraLine0), maraLine0 || 'no line');
+  setDomTxFate('Dom Line MARA', { status: 'submitted-slipstream', kind: 'release', trigger: 'manual', txid: m28.txid, method: 'slipstream', submittedAt: sub28,
+    mara: { position: 4, isNextBlock: false, last24hOdds: 0.3, last7dOdds: 0.9, checkedAt: new Date(Date.now() - 40 * 60000).toISOString() } }, null);
+  await rerender(appJs);
+  const maraLine1 = statusLineOf(cardByTitle('Dom Line MARA'));
+  check('mara line: once asked, the line gives the queue position and when it was checked',
+    /— #4 in MARA\u2019s queue, checked 40 min ago\.$/.test(maraLine1), maraLine1 || 'no line');
+  check('mara line: no mined-odds percentage on the line', maraLine1.indexOf('%') === -1, maraLine1);
+  if (m28.id) {
+    const delM28 = await fetch('/api/bitcoin/txs/' + m28.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    check('mara line: Dom Line MARA removed', delM28.status === 200, 'status=' + delM28.status);
   }
   await rerender(appJs);
 

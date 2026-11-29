@@ -1330,6 +1330,46 @@ def run():
           ((t1 or {}).get('history'), (t2 or {}).get('history'), (t3 or {}).get('history')))
     delete_all_txs()
     delete_all_sets()
+    # (j) A set's route: one Broadcast via and Public fallback for every
+    # member, logged once; locked once a member is out the door.
+    man27j = {'type': 'manual', 'params': {}}
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(11, 112771), 'trigger': man27j})
+    j1 = r['tx']['id'] if s == 201 else None
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(12, 112772), 'trigger': man27j})
+    j2 = r['tx']['id'] if s == 201 else None
+    s, r = add_tx_vout('Set 27j stale', man27j, 0, 112773)
+    j3 = r['tx']['id'] if s == 201 else None
+    s, r = req('POST', '/api/bitcoin/sets', {'label': 'Set 27j', 'txIds': [j1, j2, j3], 'trigger': man27j, 'enabled': True})
+    set27j = r.get('set', {}).get('id') if s == 201 else None
+    check('27 set route: a public set of three is created', s == 201 and bool(j1 and j2 and j3), (s, r))
+    s, r = req('POST', '/api/broadcast/test', {'setId': set27j})
+    check('27 set route: a dry run finds member 3 spent, so it reads stale',
+          s == 200 and ((state_tx(j3) or {}).get('release') or {}).get('status') == 'stale', (state_tx(j3) or {}).get('release'))
+    s, r = req('PUT', '/api/bitcoin/sets/' + str(set27j), {'label': 'Set 27j', 'broadcastVia': 'slipstream', 'publicFallbackDays': 7})
+    t1 = state_tx(j1); t2 = state_tx(j2)
+    t3 = state_tx(j3)
+    check('27 set route: one edit moves every member that can still be sent to Slipstream with a 7-day fallback',
+          s == 200 and all(t and t.get('broadcastVia') == 'slipstream' and t.get('publicFallbackDays') == 7 for t in (t1, t2)),
+          (s, r, [(t or {}).get('broadcastVia') for t in (t1, t2)]))
+    check('27 set route: the stale member keeps its own route',
+          t3 is not None and t3.get('broadcastVia') == 'public' and t3.get('publicFallbackDays') is None, (t3 or {}).get('broadcastVia'))
+    h27j = (state_set(set27j) or {}).get('history', [])
+    check('27 set route: the set history logs the change once',
+          bool(h27j) and h27j[-1].get('type') == 'edited'
+          and h27j[-1].get('detail') == 'Route changed to Slipstream; Public fallback changed to 7 days', h27j[-1:] if h27j else h27j)
+    n27j = len(h27j)
+    s, r = req('PUT', '/api/bitcoin/sets/' + str(set27j), {'label': 'Set 27j', 'broadcastVia': 'slipstream', 'publicFallbackDays': 7})
+    check('27 set route: saving the same route again logs nothing', s == 200 and len((state_set(set27j) or {}).get('history', [])) == n27j, (s, r))
+    s, r = req('POST', '/api/bitcoin/sets/' + str(set27j) + '/broadcast', {})
+    check('27 set route: Broadcast submits both live members to Slipstream',
+          s == 200 and all((state_tx(x) or {}).get('release', {}).get('status') == 'submitted-slipstream' for x in (j1, j2)), (s, r))
+    s, r = req('PUT', '/api/bitcoin/sets/' + str(set27j), {'label': 'Set 27j', 'broadcastVia': 'public'})
+    check('27 set route: the route is locked once the set has gone out (400)',
+          s == 400 and 'route cannot be changed' in r.get('error', '') and (state_tx(j1) or {}).get('broadcastVia') == 'slipstream', (s, r))
+    s, r = req('PUT', '/api/bitcoin/sets/' + str(set27j), {'label': 'Set 27j renamed'})
+    check('27 set route: the label can still change', s == 200 and (state_set(set27j) or {}).get('label') == 'Set 27j renamed', (s, r))
+    delete_all_txs()
+    delete_all_sets()
     # --- 28. not-found broadcast txs get a stale/conflict verdict ---
     # FINNEY:0 is spent-confirmed (stale); CONFLICT:0 is spent-
     # unconfirmed on the primary (conflict). Both are seeded as

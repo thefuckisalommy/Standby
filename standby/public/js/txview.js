@@ -4,9 +4,8 @@
 // set with its arm switch, one line per trigger (AND / OR, Met or Not met)
 // and one line per transaction (where it pays, any problem, its fee risk,
 // the amount). The detail: the selected one in full, built here from the
-// state; its buttons press the matching buttons of the full cards that
-// renderBitcoin still builds (kept out of sight), so every action keeps
-// its confirms. On a phone the list comes first and a card opens its own
+// state, its buttons calling the same actions (and confirms) as ever.
+// On a phone the list comes first and a card opens its own
 // screen, with a link back.
 
 var txvSection = 'active';
@@ -14,7 +13,7 @@ var txvSelected = null; // 'tx:<id>' or 'set:<id>'
 var txvQuery = '';
 var txvDetailOpen = false; // phone: the selected one's screen is showing
 
-// Standalone txs and sets, newest first, each with its section and card.
+// Standalone txs and sets, newest first, each with its section.
 function txvItems() {
   var memberIds = {};
   (S.bitcoin.sets || []).forEach(function (s) {
@@ -23,10 +22,10 @@ function txvItems() {
   var out = [];
   (S.bitcoin.txs || []).forEach(function (t) {
     if (memberIds[t.id]) return;
-    out.push({ key: 'tx:' + t.id, kind: 'tx', holder: t, members: [t], st: txStatus(t), refs: txCardEls[t.id] });
+    out.push({ key: 'tx:' + t.id, kind: 'tx', holder: t, members: [t], st: txStatus(t) });
   });
   (S.bitcoin.sets || []).forEach(function (s) {
-    out.push({ key: 'set:' + s.id, kind: 'set', holder: s, members: setMembersOf(s), st: setStatus(s), refs: setCardEls[s.id] });
+    out.push({ key: 'set:' + s.id, kind: 'set', holder: s, members: setMembersOf(s), st: setStatus(s) });
   });
   out.forEach(function (it) {
     it.section = it.st.settled ? 'archived' : (it.st.pending ? 'pending' : 'active');
@@ -261,16 +260,35 @@ function txvRow(it, overlaps) {
 
 // --- The detail ---
 
-// Press a button of the full card (so its confirms and checks apply).
-function txvKids(el) { return el && el.children ? Array.prototype.slice.call(el.children) : []; }
-function txvCardButton(it, label) {
-  var row = it.refs && it.refs.row;
-  var acts = txvKids(row).filter(function (c) { return c.className === 'tx-actions'; })[0];
-  return txvKids(acts).filter(function (b) { return b.textContent === label; })[0] || null;
-}
-function txvPress(it, label) {
-  var btn = txvCardButton(it, label);
-  if (btn && !btn.disabled) btn.click();
+// The detail's buttons, each [label, class, disabled, title, action].
+function txvActions(it) {
+  var h = it.holder;
+  var st = it.st;
+  var done = st.settled || st.pending;
+  if (it.kind === 'set') {
+    return [
+      ['Dry run', '', done, done ? 'Set already broadcast or submitted' : '', function () { dryRunSet(h.id); }],
+      ['Edit', '', false, '', function () { startEditSet(h); }],
+      ['Broadcast', 'danger', done, st.settled ? 'Stale — inputs spent' : (st.pending ? 'Already broadcast or submitted' : ''), function () { broadcastSetNow(h.id); }],
+      ['Delete', 'danger', false, '', function () { confirmDeleteSet(h, it.members, st.settled); }],
+    ];
+  }
+  var waitingMara = !!(h.release && h.release.status === 'submitted-slipstream');
+  var bcTitle = h.broadcasted ? 'Already broadcast'
+    : waitingMara ? 'Already submitted to Slipstream — waiting on MARA'
+      : st.settled ? 'Stale — inputs spent' : '';
+  var out = [
+    ['Dry run', '', done, done ? 'Transaction already broadcast or submitted' : '', function () { dryRunTx(h.id); }],
+    // Edit stays on pending and archived ones, for label and notes only
+    // (the server enforces this).
+    ['Edit', '', false, '', function () { startEdit(h); }],
+    ['Broadcast', 'danger', done || waitingMara, bcTitle, function () { broadcastNow(h.id); }],
+  ];
+  // A Slipstream-pending tx can be sent publicly, by hand, after a
+  // confirm naming the privacy cost.
+  if (waitingMara) out.push(['Broadcast publicly', 'danger', false, '', function () { broadcastPublic(h.id); }]);
+  out.push(['Delete', 'danger', false, '', function () { confirmDeleteTx(h, st); }]);
+  return out;
 }
 
 function txvSec(title, right) {
@@ -378,15 +396,12 @@ function renderTxPanel(it, overlaps) {
   t1.appendChild(arm);
   h.appendChild(t1);
   var acts = txvEl('div', 'txv-acts');
-  [['Dry run', 'Dry-run', ''], ['Edit', 'Edit', ''], ['Broadcast', 'Broadcast Now', 'danger'],
-    ['Broadcast publicly', 'Broadcast publicly', 'danger'], ['Delete', 'Delete', 'danger']].forEach(function (a) {
-    var src = txvCardButton(it, a[1]);
-    if (!src && a[1] === 'Broadcast publicly') return;
-    var b = txvEl('button', a[2], a[0]);
+  txvActions(it).forEach(function (a) {
+    var b = txvEl('button', a[1], a[0]);
     b.type = 'button';
-    b.disabled = !src || src.disabled;
-    if (src && src.title) b.title = src.title;
-    b.addEventListener('click', function () { txvPress(it, a[1]); });
+    b.disabled = a[2];
+    if (a[3]) b.title = a[3];
+    b.addEventListener('click', function () { if (!b.disabled) a[4](); });
     acts.appendChild(b);
   });
   h.appendChild(acts);
@@ -486,12 +501,7 @@ function renderTxIndex() {
       : txvSection === 'active' ? 'No transactions yet. Add a pre-signed transaction to get started.'
       : txvSection === 'pending' ? 'Nothing waiting to confirm.' : 'Nothing archived yet.'));
   }
-  var selIt = null;
-  items.forEach(function (it) {
-    var on = it.key === txvSelected;
-    if (it.refs && it.refs.row) it.refs.row.classList.toggle('txv-sel', on);
-    if (on) selIt = it;
-  });
+  var selIt = items.filter(function (it) { return it.key === txvSelected; })[0] || null;
   renderTxPanel(selIt, overlaps);
   var empty = $('txv-empty');
   if (empty) empty.style.display = selIt ? 'none' : '';

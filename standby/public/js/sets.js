@@ -31,6 +31,14 @@ function startEditSet(set) {
   var newList = $('set-new-txs-list');
   if (newList) newList.innerHTML = '';
   resetRuleList('set', triggerSetOf(set));
+  // One route for the whole set; "Mixed" until one is picked if the
+  // members differ. A stale member keeps its own and is not counted.
+  var routed = setEditMembers.filter(function (t) { return txStatus(t).label !== 'Stale'; });
+  var vias = routed.map(function (t) { return t.broadcastVia === 'slipstream' ? 'slipstream' : 'public'; });
+  var m0 = routed[0] || {};
+  $('set-route').value = vias.length && vias.some(function (x) { return x !== vias[0]; }) ? 'mixed' : (vias[0] || 'public');
+  $('set-fallback').value = (m0.publicFallbackDays === null || m0.publicFallbackDays === undefined) ? '' : String(m0.publicFallbackDays);
+  syncSetFallbackRow();
   // A pending or archived set is label-only: once a member is out the
   // door its trigger, arm and members cannot change, so the editor shows
   // only the label — the arm switch and the transactions and triggers
@@ -40,6 +48,7 @@ function startEditSet(set) {
   $('set-enabled-wrap').style.display = setEditLocked ? 'none' : '';
   $('set-new-txs-section').style.display = setEditLocked ? 'none' : '';
   $('set-triggers-section').style.display = setEditLocked ? 'none' : '';
+  $('set-route-section').style.display = setEditLocked ? 'none' : '';
   $('set-enabled').disabled = setEditLocked;
   setRuleListLocked('set', setEditLocked);
   if (btnSetAddTx) btnSetAddTx.disabled = setEditLocked;
@@ -149,6 +158,10 @@ function cancelSet() {
   $('set-enabled-wrap').style.display = '';
   $('set-new-txs-section').style.display = '';
   $('set-triggers-section').style.display = '';
+  $('set-route-section').style.display = '';
+  $('set-route').value = 'public';
+  $('set-fallback').value = '';
+  syncSetFallbackRow();
   if (btnSetAddTx) btnSetAddTx.disabled = false;
   var membersEl = $('set-members-list');
   if (membersEl) membersEl.innerHTML = '';
@@ -197,6 +210,11 @@ $('btn-edit-cancel').addEventListener('click', function () { cancelEdit(); });
 $('edit-route').addEventListener('change', function () {
   $('edit-fallback-row').style.display = $('edit-route').value === 'slipstream' ? '' : 'none';
 });
+// The same in the set popup.
+function syncSetFallbackRow() {
+  $('set-fallback-row').style.display = $('set-route').value === 'slipstream' ? '' : 'none';
+}
+$('set-route').addEventListener('change', syncSetFallbackRow);
 // Rule lists: the Add and Edit forms carry a list of rule panels plus
 // how they combine. Panels are built in JS and held by reference, never
 // re-queried by id.
@@ -744,10 +762,14 @@ if (btnSetSave) btnSetSave.addEventListener('click', async function () {
   var collected = collectNewTxEntries(setNewTxEntrySets());
   if (collected.noteless) { setMsg($('set-msg'), 'Transaction ' + collected.noteless.n + ' has notes but no signed transaction — paste its hex or remove the entry.', false); return; }
   var newTxs = collected.filled;
-  // New txs take the first member's route (public if the set has none).
+  // The route chosen applies to every member, new ones included; while it
+  // reads "Mixed", new txs take the first member's.
   var members0 = oldSet ? setMembersOf(oldSet) : [];
-  var newVia = (members0[0] && members0[0].broadcastVia) || 'public';
-  var newFb = (members0[0] && members0[0].publicFallbackDays !== undefined && members0[0].publicFallbackDays !== null) ? members0[0].publicFallbackDays : null;
+  var pickedVia = $('set-route').value === 'mixed' ? null : $('set-route').value;
+  var newVia = pickedVia || (members0[0] && members0[0].broadcastVia) || 'public';
+  var setFbVal = $('set-fallback').value;
+  var newFb = pickedVia ? (setFbVal === '' ? null : parseInt(setFbVal, 10))
+    : ((members0[0] && members0[0].publicFallbackDays !== undefined && members0[0].publicFallbackDays !== null) ? members0[0].publicFallbackDays : null);
   function doSave(triggerConfirmed) {
     return (async function () {
       var createdIds = [];
@@ -762,6 +784,7 @@ if (btnSetSave) btnSetSave.addEventListener('click', async function () {
         }
         var body = setEditLocked ? { label: $('set-label').value }
           : { label: $('set-label').value, trigger: trig, enabled: $('set-enabled').checked };
+        if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
         // Kept plus new members; with no change txIds is omitted. A locked
         // set never has new or removed members, so txIds stays untouched.
         var keptIds = setEditMembers.map(function (t) { return t.id; });
@@ -820,6 +843,45 @@ if (btnSetSave) btnSetSave.addEventListener('click', async function () {
   }
   doSave();
 });
+
+// Ask before deleting a transaction. The prompt says what deleting does:
+// for an active tx it stops a future broadcast; a tx already sent cannot
+// be recalled, and only Standby's record goes.
+function confirmDeleteTx(tx, st) {
+  var label = txDisplayName(tx);
+  var start = 'This deletes "' + label + '" from Standby. ';
+  var end = ' Its history goes with it.';
+  var body;
+  if (tx.release && tx.release.status === 'submitted-slipstream') {
+    body = 'It has already been submitted to MARA Slipstream and is waiting to be mined — deleting it here does NOT cancel or recall it, and MARA can still mine it.';
+  } else if (tx.broadcasted) {
+    var conf = tx.broadcasted.confirmations;
+    if (tx.broadcasted.found === false) {
+      body = 'It was already broadcast, but the network no longer reports it — deleting it here only removes it from Standby; it does not undo the broadcast.';
+    } else if ((typeof conf === 'number' && conf > 0) || tx.broadcasted.blockHeight != null) {
+      body = 'It has already been broadcast and confirmed on the network — deleting it here does NOT undo the broadcast.';
+    } else {
+      body = 'It is already in the public mempool waiting for its first confirmation — deleting it here does NOT stop or recall it, and it can still confirm on the network.';
+    }
+  } else if (st.label === 'Stale') {
+    body = 'Its inputs were spent, so it will never broadcast — deleting it here only removes the record from Standby.';
+  } else if (st.label === 'Broadcasted') {
+    // A restored broadcast record without the fact: broadcast,
+    // confirmation unknown.
+    body = 'It has already been broadcast — deleting it here only removes it from Standby; it does not undo the broadcast.';
+  } else {
+    body = 'It will no longer be broadcast if the release runs.';
+  }
+  showConfirm('Delete this transaction?', start + body + end, function () { deleteTx(tx.id); }, 'Delete');
+}
+
+// Ask before deleting a set: its transactions return to standalone.
+function confirmDeleteSet(set, members, settled) {
+  showConfirm('Delete this trigger set?',
+    'This deletes "' + (set.label || 'Untitled set') + '" from Standby. Its ' + members.length + (members.length === 1 ? ' transaction returns' : ' transactions return') + ' to standalone — they are NOT deleted, and each keeps its own trigger. The set\'s shared history goes with it.' + (settled ? ' Transactions already broadcast cannot be recalled by deleting the set.' : ''),
+    function () { deleteSet(set.id); },
+    'Delete');
+}
 
 async function deleteTx(id) {
   try {

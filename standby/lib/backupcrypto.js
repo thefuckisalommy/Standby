@@ -118,6 +118,6 @@ async function decryptBackup(doc, password) {
 }
 
 module.exports = {
-  FORMAT, VERSION, KDF_DEFAULT, MIN_PASSWORD_LENGTH, BackupCryptoError,
+  VERSION, MIN_PASSWORD_LENGTH, BackupCryptoError,
   passwordProblem, encryptBackup, decryptBackup, isEncryptedBackup,
 };
