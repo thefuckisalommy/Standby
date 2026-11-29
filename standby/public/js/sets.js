@@ -32,9 +32,10 @@ function startEditSet(set) {
   if (newList) newList.innerHTML = '';
   resetRuleList('set', triggerSetOf(set));
   // One route for the whole set; "Mixed" until one is picked if the
-  // members differ.
-  var vias = setEditMembers.map(function (t) { return t.broadcastVia === 'slipstream' ? 'slipstream' : 'public'; });
-  var m0 = setEditMembers[0] || {};
+  // members differ. A stale member keeps its own and is not counted.
+  var routed = setEditMembers.filter(function (t) { return txStatus(t).label !== 'Stale'; });
+  var vias = routed.map(function (t) { return t.broadcastVia === 'slipstream' ? 'slipstream' : 'public'; });
+  var m0 = routed[0] || {};
   $('set-route').value = vias.length && vias.some(function (x) { return x !== vias[0]; }) ? 'mixed' : (vias[0] || 'public');
   $('set-fallback').value = (m0.publicFallbackDays === null || m0.publicFallbackDays === undefined) ? '' : String(m0.publicFallbackDays);
   syncSetFallbackRow();

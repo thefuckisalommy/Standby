@@ -121,16 +121,21 @@ module.exports = async function setsRoutes(ctx) {
     // The UI hides those controls; this is the server backstop.
     const outTheDoor = (state.bitcoin.txs || []).some((t) => (set.txIds || []).includes(t.id)
       && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream' || t.release.status === 'stale'))));
-    // Route and fallback: one choice for every member, like the Add form.
+    // Route and fallback: one choice for every member that can still be
+    // sent, like the Add form. A stale member keeps its own; once a member
+    // is actually out (sent, or with MARA) the route is locked.
     const wantVia = typeof body.broadcastVia === 'string' ? validBroadcastVia(body.broadcastVia) : null;
     const wantFb = body.publicFallbackDays !== undefined ? validPublicFallbackDays(body.publicFallbackDays) : undefined;
-    const membersNow = () => (state.bitcoin.txs || []).filter((t) => (set.txIds || []).includes(t.id));
+    const isStale = (t) => !t.broadcasted && t.release && t.release.status === 'stale';
+    const membersNow = () => (state.bitcoin.txs || []).filter((t) => (set.txIds || []).includes(t.id) && !isStale(t));
     const viaDiffers = () => wantVia !== null && membersNow().some((t) => validBroadcastVia(t.broadcastVia) !== wantVia);
     const fbDiffers = () => wantFb !== undefined && membersNow().some((t) => validPublicFallbackDays(t.publicFallbackDays) !== wantFb);
+    const sentOut = (state.bitcoin.txs || []).some((t) => (set.txIds || []).includes(t.id)
+      && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'))));
+    if (sentOut && (viaDiffers() || fbDiffers())) {
+      return sendError(res, 400, 'the broadcast route cannot be changed once a transaction in the set has been broadcast');
+    }
     if (outTheDoor) {
-      if (viaDiffers() || fbDiffers()) {
-        return sendError(res, 400, 'the broadcast route cannot be changed once a transaction in the set has been broadcast');
-      }
       if (body.trigger !== undefined) {
         const v = store.normalizeTrigger(body.trigger);
         if (!v.trigger) return sendError(res, 400, 'invalid trigger: ' + v.error);
@@ -203,7 +208,7 @@ module.exports = async function setsRoutes(ctx) {
         if (JSON.stringify(set[k]) !== JSON.stringify(orig[k])) fset[k] = set[k];
       }
       if (viaChanged || fbChanged) {
-        for (const t of (f.bitcoin.txs || []).filter((x) => (fset.txIds || []).includes(x.id))) {
+        for (const t of (f.bitcoin.txs || []).filter((x) => (fset.txIds || []).includes(x.id) && !isStale(x))) {
           if (viaChanged) t.broadcastVia = wantVia;
           if (fbChanged) t.publicFallbackDays = wantFb;
         }
