@@ -143,3 +143,6 @@ document.addEventListener('click', function (e) {
 document.addEventListener('keydown', function (e) {
   if (e && e.key === 'Escape') closeAlerts();
 });
+
+// "+" in the top bar: the Add pop-up, from any tab.
+$('btn-add-tx').addEventListener('click', function () { openAddModal(); });

@@ -649,6 +649,17 @@ button.btn-checkin-big { width: auto; flex: 0 0 auto; padding: 12px 22px; font-s
   font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer;
 }
 .iconbtn:hover { background: var(--panel-2); color: var(--ink); }
+/* "+": add a transaction from any tab; an outline like the others, in
+   orange (plus and border). */
+.iconbtn.add { color: var(--accent); border-color: var(--accent); }
+.iconbtn.add:hover { color: var(--accent); background: var(--accent-bg); }
+/* A very narrow phone: the name hides (the logo stays) and the buttons
+   shrink a little, so all five fit on one row. */
+@media (max-width: 380px) {
+  .appbar-title { display: none; }
+  .hdr-actions { gap: 6px; }
+  .iconbtn { min-width: 34px; height: 34px; padding: 0 7px; }
+}
 .iconbtn svg { flex: none; }
 .badge {
   position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px;

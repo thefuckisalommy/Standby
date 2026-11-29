@@ -282,13 +282,10 @@ async function broadcastArmed() {
   var staleN = 0;
   armedSets.forEach(function (s) { var sd = setSendable(s); toSend = toSend.concat(sd.toSend); staleN += sd.stale.length; });
   var plural = function (n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); };
-  var parts = [];
-  if (armed.length) parts.push(plural(armed.length, 'armed transaction'));
-  if (armedSets.length) parts.push(plural(armedSets.length, 'armed trigger set'));
   showConfirm('Broadcast armed transactions?',
-    'This will broadcast ' + plural(toSend.length, 'transaction') + ' (' + parts.join(' and ') + ') for real — the funds move and it cannot be undone. Unarmed ones are left alone. '
+    'This will broadcast ' + plural(toSend.length, 'armed transaction') + ' for real — the funds move and it cannot be undone. Unarmed ones are left alone. '
       + broadcastRouteText(toSend)
-      + (staleN ? ' ' + plural(staleN, 'stale transaction') + ' in those sets ' + (staleN === 1 ? 'is' : 'are') + ' skipped.' : '')
+      + (staleN ? ' ' + plural(staleN, 'stale transaction') + ' ' + (staleN === 1 ? 'is' : 'are') + ' skipped.' : '')
       + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
     function () { runBroadcastAll(armed, true, 'Broadcast armed', armedSets); },
     'Broadcast — I understand');
