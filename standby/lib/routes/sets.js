@@ -116,23 +116,21 @@ module.exports = async function setsRoutes(ctx) {
     }
     const body = await readBody(req);
     const orig = { ...set, txIds: [...(set.txIds || [])], trigger: set.trigger, history: set.history };
-    // Once a member is out the door (broadcast, waiting on MARA, stale),
-    // the set is label-only: its trigger, arm and members cannot change.
-    // The UI hides those controls; this is the server backstop.
+    // Once a member is out the door (broadcast, or waiting on MARA), the
+    // set is label-only: its trigger, arm, members and route cannot
+    // change. A stale member does not lock it (it will never go out). The
+    // UI hides those controls; this is the server backstop.
     const outTheDoor = (state.bitcoin.txs || []).some((t) => (set.txIds || []).includes(t.id)
-      && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream' || t.release.status === 'stale'))));
+      && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'))));
     // Route and fallback: one choice for every member that can still be
-    // sent, like the Add form. A stale member keeps its own; once a member
-    // is actually out (sent, or with MARA) the route is locked.
+    // sent, like the Add form; a stale member keeps its own.
     const wantVia = typeof body.broadcastVia === 'string' ? validBroadcastVia(body.broadcastVia) : null;
     const wantFb = body.publicFallbackDays !== undefined ? validPublicFallbackDays(body.publicFallbackDays) : undefined;
     const isStale = (t) => !t.broadcasted && t.release && t.release.status === 'stale';
     const membersNow = () => (state.bitcoin.txs || []).filter((t) => (set.txIds || []).includes(t.id) && !isStale(t));
     const viaDiffers = () => wantVia !== null && membersNow().some((t) => validBroadcastVia(t.broadcastVia) !== wantVia);
     const fbDiffers = () => wantFb !== undefined && membersNow().some((t) => validPublicFallbackDays(t.publicFallbackDays) !== wantFb);
-    const sentOut = (state.bitcoin.txs || []).some((t) => (set.txIds || []).includes(t.id)
-      && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'))));
-    if (sentOut && (viaDiffers() || fbDiffers())) {
+    if (outTheDoor && (viaDiffers() || fbDiffers())) {
       return sendError(res, 400, 'the broadcast route cannot be changed once a transaction in the set has been broadcast');
     }
     if (outTheDoor) {
