@@ -246,16 +246,6 @@ function triggerSetCondition(tx) {
     return i === 0 ? p : p.replace(/^Fires (when|on) /, '');
   }).join(joiner);
 }
-// Pill text for a trigger type (the subcard uppercases it).
-function triggerLabel(trigger) {
-  return trigger.type === 'checkin' ? 'Check-in'
-    : trigger.type === 'price' ? 'BTC Price'
-    : trigger.type === 'utxo' ? 'UTXO'
-    : trigger.type === 'blockheight' ? 'Block height'
-    : trigger.type === 'setdate' ? 'Set date'
-    : trigger.type === 'feemarket' ? 'Fee market'
-    : 'Manual';
-}
 // A rule's condition in words. UTXO's default (1 confirmation) reads "is
 // spent"; 0 and N > 1 say so.
 function triggerCondition(trigger) {
@@ -991,13 +981,6 @@ function resetAddTxEntries() {
 })();
 $('btn-getting-started-add').addEventListener('click', function () { openAddModal(); });
 $('btn-btc-add-open').addEventListener('click', function () { openAddModal(); });
-// The pill is inside the <summary>: stop its click from toggling the
-// card.
-$('btn-btc-add-pill').addEventListener('click', function (e) {
-  if (e && e.preventDefault) e.preventDefault();
-  if (e && e.stopPropagation) e.stopPropagation();
-  openAddModal();
-});
 // The popup closes with Cancel, the X or the backdrop (guarded, so an
 // old page just lacks the X).
 $('btn-btc-add-cancel').addEventListener('click', function () { closeAddModal(); });

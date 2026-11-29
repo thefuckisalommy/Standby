@@ -821,6 +821,45 @@ if (btnSetSave) btnSetSave.addEventListener('click', async function () {
   doSave();
 });
 
+// Ask before deleting a transaction. The prompt says what deleting does:
+// for an active tx it stops a future broadcast; a tx already sent cannot
+// be recalled, and only Standby's record goes.
+function confirmDeleteTx(tx, st) {
+  var label = txDisplayName(tx);
+  var start = 'This deletes "' + label + '" from Standby. ';
+  var end = ' Its history goes with it.';
+  var body;
+  if (tx.release && tx.release.status === 'submitted-slipstream') {
+    body = 'It has already been submitted to MARA Slipstream and is waiting to be mined — deleting it here does NOT cancel or recall it, and MARA can still mine it.';
+  } else if (tx.broadcasted) {
+    var conf = tx.broadcasted.confirmations;
+    if (tx.broadcasted.found === false) {
+      body = 'It was already broadcast, but the network no longer reports it — deleting it here only removes it from Standby; it does not undo the broadcast.';
+    } else if ((typeof conf === 'number' && conf > 0) || tx.broadcasted.blockHeight != null) {
+      body = 'It has already been broadcast and confirmed on the network — deleting it here does NOT undo the broadcast.';
+    } else {
+      body = 'It is already in the public mempool waiting for its first confirmation — deleting it here does NOT stop or recall it, and it can still confirm on the network.';
+    }
+  } else if (st.label === 'Stale') {
+    body = 'Its inputs were spent, so it will never broadcast — deleting it here only removes the record from Standby.';
+  } else if (st.label === 'Broadcasted') {
+    // A restored broadcast record without the fact: broadcast,
+    // confirmation unknown.
+    body = 'It has already been broadcast — deleting it here only removes it from Standby; it does not undo the broadcast.';
+  } else {
+    body = 'It will no longer be broadcast if the release runs.';
+  }
+  showConfirm('Delete this transaction?', start + body + end, function () { deleteTx(tx.id); }, 'Delete');
+}
+
+// Ask before deleting a set: its transactions return to standalone.
+function confirmDeleteSet(set, members, settled) {
+  showConfirm('Delete this trigger set?',
+    'This deletes "' + (set.label || 'Untitled set') + '" from Standby. Its ' + members.length + (members.length === 1 ? ' transaction returns' : ' transactions return') + ' to standalone — they are NOT deleted, and each keeps its own trigger. The set\'s shared history goes with it.' + (settled ? ' Transactions already broadcast cannot be recalled by deleting the set.' : ''),
+    function () { deleteSet(set.id); },
+    'Delete');
+}
+
 async function deleteTx(id) {
   try {
     await api('DELETE', '/api/bitcoin/txs/' + encodeURIComponent(id));

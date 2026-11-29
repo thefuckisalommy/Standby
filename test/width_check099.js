@@ -175,10 +175,10 @@ function check(name, cond, detail) {
   await checkEl('width add: message line with a 64-hex txid fits', '#btc-msg');
 
   // --- Edit popup: every trigger type + the fallback row + notes ---
-  // Open Edit on the first card (Dom Check-in).
+  // Open Edit on the selected transaction.
   await page.evaluate(() => {
-    const card = document.querySelector('.tx-card');
-    const btn = card && [...card.querySelectorAll('button')].find((b) => b.textContent === 'Edit');
+    const acts = document.querySelector('#txv-panel .txv-acts');
+    const btn = acts && [...acts.querySelectorAll('button')].find((b) => b.textContent === 'Edit');
     if (btn) btn.click();
   });
   await page.waitForSelector('#edit-modal.open', { timeout: 5000 });

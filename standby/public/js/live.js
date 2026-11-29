@@ -302,7 +302,7 @@ $('btn-btc-test-all').addEventListener('click', async function () {
   var before = inactiveIds();
   try {
     var r = await api('POST', '/api/broadcast/test', {});
-    // Each transaction's own result goes in its own card; the line
+    // Each transaction's own result goes in its own detail; the line
     // below is only the aggregate.
     (r.results || []).forEach(function (one) {
       if (one.id) dryRunResults[one.id] = { text: 'Dry-run: ' + (one.note || one.error || ''), ok: !!one.wouldBroadcast,
@@ -338,6 +338,7 @@ async function refreshConfirmations() {
   try {
     var r = await api('GET', '/api/bitcoin/confirmations');
     var bucketChanged = false;
+    var changed = false;
     (r.confirmations || []).forEach(function (c) {
       var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === c.id; });
       if (tx && tx.broadcasted) {
@@ -352,25 +353,15 @@ async function refreshConfirmations() {
         if (c.conflictInput) tx.broadcasted.conflictInput = c.conflictInput; else delete tx.broadcasted.conflictInput;
         var after = txStatus(tx);
         if (before.settled !== after.settled || before.pending !== after.pending) bucketChanged = true;
-      }
-      var card = txCardEls[c.id];
-      if (card && card.sentLine && tx) {
-        card.sentLine.textContent = txBroadcastLine(tx);
-        card.sentLine.className = broadcastLineCls(tx);
-      }
-      // The pill follows the network verdict too (Broadcasted to Failed
-      // and back) without a reload.
-      if (card && card.pill && tx) {
-        var pst = txStatus(tx);
-        card.pill.textContent = pst.label;
-        card.pill.className = 'pill ' + pst.cls;
+        changed = true;
       }
     });
-    // A tx that changed buckets needs a full re-render to move cards;
+    // A tx that changed buckets needs a full re-render to move it;
     // this cannot loop, since buckets only move forward and
     // confirmations are cached for 60 s.
     if (bucketChanged) await load();
-  } catch (e) { /* the last known value stays on the card */ }
+    else if (changed) renderTxIndex();
+  } catch (e) { /* the last known value stays */ }
 }
 
 // Live view: a 1-second timer recomputes the check-in countdown (no
@@ -525,70 +516,6 @@ function patchReadinessRows() {
     }
   });
 }
-// Patch one tx card in place (pills, state lines, sent line, fee suffix,
-// queue line, fallback countdown); nothing structural.
-function patchTxCard(tx, overlapsByTx) {
-  var card = txCardEls[tx.id];
-  if (!card) return;
-  var st = txStatus(tx);
-  var pillCls = st.cls;
-  if (pillCls === 'ok' && overlapsByTx[tx.id] && overlapsByTx[tx.id].length) pillCls = 'warn';
-  card.pill.textContent = txPillText(tx, st);
-  card.pill.className = 'pill ' + pillCls;
-  if (card.row && card.row.dataset) card.row.dataset.armed = armedAttr(tx, st);
-  var ruleSet = triggerSetOf(tx);
-  var ruleStates = triggerStatesOf(tx);
-  (card.rules || []).forEach(function (r, i) {
-    var rule = ruleSet.rules[i];
-    var ts = ruleStates[i] || {};
-    if (r.pillEl) {
-      var rp = rule ? ruleStatePill(rule, ts) : null;
-      if (rp) { r.pillEl.textContent = rp.text; r.pillEl.className = 'pill ' + rp.cls; }
-    }
-    if (r.condEl && rule) r.condEl.textContent = triggerCondition(rule);
-    if (r.nowEl && rule) r.nowEl.textContent = triggerStateLine(rule, ts);
-  });
-  if (card.sentLine) {
-    card.sentLine.textContent = txReleaseLine(tx);
-    card.sentLine.className = broadcastLineCls(tx);
-  }
-  if (card.feeVerdictEl) {
-    var fv = txFeeVerdict(tx);
-    if (fv) {
-      card.feeVerdictEl.textContent = ' — ' + fv;
-      card.feeVerdictEl.className = 'fee-verdict ' + feeVerdictCls(fv);
-    } else {
-      card.feeVerdictEl.textContent = '';
-    }
-  }
-  if (card.maraEl) {
-    var ml = txMaraLine(tx);
-    card.maraEl.textContent = ml;
-    card.maraEl.style.display = ml ? '' : 'none';
-  }
-  if (card.fallbackValueEl) card.fallbackValueEl.textContent = txFallbackText(tx, st);
-}
-// Patch one set card in place: header pill and rule lines.
-function patchSetCard(set) {
-  var card = setCardEls[set.id];
-  if (!card) return;
-  var st = setStatus(set);
-  card.pill.textContent = setPillText(set, st);
-  card.pill.className = 'pill ' + st.cls;
-  if (card.row && card.row.dataset) card.row.dataset.armed = armedAttr(set, st);
-  var ruleSet = triggerSetOf(set);
-  var ruleStates = triggerStatesOf(set);
-  (card.rules || []).forEach(function (r, i) {
-    var rule = ruleSet.rules[i];
-    var ts = ruleStates[i] || {};
-    if (r.pillEl) {
-      var rp = rule ? ruleStatePill(rule, ts) : null;
-      if (rp) { r.pillEl.textContent = rp.text; r.pillEl.className = 'pill ' + rp.cls; }
-    }
-    if (r.condEl && rule) r.condEl.textContent = triggerCondition(rule);
-    if (r.nowEl && rule) r.nowEl.textContent = triggerStateLine(rule, ts);
-  });
-}
 // Patch every live value from the fresh state, never rebuilding lists,
 // inputs or popups, so it can run while the owner types.
 function patchLive(status, checkins, blog) {
@@ -610,9 +537,6 @@ function patchLive(status, checkins, blog) {
   // The Logs tab has no inputs in it — rebuilding its rows is
   // safe any time, even with a pop-out open over it.
   renderLogs(checkins, blog);
-  var overlapsByTx = computeOverlaps();
-  (S.bitcoin.txs || []).forEach(function (tx) { patchTxCard(tx, overlapsByTx); });
-  (S.bitcoin.sets || []).forEach(function (s) { patchSetCard(s); });
   // Settings live updates touch text only, never input values.
   renderNodeStatus('btc-', 'primary', nodeBase('primary', S.bitcoin.nodeBases), conn);
   renderNodeStatus('btc-', 'secondary', nodeBase('secondary', S.bitcoin.nodeBases), conn);
@@ -664,44 +588,6 @@ function tickCheckinCountdownLocal() {
       fillCkLeft(block.children[3], d, windowDays, block.dataset && block.dataset.nextDue, frozen, false);
     });
   }
-  (S.bitcoin.txs || []).forEach(function (tx) {
-    var card = txCardEls[tx.id];
-    if (!card || !card.rules) return;
-    var ruleSet = triggerSetOf(tx);
-    var ruleStates = triggerStatesOf(tx);
-    card.rules.forEach(function (r, i) {
-      var rule = ruleSet.rules[i];
-      var ts = ruleStates[i] || {};
-      if (!rule || rule.type !== 'checkin' || !r.nowEl) return;
-      if (ts.status !== 'on-track' && ts.status !== 'held') return;
-      var d = checkinDaysSince(tx, nowMs);
-      if (d === null) return;
-      var w = (typeof ts.windowDays === 'number' && ts.windowDays > 0) ? ts.windowDays : (rule.params.thresholdDays || 35);
-      r.nowEl.textContent = ts.status === 'on-track'
-        ? d + ' of ' + w + ' days since last check-in'
-        : d + ' of ' + w + ' days elapsed';
-    });
-  });
-  // The same local tick for a set card's shared
-  // check-in rule lines.
-  (S.bitcoin.sets || []).forEach(function (set) {
-    var scard = setCardEls[set.id];
-    if (!scard || !scard.rules) return;
-    var sruleSet = triggerSetOf(set);
-    var sruleStates = triggerStatesOf(set);
-    scard.rules.forEach(function (r, i) {
-      var srule = sruleSet.rules[i];
-      var sts = sruleStates[i] || {};
-      if (!srule || srule.type !== 'checkin' || !r.nowEl) return;
-      if (sts.status !== 'on-track' && sts.status !== 'held') return;
-      var sd = checkinDaysSince(set, nowMs);
-      if (sd === null) return;
-      var sw = (typeof sts.windowDays === 'number' && sts.windowDays > 0) ? sts.windowDays : (srule.params.thresholdDays || 35);
-      r.nowEl.textContent = sts.status === 'on-track'
-        ? sd + ' of ' + sw + ' days since last check-in'
-        : sd + ' of ' + sw + ' days elapsed';
-    });
-  });
 }
 // Hold the scroll position across a structural re-render.
 async function loadPreservingScroll() {

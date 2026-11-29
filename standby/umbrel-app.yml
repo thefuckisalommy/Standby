@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: bitcoin
 name: Standby
-version: "0.8.28"
+version: "0.8.29"
 tagline: Presigned Bitcoin transactions, ready when they're needed.
 description: |-
   Standby helps you keep pre-signed Bitcoin transactions for whenever the time comes to use them.
@@ -25,13 +25,13 @@ description: |-
 
   Standby. Ready when you need it.
 releaseNotes: |-
+  0.8.29 — Behind-the-scenes cleanup; nothing changes in how the app looks or works. The old full transaction cards, kept out of sight since the Transactions list and detail arrived in 0.8.24, are gone: the detail's buttons now act directly, with the same confirms. The hidden Settings "Show:" filter, unused styles and server code nothing called are removed too.
+
   0.8.28 — Hide BTC amounts: a setting under Settings > Safety, and an eye button in the top bar, that shows dots in place of every BTC, sats and dollar amount (fees and the current BTC price stay visible). One setting for every device; off by default. Hide again after (Never by default, or 1, 5, 15 or 60 minutes) hides shown amounts again. The eye button can be switched off. On Umbrel, the button back to the Umbrel home is now an X at the right end of the top bar.
 
   0.8.27 — Pending and archived trigger sets are now label-only: once a transaction in the set has been broadcast, its triggers, arm status and members can no longer be changed.
 
   0.8.26 — Audit fixes and Active-only bulk controls: recovery holds automatic releases for review, key revocation waits for receiver confirmation, restore keeps this computer's preferences, backups are capped at 16 MiB, and Arm/Disarm all now changes Active sets only.
-
-  0.8.25 — Transactions tab polish. Active cards show a grey Disarmed pill immediately left of the arm switch, and disarmed cards stay in place instead of dropping into their own section. The fee risk pop-out shows one line per row with the values right-aligned. History in the transaction detail is now a › History button that expands on tap, collapsed by default.
 
   Older releases: https://github.com/thefuckisalommy/Standby/blob/main/CHANGELOG.md
 developer: Lommy
