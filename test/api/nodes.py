@@ -480,6 +480,24 @@ def run():
           s == 200 and any(x.get('id') == arch23 for x in r.get('results', [])), (s, r))
     s, r = req('POST', '/api/broadcast/test', {})
     check('23 manual: dry-run all still runs', s == 200, (s, r))
+    # (g) A transaction already with MARA (Slipstream) is not checked
+    # again: dry runs say it was already broadcast to MARA.
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(7, 100077), 'label': 'Via MARA 23', 'notes': '',
+                                            'broadcastVia': 'slipstream', 'trigger': {'type': 'manual', 'params': {}}})
+    mara23 = (r.get('tx') or {}).get('id')
+    check('23 mara: a Slipstream transaction adds', s == 201 and bool(mara23), (s, r))
+    s, r = req('POST', '/api/bitcoin/txs/' + str(mara23) + '/broadcast', {})
+    check('23 mara: Broadcast submits it to Slipstream', s == 200 and state_tx(mara23).get('release', {}).get('status') == 'submitted-slipstream', (s, r))
+    s, r = req('POST', '/api/broadcast/test', {})
+    one = next((x for x in r.get('results', []) if x.get('id') == mara23), {})
+    check('23 mara: dry-run all says it was already broadcast to MARA and would not be sent again',
+          s == 200 and one.get('verdict') == 'with-mara' and one.get('wouldBroadcast') is False
+          and one.get('note', '').startswith('Already broadcast to MARA via Slipstream') and 'would not be sent again' in one.get('note', ''), one)
+    check('23 mara: the dry-run all summary counts it as already with MARA',
+          'already broadcast to MARA via Slipstream' in r.get('note', '') and 'would be attempted' not in one.get('note', ''), r.get('note'))
+    s, r = req('POST', '/api/broadcast/test', {'id': mara23})
+    check('23 mara: a single dry run says the same', s == 200 and r.get('note', '').startswith('Already broadcast to MARA via Slipstream'), r.get('note'))
+    check('23 mara: the dry runs left it with MARA', state_tx(mara23).get('release', {}).get('status') == 'submitted-slipstream', state_tx(mara23).get('release'))
     # Cleanup: settings back to the stubs, cadence back to 60,
     # caches cold (restart) for the sections after this one.
     s, r = req('PUT', '/api/settings', {'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S,

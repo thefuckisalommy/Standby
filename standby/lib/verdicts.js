@@ -112,6 +112,12 @@ async function dryRunAndRecord(st, txs, now, { drySet = null, checkDone = false,
   for (const tx of txs) {
     if (!checkDone && (tx.broadcasted || (tx.release && tx.release.status === 'stale'))) continue;
     const base = { id: tx.id, label: tx.label || '', enabled: drySet ? !!drySet.enabled : !!tx.enabled };
+    // Already with MARA: nothing would be sent again, so it is not checked.
+    if (tx.release && tx.release.status === 'submitted-slipstream') {
+      results.push({ ...base, txid: tx.txid, broadcastVia: 'slipstream', wouldBroadcast: false, verdict: 'with-mara',
+        note: 'Already broadcast to MARA via Slipstream — waiting for MARA to mine it. It would not be sent again.' });
+      continue;
+    }
     const left = deadlineMs == null ? null : deadlineMs - Date.now();
     if (left !== null && left <= 0) {
       results.push({ ...base, txid: tx.txid, wouldBroadcast: false, timedOut: true, error: 'not checked in time' });
