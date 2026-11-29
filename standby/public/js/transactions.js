@@ -221,6 +221,15 @@ function broadcastLineCls(tx) {
   return 'tx-warn';
 }
 
+// "just now", "40 min ago", "2 h ago".
+function agoText(iso) {
+  var ms = Date.now() - new Date(iso).getTime();
+  if (!isFinite(ms)) return 'a while ago';
+  var min = Math.floor(ms / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return min + ' min ago';
+  return Math.floor(min / 60) + ' h ago';
+}
 function txReleaseLine(tx) {
   // A sent tx shows its broadcast line (an on-chain fact that survives
   // check-ins); a stale record survives too; other records do not.
@@ -230,9 +239,14 @@ function txReleaseLine(tx) {
   if (rel.status === 'broadcast') return 'Broadcast ' + fmtDate(rel.broadcastedAt) + ' via ' + methodLabel(rel.method) + '.';
   if (rel.status === 'stale') return 'Stale — ' + (rel.error || 'inputs spent') + '.';
   // Slipstream submission: with MARA, not public yet; becomes
-  // Broadcasted when the nodes see it or Failed if dropped.
+  // Broadcasted when the nodes see it or Failed if dropped. Once MARA has
+  // been asked (hourly), its queue position and when it was asked.
   if (rel.status === 'submitted-slipstream') {
-    return 'Submitted to Slipstream (MARA) ' + fmtDate(rel.submittedAt) + ' — waiting for MARA to mine it.';
+    var m = rel.mara || {};
+    var where = typeof m.position === 'number'
+      ? '#' + m.position + ' in MARA\u2019s queue, checked ' + agoText(m.checkedAt)
+      : 'waiting for MARA to mine it';
+    return 'Submitted to Slipstream (MARA) ' + fmtDate(rel.submittedAt) + ' — ' + where + '.';
   }
   return 'Failed — ' + (rel.error || 'unknown error') + '. Will retry automatically, at most once an hour.';
 }

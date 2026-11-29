@@ -200,6 +200,11 @@ function readinessMembers(label) {
       kids: (c.children || []).length,
     }));
 }
+// A card's status line (sent, submitted, failed) under its first
+// transaction, or ''.
+function statusLineOf(card) {
+  return card ? elText(kidWith(txBlocks(card)[0], 'txv-txl')) : '';
+}
 // A card's warning lines (shared input, timelock), in order.
 function warnLines(card) {
   if (!card) return null;
@@ -4481,6 +4486,33 @@ function check(name, cond, detail) {
     if (!line28h[label]) continue;
     const delL = await fetch('/api/bitcoin/txs/' + line28h[label], { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('broadcast line: ' + label + ' removed', delL.status === 200, 'status=' + delL.status);
+  }
+  await rerender(appJs);
+
+  // --- 28h2. a Slipstream submission: MARA's queue position on its line ---
+  // Before MARA is first asked the line says it is waiting; once asked,
+  // the position and how long ago (checked hourly).
+  const addM28 = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ txHex: craftHex(25, 113005), label: 'Dom Line MARA', broadcastVia: 'slipstream', trigger: { type: 'manual', params: {} } }) });
+  check('mara line: Dom Line MARA adds', addM28.status === 201, 'status=' + addM28.status);
+  const addM28Json = addM28.status === 201 ? await addM28.json() : {};
+  const m28 = addM28Json.tx || {};
+  const sub28 = new Date(Date.now() - 2 * 3600000).toISOString();
+  setDomTxFate('Dom Line MARA', { status: 'submitted-slipstream', kind: 'release', trigger: 'manual', txid: m28.txid, method: 'slipstream', submittedAt: sub28 }, null);
+  await rerender(appJs);
+  const maraLine0 = statusLineOf(cardByTitle('Dom Line MARA'));
+  check('mara line: before MARA is asked, the line says it is waiting',
+    /^Submitted to Slipstream \(MARA\) .+ — waiting for MARA to mine it\.$/.test(maraLine0), maraLine0 || 'no line');
+  setDomTxFate('Dom Line MARA', { status: 'submitted-slipstream', kind: 'release', trigger: 'manual', txid: m28.txid, method: 'slipstream', submittedAt: sub28,
+    mara: { position: 4, isNextBlock: false, last24hOdds: 0.3, last7dOdds: 0.9, checkedAt: new Date(Date.now() - 40 * 60000).toISOString() } }, null);
+  await rerender(appJs);
+  const maraLine1 = statusLineOf(cardByTitle('Dom Line MARA'));
+  check('mara line: once asked, the line gives the queue position and when it was checked',
+    /— #4 in MARA\u2019s queue, checked 40 min ago\.$/.test(maraLine1), maraLine1 || 'no line');
+  check('mara line: no mined-odds percentage on the line', maraLine1.indexOf('%') === -1, maraLine1);
+  if (m28.id) {
+    const delM28 = await fetch('/api/bitcoin/txs/' + m28.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    check('mara line: Dom Line MARA removed', delM28.status === 200, 'status=' + delM28.status);
   }
   await rerender(appJs);
 
