@@ -337,13 +337,12 @@ class El {
   querySelectorAll() { return []; }
 }
 
-// The tab bar, the tab sections and the burger links, modelled so
+// The tab bar and the tab sections, modelled so
 // the app's tab code has something to switch (copied from 094).
 function tabModels() {
   if (!els.__tabbtn) {
     els.__tabbtn = {};
     els.__tabsec = {};
-    els.__burger = {};
     ['dashboard', 'bitcoin', 'settings', 'logs'].forEach(function (t) {
       var b = new El('button');
       b.dataset.tab = t;
@@ -353,9 +352,6 @@ function tabModels() {
       s.id = 'tab-' + t;
       if (t === 'dashboard') s.classList.add('active');
       els.__tabsec[t] = s;
-      var a = new El('a');
-      a.dataset.tabLink = t;
-      els.__burger[t] = a;
     });
   }
   return els;
@@ -375,7 +371,6 @@ global.document = {
   querySelectorAll: (sel) => {
     if (sel === '#tabs button') return tabEls();
     if (sel === 'section.tab') return tabSections();
-    if (sel === '#burger-menu a[data-tab-link]') { tabModels(); return Object.values(els.__burger); }
     return [];
   },
   createElement: (tag) => new El(tag),

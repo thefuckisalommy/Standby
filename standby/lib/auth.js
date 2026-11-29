@@ -231,7 +231,7 @@ function recordLoginFailure(nowMs) {
 }
 
 module.exports = {
-  SESSION_FILE, LOGIN_FILE, TOKEN_TTL_MS, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS, MIN_PASSWORD_LENGTH,
-  source, enabled, passwordMatches, passwordProblem, setAppPassword, clearAppPassword, issueToken, tokenValid, requestAuthorized, routeIsPublic,
+  MIN_PASSWORD_LENGTH,
+  source, enabled, passwordMatches, passwordProblem, setAppPassword, clearAppPassword, issueToken, requestAuthorized, routeIsPublic,
   rotateSessionSecret, loginLimited, recordLoginFailure,
 };

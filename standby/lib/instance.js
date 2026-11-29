@@ -143,4 +143,4 @@ function release() {
   lockPath = null;
 }
 
-module.exports = { acquire, assertOwner, stillOwner, release, LOCK_FILE };
+module.exports = { acquire, assertOwner, release };

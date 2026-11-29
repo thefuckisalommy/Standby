@@ -2,7 +2,7 @@
 // shim (El class, document/window/fetch stubs) and checks the rendered UI:
 // cards and trigger subcards, readiness rows, exchange and node rows,
 // check-in bars, the grace card, Getting Started, the Add popup, status
-// pills, Settings cards, help and filter, history, rule sets, trigger sets
+// pills, Settings cards and help, history, rule sets, trigger sets
 // and the live view. Runs against the app on :3478, seeded by
 // dom_launcher099.py (armed txs of each trigger type, one check-in, one
 // release check). setInterval is captured, not scheduled, so the process
@@ -438,13 +438,12 @@ class El {
   }
 }
 
-// The tab bar, the tab sections and the burger links, modelled so
+// The tab bar and the tab sections, modelled so
 // the app's tab code has something to switch (copied from 094).
 function tabModels() {
   if (!els.__tabbtn) {
     els.__tabbtn = {};
     els.__tabsec = {};
-    els.__burger = {};
     ['dashboard', 'bitcoin', 'settings', 'logs'].forEach(function (t) {
       var b = new El('button');
       b.dataset.tab = t;
@@ -454,9 +453,6 @@ function tabModels() {
       s.id = 'tab-' + t;
       if (t === 'dashboard') s.classList.add('active');
       els.__tabsec[t] = s;
-      var a = new El('a');
-      a.dataset.tabLink = t;
-      els.__burger[t] = a;
     });
   }
   return els;
@@ -476,7 +472,6 @@ global.document = {
   querySelectorAll: (sel) => {
     if (sel === '#tabs button') return tabEls();
     if (sel === 'section.tab') return tabSections();
-    if (sel === '#burger-menu a[data-tab-link]') { tabModels(); return Object.values(els.__burger); }
     return [];
   },
   createElement: (tag) => new El(tag),
@@ -2981,7 +2976,7 @@ function check(name, cond, detail) {
     { key: 'keys', title: 'Check-in API keys', bodyPhrase: 'The keys that can check in through the API', appliesPhrase: 'Check-in triggers only' },
     { key: 'backup', title: 'Data backup', bodyPhrase: 'Back up or restore everything Standby knows', appliesPhrase: 'General' },
   ];
-  // The App version card has no "?"; it is still filtered as General.
+  // The App version card has no "?".
   for (const h of HELP_KEYS) {
     check('help static: the ' + h.title + ' card has a "?" button in the served HTML',
       idx.indexOf('id="help-' + h.key + '"') !== -1, h.key);
@@ -3033,38 +3028,16 @@ function check(name, cond, detail) {
   check('help cadence: the served app.js no longer says the price and fee caches match the interval',
     appJs.indexOf('The price and fee caches match this interval') === -1, '');
 
-  // --- 23. Settings filter + trimmed card text ---
-  // The filter reads the same triggers array as the "?" pop-out
-  // (SETTINGS_HELP); cards keep at most one short hint line.
-  const CARD_KEYS = ['vacation', 'arm', 'nodes', 'price-sources', 'grace', 'agreement', 'cadence', 'fee', 'keys', 'backup', 'version'];
-  function visibleCards() {
-    return CARD_KEYS.filter((k) => (els['card-' + k] && els['card-' + k].style.display) !== 'none');
-  }
-  // Static: the filter dropdown, its eight options in order,
-  // All selected by default, and every card has its id.
-  check('filter static: the filter dropdown exists at the top of the Settings tab, before the first card',
-    idx.indexOf('id="filter-select"') !== -1
-    && idx.indexOf('id="filter-select"') < idx.indexOf('id="card-vacation"'), '');
-  const filterLabels = ['All settings', 'General', 'Check-in Trigger', 'BTC Price Trigger', 'UTXO Trigger', 'Block Height Trigger', 'Set Date Trigger', 'Fee Market Trigger'];
-  let filterOrderOk = true;
-  let lastPos = idx.indexOf('id="filter-select"');
-  for (const lbl of filterLabels) {
-    const p = idx.indexOf('>' + lbl + '<', lastPos);
-    if (p === -1) { filterOrderOk = false; break; }
-    lastPos = p;
-  }
-  check('filter static: the eight options read All settings / General / Check-in Trigger / BTC Price Trigger / UTXO Trigger / Block Height Trigger / Set Date Trigger / Fee Market Trigger, in that order',
-    filterOrderOk, '');
-  check('filter static: there is no Manual option (manual has no trigger-specific settings)',
-    idx.indexOf('>Manual<') === -1, '');
-  check('filter static: All settings is selected by default',
-    idx.indexOf('<option value="all" selected>All settings</option>') !== -1, '');
+  // --- 23. Settings card text and the "?" pop-outs ---
+  // Each card keeps at most one short hint; the "?" pop-out names the
+  // trigger types a setting applies to (SETTINGS_HELP).
+  const CARD_KEYS = ['vacation', 'arm', 'amounts', 'nodes', 'price-sources', 'grace', 'agreement', 'cadence', 'fee', 'keys', 'backup', 'version'];
   for (const k of CARD_KEYS) {
-    check('filter static: the ' + k + ' card has its id for the filter',
+    check('settings static: the ' + k + ' card has its id',
       idx.indexOf('id="card-' + k + '"') !== -1, k);
   }
-  check('filter static: the served CSS styles the filter dropdown',
-    (await realFetch(BASE + '/style.css').then((r) => r.text())).indexOf('.settings-filter select') !== -1, '');
+  check('settings static: the old "Show:" filter is gone (the list\u2019s search replaced it)',
+    idx.indexOf('id="filter-select"') === -1 && idx.indexOf('id="settings-filter"') === -1, '');
   // Long descriptions are gone from the page; each card keeps at most one
   // hint.
   const TRIMMED_GONE = [
@@ -3102,40 +3075,6 @@ function check(name, cond, detail) {
     && appJs.indexOf('Toggle the secondary off to use the primary alone') !== -1
     && appJs.indexOf('price decides') !== -1
     && appJs.indexOf('Standby evaluates all triggers together every X seconds') !== -1, '');
-  // Dynamic: the default is All (everything visible).
-  check('filter default: all eleven cards are visible before any filter click',
-    JSON.stringify(visibleCards()) === JSON.stringify(CARD_KEYS), 'visible=' + visibleCards().join(', '));
-  // Set the filter dropdown to a value and fire its change
-  // event, the way a user picking an option would.
-  function setFilter(name) {
-    els['filter-select'].value = name;
-    els['filter-select'].change();
-  }
-  function checkFilter(name, expected) {
-    setFilter(name);
-    const vis = visibleCards();
-    check('filter ' + name + ': shows exactly the right cards',
-      JSON.stringify(vis) === JSON.stringify(expected), 'visible=' + vis.join(', '));
-    check('filter ' + name + ': the dropdown reads ' + name,
-      els['filter-select'].value === name, 'value=' + els['filter-select'].value);
-  }
-  checkFilter('general', ['arm', 'nodes', 'fee', 'backup', 'version']);
-  checkFilter('checkin', ['vacation', 'grace', 'keys']);
-  checkFilter('price', ['price-sources', 'grace', 'agreement', 'cadence']);
-  checkFilter('utxo', ['grace', 'cadence']);
-  checkFilter('blockheight', ['grace', 'cadence']);
-  checkFilter('setdate', ['grace', 'cadence']);
-  checkFilter('feemarket', ['grace', 'cadence']);
-  checkFilter('all', CARD_KEYS);
-  // A hidden card is display:none, so its inputs are not
-  // reachable.
-  setFilter('price');
-  check('filter hidden: under BTC Price the Vacation card is display:none (its inputs are not reachable)',
-    els['card-vacation'] && els['card-vacation'].style.display === 'none',
-    els['card-vacation'] && els['card-vacation'].style.display);
-  setFilter('all');
-  // For one card per category, the "Applies to" label and the filter
-  // visibility agree (same array).
   function helpLabel(key) {
     els['help-' + key].click();
     const details = els['modal-details'] && els['modal-details'].innerHTML;
@@ -3144,40 +3083,18 @@ function check(name, cond, detail) {
     return m ? m[1] : '';
   }
   const TRUTH = [
-    { key: 'vacation', label: 'Check-in triggers only', visible: ['all', 'checkin'] },
-    { key: 'grace', label: 'Check-in, BTC price, UTXO, Block height, Set date, and Fee market triggers', visible: ['all', 'checkin', 'price', 'utxo', 'blockheight', 'setdate', 'feemarket'] },
-    { key: 'cadence', label: 'BTC price, UTXO, Block height, Set date, and Fee market triggers', visible: ['all', 'price', 'utxo', 'blockheight', 'setdate', 'feemarket'] },
-    { key: 'fee', label: 'General — not tied to a specific trigger', visible: ['all', 'general'] },
-    { key: 'keys', label: 'Check-in triggers only', visible: ['all', 'checkin'] },
-    { key: 'nodes', label: 'General — not tied to a specific trigger', visible: ['all', 'general'] },
+    { key: 'vacation', label: 'Check-in triggers only' },
+    { key: 'grace', label: 'Check-in, BTC price, UTXO, Block height, Set date, and Fee market triggers' },
+    { key: 'cadence', label: 'BTC price, UTXO, Block height, Set date, and Fee market triggers' },
+    { key: 'fee', label: 'General — not tied to a specific trigger' },
+    { key: 'keys', label: 'Check-in triggers only' },
+    { key: 'nodes', label: 'General — not tied to a specific trigger' },
   ];
-  // The App version card has no pop-out; its filter visibility is checked
-  // above.
   for (const t of TRUTH) {
     const label = helpLabel(t.key);
-    check('single source: the ' + t.key + ' "?" pop-out label is "' + t.label + '"',
+    check('help: the ' + t.key + ' "?" pop-out says it applies to "' + t.label + '"',
       label === t.label, label);
-    for (const f of ['all', 'general', 'checkin', 'price', 'utxo', 'blockheight', 'setdate', 'feemarket']) {
-      setFilter(f);
-      const shown = (els['card-' + t.key] && els['card-' + t.key].style.display) !== 'none';
-      check('single source: the ' + t.key + ' card is ' + (t.visible.indexOf(f) !== -1 ? 'visible' : 'hidden')
-        + ' under the ' + f + ' filter, matching its "' + t.label + '" label',
-        shown === (t.visible.indexOf(f) !== -1),
-        'display=' + (els['card-' + t.key] && els['card-' + t.key].style.display));
-    }
   }
-  setFilter('all');
-  // Bitcoin nodes is general (every trigger needs it to broadcast), so it
-  // shows under General only.
-  setFilter('general');
-  const nodesUnderGeneral = (els['card-nodes'] && els['card-nodes'].style.display) !== 'none';
-  setFilter('utxo');
-  const nodesUnderUtxo = (els['card-nodes'] && els['card-nodes'].style.display) !== 'none';
-  setFilter('checkin');
-  const nodesUnderCheckin = (els['card-nodes'] && els['card-nodes'].style.display) !== 'none';
-  check('nodes general-only: the Bitcoin nodes card is visible under General and hidden under UTXO and Check-in',
-    nodesUnderGeneral && !nodesUnderUtxo && !nodesUnderCheckin,
-    'general=' + nodesUnderGeneral + ' utxo=' + nodesUnderUtxo + ' checkin=' + nodesUnderCheckin);
   // App version card: last in General settings, from /api/health.
   check('app version static: the card exists after the backup card, with the version line',
     idx.indexOf('id="card-version"') !== -1 && idx.indexOf('id="card-version"') > idx.indexOf('id="card-backup"')
@@ -3189,11 +3106,6 @@ function check(name, cond, detail) {
   check('app version: the installed version reads ' + APP_VERSION + ' (from /api/health)',
     els['app-version'] && els['app-version'].textContent === APP_VERSION,
     els['app-version'] && els['app-version'].textContent);
-  setFilter('general');
-  check('app version: the card is visible under General',
-    els['card-version'] && els['card-version'].style.display !== 'none',
-    els['card-version'] && els['card-version'].style.display);
-  setFilter('all');
 
   // --- 24. per-tx History ---
   // Nested in Details, collapsed, oldest first: 'added' naming the rule

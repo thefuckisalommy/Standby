@@ -181,4 +181,4 @@ function serveSets(sets) {
   return (sets || []).map(serveSet);
 }
 
-module.exports = { triggerLabel, triggerConditionText, toTriggerSet, ruleConditionShort, singleTriggerConditionText, releaseTriggerFor, triggerTypesLabel, setOfTx, setMembers, fallbackDeadline, serveTx, serveTxs, serveSet, serveSets };
+module.exports = { triggerLabel, triggerConditionText, toTriggerSet, singleTriggerConditionText, releaseTriggerFor, triggerTypesLabel, setOfTx, setMembers, fallbackDeadline, serveTx, serveTxs, serveSet, serveSets };

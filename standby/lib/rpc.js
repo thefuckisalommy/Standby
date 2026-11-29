@@ -266,4 +266,4 @@ async function loginUnrestricted(base, timeoutMs) {
   }
 }
 
-module.exports = { loginUnrestricted, isRpcBase, rpcBaseFor, settingBase, register, answer, call, normalizeSetting, publicSetting };
+module.exports = { loginUnrestricted, isRpcBase, settingBase, register, answer, call, normalizeSetting, publicSetting };

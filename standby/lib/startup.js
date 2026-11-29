@@ -73,4 +73,4 @@ function requireWritable(dirs, deployment, who) {
   process.exit(1);
 }
 
-module.exports = { writeProblems, ownershipHint, requireWritable, PROBE };
+module.exports = { requireWritable };

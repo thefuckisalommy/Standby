@@ -129,7 +129,6 @@ function newSetId() {
 // (plus blockheight, setdate and feemarket below). No trigger means a
 // 35-day check-in rule. Values are bounded so a typo cannot become a rule.
 // MAX_RULES_PER_TX caps a set's rules.
-const TRIGGER_TYPES = ['checkin', 'price', 'utxo', 'manual', 'blockheight', 'setdate', 'feemarket'];
 const MAX_RULES_PER_TX = 5;
 // The history event types allowed (see lib/history.js). Transitions only.
 const HISTORY_TYPES = new Set(['added', 'fired', 'broadcast', 'slipstream', 'confirmed', 'stale', 'failed', 'conflict', 'edited', 'armed', 'disarmed']);
@@ -1095,17 +1094,15 @@ function writeJsonl(dataDir, file, entries) {
 }
 
 module.exports = {
-  loadState, saveState, writeFileDurable, renameReplacing, secureDataDir, LOG_KEEP_ENTRIES, LOG_COMPACT_BYTES, DATA_DIR_MODE, DATA_FILE_MODE, writeHeartbeat, touchHeartbeat, defaultState, newTxId, newSetId,
+  loadState, saveState, writeFileDurable, renameReplacing, secureDataDir, DATA_DIR_MODE, DATA_FILE_MODE, writeHeartbeat, touchHeartbeat, defaultState, newTxId, newSetId,
   appendCheckin, readCheckins, writeCheckins,
   appendBroadcastLog, readBroadcastLog, writeBroadcastLog,
-  normalizeTrigger, normalizeRule, triggerOf, triggerRulesOf, triggerTypesOf, hasTriggerType,
+  normalizeTrigger, normalizeRule, triggerOf, triggerTypesOf, hasTriggerType,
   serveTrigger, serveTriggerState, normalizeTriggerState, defaultTrigger, defaultTriggerSet,
-  FALLBACK_THRESHOLD_DAYS, MAX_RULES_PER_TX,
-  TRIGGER_TYPES, HISTORY_TYPES, HISTORY_MAX,
+  HISTORY_TYPES, HISTORY_MAX,
   sanitizeFeeHistory, FEE_HISTORY_WINDOW_DAYS, FEE_HISTORY_MIN_OBSERVATIONS, FEE_HISTORY_MAX_ENTRIES,
   memberHistoryDetail, backfillSetHistory,
   // Persistence hardening: backup rotation, recovery warnings, the backup-
   // with-keys lookup.
   getStateWarnings, clearStateWarnings, resetStateFiles, findBackupWithKeys,
-  BACKUP_FILE, PRE_MIGRATION_FILE, DAILY_BACKUP_PREFIX, DAILY_BACKUP_KEEP,
-};
+  };

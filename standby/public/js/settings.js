@@ -314,9 +314,7 @@ async function testPriceSources() {
 $('btn-test-price-sources').addEventListener('click', testPriceSources);
 
 // Settings help: each card's "?" opens a pop-out with what the setting
-// does and which trigger types it applies to. This registry is the only
-// mapping of cards to trigger types: the "Applies to" line and the
-// Settings filter both read it.
+// does and which trigger types it applies to (the "Applies to" line).
 var SETTINGS_HELP = {
   vacation: {
     title: 'Vacation mode',
@@ -409,21 +407,6 @@ Object.keys(SETTINGS_HELP).forEach(function (key) {
   });
 });
 
-// Settings filter: shows cards whose triggers array includes the chosen
-// type; resets to All when the tab opens.
-function applySettingsFilter(name) {
-  if (!SETTINGS_HELP) return;
-  var sel = $('filter-select');
-  if (sel) sel.value = name;
-  Object.keys(SETTINGS_HELP).forEach(function (key) {
-    var card = $('card-' + key);
-    if (!card) return;
-    var show = name === 'all' || SETTINGS_HELP[key].triggers.indexOf(name) !== -1;
-    card.style.display = show ? '' : 'none';
-  });
-}
-var filterSel = $('filter-select');
-if (filterSel) filterSel.addEventListener('change', function () { applySettingsFilter(filterSel.value); });
 
 $('btn-save-vacation').addEventListener('click', async function () {
   try {

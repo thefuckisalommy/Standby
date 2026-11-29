@@ -511,4 +511,4 @@ function checkinStatus(state, now) {
   return { ...base, state: 'on-track', label: 'On track' };
 }
 
-module.exports = { sanitizeState, hashCheckinKey, newCheckinKeyId, publicCheckinKey, writeReceiverKeys, readReceiverKeys, receiverKeysConfirmed, waitForReceiverKeys, startupWarnings, addStartupWarning, verifyCheckinKeyStore, readExternalCheckin, mergeExternalCheckin, graceStatus, isGraceActive, applyGrace, inDangerZone, resetCheckin, checkinLiveOffsetMs, syncCheckinFreeze, vacationEndMs, expireVacation, checkinClock, txSettledOrPending, checkinStatus };
+module.exports = { sanitizeState, hashCheckinKey, newCheckinKeyId, publicCheckinKey, writeReceiverKeys, receiverKeysConfirmed, waitForReceiverKeys, startupWarnings, verifyCheckinKeyStore, mergeExternalCheckin, graceStatus, isGraceActive, applyGrace, inDangerZone, resetCheckin, checkinLiveOffsetMs, syncCheckinFreeze, expireVacation, checkinClock, checkinStatus };
