@@ -982,12 +982,12 @@ input.set-search { width: 100%; padding: 8px 10px 8px 32px; font-size: 14px; -we
    fire, so the card reads as off. */
 #checkin-card.ck-off #checkin-tx-bars { opacity: 0.5; }
 
-/* Hide BTC amounts: the eye button (open while amounts show, crossed and
-   orange while hidden) and the Settings card's rows. */
+/* Hide BTC amounts: the eye button (open and orange while amounts show,
+   crossed and grey while hidden) and the Settings card's rows. */
 #btn-amounts .eye-shut { display: none; }
 #btn-amounts.on .eye-open { display: none; }
 #btn-amounts.on .eye-shut { display: block; }
-#btn-amounts.on { color: var(--accent); border-color: var(--armed-edge); }
+#btn-amounts:not(.on) { color: var(--accent); border-color: var(--armed-edge); }
 .set-row { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
 .set-row-t { flex: 1 1 auto; min-width: 0; font-size: 15px; }
 .set-row-t label { margin: 0; font-weight: 400; }
