@@ -4,6 +4,10 @@ What changed in each Standby release, newest first. The newest few also appear i
 
 Code comments describe how the app works now; the history of why it changed lives here and in git.
 
+## 0.8.28
+
+Hide BTC amounts: a setting under Settings > Safety, and an eye button in the top bar, that shows dots in place of every BTC, sats and dollar amount (fees and the current BTC price stay visible). One setting for every device; off by default. Hide again after (Never by default, or 1, 5, 15 or 60 minutes) hides shown amounts again. The eye button can be switched off. On Umbrel, the button back to the Umbrel home is now an X at the right end of the top bar.
+
 ## 0.8.27
 
 Pending and archived trigger sets are now label-only: once a transaction in the set has been broadcast, its triggers, arm status and members can no longer be changed.

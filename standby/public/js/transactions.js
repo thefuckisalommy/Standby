@@ -623,7 +623,7 @@ function buildTxDetails(tx, st, uiKey, includeHistory) {
   // phone line. An active tx adds its verdict (" — Low Risk" etc.), only
   // when known.
   if (tx.feeSats !== null && tx.feeSats !== undefined) {
-    var feeRow = kvRow('tx-fee', 'Fee', fmtSats(tx.feeSats) + ' · ' + fmtRate(tx.feeRateSatVb) + ' sat/vB');
+    var feeRow = kvRow('tx-fee', 'Fee', fmtFeeSats(tx.feeSats) + ' · ' + fmtRate(tx.feeRateSatVb) + ' sat/vB');
     var fv = txFeeVerdict(tx);
     if (fv) {
       var fvs = document.createElement('span');

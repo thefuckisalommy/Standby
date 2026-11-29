@@ -60,6 +60,14 @@ function defaultState() {
       // Check for new versions (lib/updates.js): null means this install's
       // default (on for the downloads, off for Docker and plain Node).
       updateCheck: null,
+      // Hide BTC amounts (Settings > Safety): the page shows dots in place
+      // of every amount but fees and the BTC price. The eye button in the
+      // top bar flips it; hideAgainMinutes (0 = never) hides again that
+      // long after amountsShownAt, the moment amounts were last shown.
+      hideAmounts: false,
+      amountsEyeButton: true,
+      hideAgainMinutes: 0,
+      amountsShownAt: null,
     },
     // Transactions: a list, each with its own arm and release record. Only
     // signed hex is stored; the server never sees keys.

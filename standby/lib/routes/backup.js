@@ -100,6 +100,10 @@ module.exports = async function backupRoutes(ctx) {
       acceptRemoteCheckins: localSettings.acceptRemoteCheckins,
       startAtLogin: localSettings.startAtLogin,
       updateCheck: localSettings.updateCheck,
+      hideAmounts: localSettings.hideAmounts,
+      amountsEyeButton: localSettings.amountsEyeButton,
+      hideAgainMinutes: localSettings.hideAgainMinutes,
+      amountsShownAt: localSettings.amountsShownAt,
       primaryApiUrl: bitcoin.DEFAULT_PUBLIC_API_URL,
       secondaryApiUrl: '',
       // paused is ignored; vacationUntil is a 'YYYY-MM-DD' date or null (a
