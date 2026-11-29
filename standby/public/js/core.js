@@ -163,7 +163,12 @@ function dangerZone(thresholdDays, offMs) {
 // Satoshis (a decimal string) -> BTC with up to 8 decimals,
 // trailing zeros trimmed: "100000" -> "0.001", "12500000" ->
 // "0.125". BigInt, so no float ever touches the amount.
+// Hide BTC amounts (Settings > Safety): every amount reads as dots.
+// Fees use fmtFeeSats and never hide; nor does the BTC price.
+var HIDDEN_AMOUNT = '••••••';
+function amountsHidden() { return !!(S && S.settings && S.settings.hideAmounts); }
 function fmtBtc(satsStr) {
+  if (amountsHidden()) return HIDDEN_AMOUNT;
   var sats = BigInt(satsStr || '0');
   var whole = sats / 100000000n;
   var frac = sats % 100000000n;
@@ -173,6 +178,9 @@ function fmtBtc(satsStr) {
 
 // Satoshis with thousands separators: "100000" -> "100,000".
 function fmtSats(satsStr) {
+  return amountsHidden() ? HIDDEN_AMOUNT : fmtFeeSats(satsStr);
+}
+function fmtFeeSats(satsStr) {
   return String(satsStr == null ? '0' : satsStr).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 

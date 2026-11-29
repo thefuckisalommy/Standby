@@ -10,7 +10,7 @@ const autostart = require('../autostart');
 const updates = require('../updates');
 const desktop = require('../desktop');
 const { STANDALONE } = require('../config');
-const { CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_MIN, GRACE_DURATION_DAYS, GRACE_OFFLINE_DAYS, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_MIN, asStr, readBody, sendError, sendJson } = require('../util');
+const { CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_MIN, GRACE_DURATION_DAYS, GRACE_OFFLINE_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_MIN, asStr, readBody, sendError, sendJson } = require('../util');
 const { NEXT } = require('./shared');
 
 module.exports = async function settingsRoutes(ctx) {
@@ -170,6 +170,24 @@ module.exports = async function settingsRoutes(ctx) {
         return sendError(res, 400, 'graceDurationDays must be one of ' + GRACE_DURATION_DAYS.join(', ') + ' days (0 = off, kept for back-compat), or null for indefinite');
       }
       s.graceDurationDays = body.graceDurationDays;
+    }
+    // Hide BTC amounts: showing them (or changing Hide again after while
+    // shown) restarts the Hide again after clock.
+    if (body.hideAmounts !== undefined) {
+      if (typeof body.hideAmounts !== 'boolean') return sendError(res, 400, 'hideAmounts must be true or false');
+      if (!body.hideAmounts && s.hideAmounts) s.amountsShownAt = new Date().toISOString();
+      s.hideAmounts = body.hideAmounts;
+    }
+    if (body.amountsEyeButton !== undefined) {
+      if (typeof body.amountsEyeButton !== 'boolean') return sendError(res, 400, 'amountsEyeButton must be true or false');
+      s.amountsEyeButton = body.amountsEyeButton;
+    }
+    if (body.hideAgainMinutes !== undefined) {
+      if (typeof body.hideAgainMinutes !== 'number' || !HIDE_AGAIN_MINUTES.includes(body.hideAgainMinutes)) {
+        return sendError(res, 400, 'hideAgainMinutes must be one of ' + HIDE_AGAIN_MINUTES.join(', ') + ' (0 = never)');
+      }
+      if (body.hideAgainMinutes !== s.hideAgainMinutes && !s.hideAmounts) s.amountsShownAt = new Date().toISOString();
+      s.hideAgainMinutes = body.hideAgainMinutes;
     }
     // Bounded number inputs: out of range is a 400, never clamped. The fee
     // pair is validated together (new value or saved one).

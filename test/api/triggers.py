@@ -916,3 +916,25 @@ def run():
           res.get(u48, {}).get('action') == 'broadcast' or ((state_tx(u48) or {}).get('release') or {}).get('status') == 'broadcast',
           (res.get(u48), (state_tx(u48) or {}).get('release')))
     delete_all_txs()
+    # 49 Hide BTC amounts: off by default with the eye button on and
+    # Hide again after "never"; bad values are a 400; showing stamps
+    # amountsShownAt (the Hide again after clock).
+    s, st = req('GET', '/api/state')
+    hs = st.get('settings', {})
+    check('49 hide amounts: defaults are shown, eye button on, never hide again',
+          hs.get('hideAmounts') is False and hs.get('amountsEyeButton') is True and hs.get('hideAgainMinutes') == 0, hs)
+    s, r = req('PUT', '/api/settings', {'hideAmounts': 'yes'})
+    check('49 hide amounts: a non-boolean hideAmounts is a 400', s == 400, (s, r))
+    s, r = req('PUT', '/api/settings', {'amountsEyeButton': 1})
+    check('49 hide amounts: a non-boolean amountsEyeButton is a 400', s == 400, (s, r))
+    s, r = req('PUT', '/api/settings', {'hideAgainMinutes': 7})
+    check('49 hide amounts: hideAgainMinutes must be 0, 1, 5, 15 or 60', s == 400, (s, r))
+    s, r = req('PUT', '/api/settings', {'hideAmounts': True})
+    s2, st = req('GET', '/api/state')
+    check('49 hide amounts: hiding is saved', s == 200 and st.get('settings', {}).get('hideAmounts') is True, (s, r))
+    s, r = req('PUT', '/api/settings', {'hideAmounts': False, 'hideAgainMinutes': 5})
+    s2, st = req('GET', '/api/state')
+    hs = st.get('settings', {})
+    check('49 hide amounts: showing again stamps when, for Hide again after',
+          s == 200 and hs.get('hideAmounts') is False and hs.get('hideAgainMinutes') == 5 and isinstance(hs.get('amountsShownAt'), str), hs)
+    req('PUT', '/api/settings', {'hideAmounts': False, 'amountsEyeButton': True, 'hideAgainMinutes': 0})

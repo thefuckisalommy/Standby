@@ -76,6 +76,8 @@ const GRACE_OFFLINE_DAYS = [1, 3, 7, 14, 30];
 // 0 means off (kept for old state). Indefinite arrives as the string
 // 'indefinite' and is mapped to null.
 const GRACE_DURATION_DAYS = [0, 1, 3, 7, 14, 30];
+// Hide again after (minutes; 0 = never).
+const HIDE_AGAIN_MINUTES = [0, 1, 5, 15, 60];
 
 // Bounded number settings: out of range is a 400 (settings and restore),
 // never clamped.
@@ -89,4 +91,4 @@ function days(from, to) {
   return Math.floor((to - from) / 86400000);
 }
 
-module.exports = { sendJson, sendError, clientError, readBody, clampInt, asStr, validBroadcastVia, PUBLIC_FALLBACK_DAYS, validPublicFallbackDays, GRACE_OFFLINE_DAYS, GRACE_DURATION_DAYS, PRICE_AGREEMENT_PCT_MIN, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_DEFAULT, CHECK_CADENCE_SECONDS_MIN, CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_DEFAULT, FEE_LOW_MULT_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_DEFAULT, FEE_MED_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_DEFAULT, days };
+module.exports = { sendJson, sendError, clientError, readBody, clampInt, asStr, validBroadcastVia, PUBLIC_FALLBACK_DAYS, validPublicFallbackDays, GRACE_OFFLINE_DAYS, GRACE_DURATION_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MIN, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_DEFAULT, CHECK_CADENCE_SECONDS_MIN, CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_DEFAULT, FEE_LOW_MULT_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_DEFAULT, FEE_MED_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_DEFAULT, days };

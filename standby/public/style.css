@@ -1113,7 +1113,7 @@ input.set-search { width: 100%; padding: 8px 10px 8px 32px; font-size: 14px; -we
 .set-group-head .lead { display: none; }
 #tab-settings .set-group > .card:not(.setv-on) { display: none; }
 #tab-settings .card { margin: 0 0 16px; }
-#btn-save-vacation, #btn-save-grace, #btn-btc-save-nodes, #btn-save-price-sources, #btn-save-price-agreement, #btn-save-check-cadence, #btn-save-fee-verdict { display: none; }
+#btn-save-amounts, #btn-save-vacation, #btn-save-grace, #btn-btc-save-nodes, #btn-save-price-sources, #btn-save-price-agreement, #btn-save-check-cadence, #btn-save-fee-verdict { display: none; }
 #tab-settings input[type="text"], #tab-settings input[type="url"], #tab-settings input[type="password"], #tab-settings input[type="date"], #tab-settings select { max-width: 460px; }
 .savebar { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border: 1px solid var(--armed-edge); border-radius: 12px; background: #17130d; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
 .savebar-t { font-size: 14px; min-width: 0; }
@@ -1141,3 +1141,16 @@ input.set-search { width: 100%; padding: 8px 10px 8px 32px; font-size: 14px; -we
 /* Check-in card when every check-in transaction is disarmed: nothing will
    fire, so the card reads as off. */
 #checkin-card.ck-off #checkin-tx-bars { opacity: 0.5; }
+
+/* Hide BTC amounts: the eye button (open while amounts show, crossed and
+   orange while hidden) and the Settings card's rows. */
+#btn-amounts .eye-shut { display: none; }
+#btn-amounts.on .eye-open { display: none; }
+#btn-amounts.on .eye-shut { display: block; }
+#btn-amounts.on { color: var(--accent); border-color: var(--armed-edge); }
+.set-row { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.set-row-t { flex: 1 1 auto; min-width: 0; font-size: 15px; }
+.set-row-t label { margin: 0; font-weight: 400; }
+.set-row-t small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
+.set-row .switch { flex: 0 0 auto; }
+#tab-settings .set-row select { width: auto; flex: 0 0 auto; }

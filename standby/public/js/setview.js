@@ -6,7 +6,7 @@
 // changed section with that section's own Save (the buttons are hidden).
 
 var SETV_GROUPS = [
-  { id: 'safety', title: 'Safety', cards: ['vacation', 'grace', 'arm'] },
+  { id: 'safety', title: 'Safety', cards: ['vacation', 'grace', 'arm', 'amounts'] },
   { id: 'connections', title: 'Connections', cards: ['nodes', 'price-sources', 'agreement'] },
   { id: 'checks', title: 'Checks and fees', cards: ['cadence', 'fee'] },
   { id: 'checkin', title: 'Check-in', cards: ['keys'] },
@@ -18,6 +18,7 @@ var SETV_CARDS = {
   vacation: { name: 'Vacation mode', save: 'btn-save-vacation' },
   grace: { name: 'Grace period', save: 'btn-save-grace' },
   arm: { name: 'All transactions' },
+  amounts: { name: 'Hide BTC amounts', save: 'btn-save-amounts' },
   nodes: { name: 'Bitcoin nodes', save: 'btn-btc-save-nodes' },
   'price-sources': { name: 'Price sources', save: 'btn-save-price-sources' },
   agreement: { name: 'Price agreement', save: 'btn-save-price-agreement' },
@@ -69,6 +70,7 @@ function setvState(key) {
     var n = (c.match(/\bok\b/g) || []).length;
     return { text: n + ' of 2 OK', dot: /\bbad\b/.test(c) ? 'bad' : 'ok' };
   }
+  if (key === 'amounts') return { text: st.hideAmounts ? 'Hidden' : 'Shown' };
   if (key === 'agreement') return { text: (typeof st.priceAgreementPct === 'number' ? st.priceAgreementPct : 5) + '%' };
   if (key === 'cadence') return { text: (st.checkCadenceSeconds || 60) + ' s' };
   if (key === 'fee') return { text: (st.feeLowMultiplier || 2) + '× · ' + (st.feeMediumMultiplier || 1) + '×' };

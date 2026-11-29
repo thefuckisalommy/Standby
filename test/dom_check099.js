@@ -1839,6 +1839,26 @@ function check(name, cond, detail) {
   els['logs-seg-activity'].click();
   check('logs: Activity comes back', els['logs-activity'].style.display === '' && els['logs-app'].style.display === 'none', '');
 
+  // --- 11f. Hide BTC amounts (js/amounts.js) ---
+  // Shown by default with the eye button on and Hide again after Never;
+  // hidden, every amount reads as dots and the eye is marked, while fee
+  // rates stay; shown again, the numbers return.
+  check('hide amounts: the eye button shows by default', els['btn-amounts'].style.display === '', els['btn-amounts'].style.display);
+  check('hide amounts: Hide again after defaults to Never', els['set-hide-again'].value === '0', els['set-hide-again'].value);
+  const amtTexts = () => txvRows().flatMap((r) => r.children[2].children.map((l) => elText(l.children[3])));
+  check('hide amounts: amounts show as numbers by default', amtTexts().length > 0 && amtTexts().every((t) => /^\d/.test(t)), JSON.stringify(amtTexts()));
+  await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hideAmounts: true }) });
+  await rerender(appJs);
+  check('hide amounts: hidden, every list amount reads as dots', amtTexts().length > 0 && amtTexts().every((t) => t === '••••••'), JSON.stringify(amtTexts()));
+  const sendsBox = els['txv-panel'].children.find((c) => c.className === 'txv-boxes');
+  check('hide amounts: hidden, the Sends box reads as dots', !!sendsBox && elText(sendsBox.children[0].children[1]) === '•••••• BTC', sendsBox && elText(sendsBox.children[0].children[1]));
+  const feeDots = txvRows().flatMap((r) => r.children[2].children.map((l) => elText(l.children[2])));
+  check('hide amounts: fee rates stay visible', feeDots.some((t) => /\d sat\/vB/.test(t)), JSON.stringify(feeDots));
+  check('hide amounts: the eye button is marked while hidden', els['btn-amounts'].classList.contains('on'), '');
+  await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hideAmounts: false }) });
+  await rerender(appJs);
+  check('hide amounts: shown again, the numbers return', amtTexts().length > 0 && amtTexts().every((t) => /^\d/.test(t)), JSON.stringify(amtTexts()));
+
   // --- 12. status pill: "armed", not "Ready + armed" ---
   // A problem state reads "Label + armed"; disarmed reads "unarmed". A
   // shared input turns the card pill amber (the seeded txs all spend

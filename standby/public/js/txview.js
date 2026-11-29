@@ -324,7 +324,7 @@ function txvTxBlock(it, t, i, overlaps) {
     if (t.feeSats !== null && t.feeSats !== undefined) {
       var fv = txFeeVerdict(t);
       d.appendChild(txvEl('span', 'txv-dk', 'Fee'));
-      var fee = txvEl('span', 'txv-dv', fmtSats(t.feeSats) + ' sats · ' + fmtRate(t.feeRateSatVb) + ' sat/vB');
+      var fee = txvEl('span', 'txv-dv', fmtFeeSats(t.feeSats) + ' sats · ' + fmtRate(t.feeRateSatVb) + ' sat/vB');
       if (fv) {
         var pill = txvEl('span', 'pill txv-link ' + feeVerdictCls(fv), fv);
         pill.title = 'How this risk was worked out';
