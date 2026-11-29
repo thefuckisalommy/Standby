@@ -141,6 +141,7 @@ function showBroadcastDetails(e) {
 function broadcastResultText(r) {
   if (!r) return '';
   if (r.action === 'broadcast') return 'Broadcast via the ' + methodLabel(r.method) + ' node.';
+  if (r.action === 'submitted-slipstream') return 'Submitted to MARA via Slipstream — kept private until MARA mines it.';
   if (r.action === 'stale') return 'Not broadcast — stale: ' + (r.error || 'inputs spent') + '.';
   if (r.action === 'skipped') return 'Skipped — ' + (r.reason || 'already broadcast') + '.';
   return 'Broadcast failed: ' + (r.error || 'unknown error') + '.';
@@ -148,16 +149,33 @@ function broadcastResultText(r) {
 
 // Broadcast Now: one transaction, immediately, on the owner's word.
 // The dialog says plainly that the funds move for real.
+// How the transactions about to be sent go out, by each one's own route
+// (and its public fallback, when they share one).
+function broadcastRouteText(txs) {
+  var one = txs.length === 1;
+  var mara = txs.filter(function (t) { return t.broadcastVia === 'slipstream'; });
+  var pub = txs.length - mara.length;
+  if (!mara.length) return (one ? 'It goes out' : 'Each one goes out') + ' via the primary node, falling back to the secondary if the primary does not answer.';
+  if (!pub) {
+    var fb = mara[0].publicFallbackDays;
+    var same = mara.every(function (t) { return t.publicFallbackDays === fb; });
+    return (one ? 'It goes' : 'They go') + ' to MARA via Slipstream, kept private until MARA mines ' + (one ? 'it' : 'them') + '.'
+      + (same && typeof fb === 'number' ? ' If MARA has not mined ' + (one ? 'it' : 'them') + ' within ' + fb + (fb === 1 ? ' day' : ' days') + ', ' + (one ? 'it is' : 'they are') + ' broadcast publicly.' : '');
+  }
+  return mara.length + ' go' + (mara.length === 1 ? 'es' : '') + ' to MARA via Slipstream, kept private until MARA mines ' + (mara.length === 1 ? 'it' : 'them')
+    + '; ' + pub + ' go' + (pub === 1 ? 'es' : '') + ' out via the primary node, falling back to the secondary.';
+}
 async function broadcastNow(id) {
   var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === id; });
   if (!tx || tx.broadcasted) return;
   var label = txDisplayName(tx);
   showConfirm('Broadcast this transaction?',
-    'This will broadcast "' + label + '" to the network for real — the funds move and it cannot be undone. The inputs are re-checked first (a stale transaction is not sent), then it broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
+    'This will broadcast "' + label + '" for real — the funds move and it cannot be undone. ' + broadcastRouteText([tx])
+      + ' The inputs are re-checked first; if one is already spent, it is not sent.',
     async function () {
       try {
         var r = await api('POST', '/api/bitcoin/txs/' + encodeURIComponent(id) + '/broadcast', {});
-        setMsg($('btc-all-msg'), broadcastResultText(r), r.action === 'broadcast');
+        setMsg($('btc-all-msg'), broadcastResultText(r), r.action === 'broadcast' || r.action === 'submitted-slipstream');
         await load();
         await refreshConfirmations();
       } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
@@ -173,15 +191,32 @@ async function broadcastSetNow(id) {
   var members = setMembersOf(set);
   if (!members.length) return;
   var label = set.label || 'Untitled set';
+  // Only the members that can still go out are counted; stale ones are
+  // named as skipped.
+  var stale = members.filter(function (t) { return txStatus(t).label === 'Stale'; });
+  var toSend = members.filter(function (t) {
+    return stale.indexOf(t) === -1 && !t.broadcasted && !(t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'));
+  });
+  if (!toSend.length) return;
   showConfirm('Broadcast this trigger set?',
-    'This will broadcast all ' + members.length + ' transaction' + (members.length === 1 ? '' : 's') + ' in "' + label + '" to the network for real — the funds move and it cannot be undone. The inputs are re-checked first: a stale member is skipped, not sent, and the rest still broadcast. Each one broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
+    'This will broadcast ' + (toSend.length === members.length && toSend.length > 1 ? 'all ' : '') + toSend.length + ' transaction' + (toSend.length === 1 ? '' : 's') + ' in "' + label + '" for real — the funds move and it cannot be undone. '
+      + broadcastRouteText(toSend)
+      + (stale.length ? ' ' + stale.length + ' stale transaction' + (stale.length === 1 ? ' is' : 's are') + ' skipped.' : '')
+      + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
     async function () {
       try {
         var r = await api('POST', '/api/bitcoin/sets/' + encodeURIComponent(id) + '/broadcast', {});
-        var sent = (r.results || []).filter(function (x) { return x.action === 'broadcast'; }).length;
-        var stale = (r.results || []).filter(function (x) { return x.action === 'stale'; }).length;
-        var failed = (r.results || []).filter(function (x) { return x.action === 'failed'; }).length;
-        var summary = 'Trigger set: ' + sent + ' broadcast' + (stale ? ', ' + stale + ' stale' : '') + (failed ? ', ' + failed + ' failed' : '') + '.';
+        var count = function (a) { return (r.results || []).filter(function (x) { return x.action === a; }).length; };
+        var sent = count('broadcast');
+        var toMara = count('submitted-slipstream');
+        var staleN = count('stale');
+        var failed = count('failed');
+        var parts = [];
+        if (sent || !toMara) parts.push(sent + ' broadcast');
+        if (toMara) parts.push(toMara + ' submitted to MARA via Slipstream');
+        if (staleN) parts.push(staleN + ' stale');
+        if (failed) parts.push(failed + ' failed');
+        var summary = 'Trigger set: ' + parts.join(', ') + '.';
         setMsg($('btc-all-msg'), summary, failed === 0);
         await load();
         await refreshConfirmations();
