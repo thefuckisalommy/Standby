@@ -31,6 +31,13 @@ function startEditSet(set) {
   var newList = $('set-new-txs-list');
   if (newList) newList.innerHTML = '';
   resetRuleList('set', triggerSetOf(set));
+  // One route for the whole set; "Mixed" until one is picked if the
+  // members differ.
+  var vias = setEditMembers.map(function (t) { return t.broadcastVia === 'slipstream' ? 'slipstream' : 'public'; });
+  var m0 = setEditMembers[0] || {};
+  $('set-route').value = vias.length && vias.some(function (x) { return x !== vias[0]; }) ? 'mixed' : (vias[0] || 'public');
+  $('set-fallback').value = (m0.publicFallbackDays === null || m0.publicFallbackDays === undefined) ? '' : String(m0.publicFallbackDays);
+  syncSetFallbackRow();
   // A pending or archived set is label-only: once a member is out the
   // door its trigger, arm and members cannot change, so the editor shows
   // only the label — the arm switch and the transactions and triggers
@@ -40,6 +47,7 @@ function startEditSet(set) {
   $('set-enabled-wrap').style.display = setEditLocked ? 'none' : '';
   $('set-new-txs-section').style.display = setEditLocked ? 'none' : '';
   $('set-triggers-section').style.display = setEditLocked ? 'none' : '';
+  $('set-route-section').style.display = setEditLocked ? 'none' : '';
   $('set-enabled').disabled = setEditLocked;
   setRuleListLocked('set', setEditLocked);
   if (btnSetAddTx) btnSetAddTx.disabled = setEditLocked;
@@ -149,6 +157,10 @@ function cancelSet() {
   $('set-enabled-wrap').style.display = '';
   $('set-new-txs-section').style.display = '';
   $('set-triggers-section').style.display = '';
+  $('set-route-section').style.display = '';
+  $('set-route').value = 'public';
+  $('set-fallback').value = '';
+  syncSetFallbackRow();
   if (btnSetAddTx) btnSetAddTx.disabled = false;
   var membersEl = $('set-members-list');
   if (membersEl) membersEl.innerHTML = '';
@@ -197,6 +209,11 @@ $('btn-edit-cancel').addEventListener('click', function () { cancelEdit(); });
 $('edit-route').addEventListener('change', function () {
   $('edit-fallback-row').style.display = $('edit-route').value === 'slipstream' ? '' : 'none';
 });
+// The same in the set popup.
+function syncSetFallbackRow() {
+  $('set-fallback-row').style.display = $('set-route').value === 'slipstream' ? '' : 'none';
+}
+$('set-route').addEventListener('change', syncSetFallbackRow);
 // Rule lists: the Add and Edit forms carry a list of rule panels plus
 // how they combine. Panels are built in JS and held by reference, never
 // re-queried by id.
@@ -744,10 +761,14 @@ if (btnSetSave) btnSetSave.addEventListener('click', async function () {
   var collected = collectNewTxEntries(setNewTxEntrySets());
   if (collected.noteless) { setMsg($('set-msg'), 'Transaction ' + collected.noteless.n + ' has notes but no signed transaction — paste its hex or remove the entry.', false); return; }
   var newTxs = collected.filled;
-  // New txs take the first member's route (public if the set has none).
+  // The route chosen applies to every member, new ones included; while it
+  // reads "Mixed", new txs take the first member's.
   var members0 = oldSet ? setMembersOf(oldSet) : [];
-  var newVia = (members0[0] && members0[0].broadcastVia) || 'public';
-  var newFb = (members0[0] && members0[0].publicFallbackDays !== undefined && members0[0].publicFallbackDays !== null) ? members0[0].publicFallbackDays : null;
+  var pickedVia = $('set-route').value === 'mixed' ? null : $('set-route').value;
+  var newVia = pickedVia || (members0[0] && members0[0].broadcastVia) || 'public';
+  var setFbVal = $('set-fallback').value;
+  var newFb = pickedVia ? (setFbVal === '' ? null : parseInt(setFbVal, 10))
+    : ((members0[0] && members0[0].publicFallbackDays !== undefined && members0[0].publicFallbackDays !== null) ? members0[0].publicFallbackDays : null);
   function doSave(triggerConfirmed) {
     return (async function () {
       var createdIds = [];
@@ -762,6 +783,7 @@ if (btnSetSave) btnSetSave.addEventListener('click', async function () {
         }
         var body = setEditLocked ? { label: $('set-label').value }
           : { label: $('set-label').value, trigger: trig, enabled: $('set-enabled').checked };
+        if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
         // Kept plus new members; with no change txIds is omitted. A locked
         // set never has new or removed members, so txIds stays untouched.
         var keptIds = setEditMembers.map(function (t) { return t.id; });

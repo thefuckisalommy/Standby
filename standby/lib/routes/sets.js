@@ -6,7 +6,7 @@ const { pushHistory } = require('../history');
 const { saveMutation } = require('../http');
 const { broadcastOne } = require('../rules');
 const { serveSet, setMembers, triggerConditionText } = require('../triggers');
-const { asStr, readBody, sendError, sendJson } = require('../util');
+const { asStr, readBody, sendError, sendJson, validBroadcastVia, validPublicFallbackDays } = require('../util');
 const { NEXT, setGateCheck } = require('./shared');
 
 module.exports = async function setsRoutes(ctx) {
@@ -17,7 +17,8 @@ module.exports = async function setsRoutes(ctx) {
   // transactions.
   // POST /api/bitcoin/sets { label, txIds, trigger, enabled?,
   // triggerConfirmed? }
-  // PUT /api/bitcoin/sets/:id (same fields, optional)
+  // PUT /api/bitcoin/sets/:id (same fields, optional; broadcastVia and
+  // publicFallbackDays apply to every member)
   // DELETE /api/bitcoin/sets/:id (members return to standalone)
   // POST /api/bitcoin/sets/:id/broadcast (manual, now)
   // Members keep their own trigger for when they leave; while attached
@@ -120,7 +121,16 @@ module.exports = async function setsRoutes(ctx) {
     // The UI hides those controls; this is the server backstop.
     const outTheDoor = (state.bitcoin.txs || []).some((t) => (set.txIds || []).includes(t.id)
       && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream' || t.release.status === 'stale'))));
+    // Route and fallback: one choice for every member, like the Add form.
+    const wantVia = typeof body.broadcastVia === 'string' ? validBroadcastVia(body.broadcastVia) : null;
+    const wantFb = body.publicFallbackDays !== undefined ? validPublicFallbackDays(body.publicFallbackDays) : undefined;
+    const membersNow = () => (state.bitcoin.txs || []).filter((t) => (set.txIds || []).includes(t.id));
+    const viaDiffers = () => wantVia !== null && membersNow().some((t) => validBroadcastVia(t.broadcastVia) !== wantVia);
+    const fbDiffers = () => wantFb !== undefined && membersNow().some((t) => validPublicFallbackDays(t.publicFallbackDays) !== wantFb);
     if (outTheDoor) {
+      if (viaDiffers() || fbDiffers()) {
+        return sendError(res, 400, 'the broadcast route cannot be changed once a transaction in the set has been broadcast');
+      }
       if (body.trigger !== undefined) {
         const v = store.normalizeTrigger(body.trigger);
         if (!v.trigger) return sendError(res, 400, 'invalid trigger: ' + v.error);
@@ -172,7 +182,11 @@ module.exports = async function setsRoutes(ctx) {
       pushHistory(set, set.enabled ? 'armed' : 'disarmed', '');
     }
     const setChanges = [];
+    const viaChanged = viaDiffers();
+    const fbChanged = fbDiffers();
     if (orig.label !== set.label) setChanges.push('Label changed');
+    if (viaChanged) setChanges.push('Route changed to ' + (wantVia === 'slipstream' ? 'Slipstream' : 'Public'));
+    if (fbChanged) setChanges.push('Public fallback changed to ' + (wantFb === null ? 'Never' : wantFb + (wantFb === 1 ? ' day' : ' days')));
     if (JSON.stringify(orig.trigger) !== JSON.stringify(set.trigger)) setChanges.push('Trigger changed to ' + triggerConditionText(set.trigger));
     if (JSON.stringify(orig.txIds) !== JSON.stringify(set.txIds)) {
       const added = (set.txIds || []).filter((id) => !orig.txIds.includes(id)).length;
@@ -187,6 +201,12 @@ module.exports = async function setsRoutes(ctx) {
       const freshWasEnabled = fset.enabled;
       for (const k of ['label', 'txIds', 'trigger', 'triggerState', 'enabled', 'history']) {
         if (JSON.stringify(set[k]) !== JSON.stringify(orig[k])) fset[k] = set[k];
+      }
+      if (viaChanged || fbChanged) {
+        for (const t of (f.bitcoin.txs || []).filter((x) => (fset.txIds || []).includes(x.id))) {
+          if (viaChanged) t.broadcastVia = wantVia;
+          if (fbChanged) t.publicFallbackDays = wantFb;
+        }
       }
       syncCheckinFreeze(fset, f, now);
       const fsetCheckinThresholds = store.triggerOf(fset).rules.filter((r) => r.type === 'checkin').map((r) => r.params.thresholdDays);
