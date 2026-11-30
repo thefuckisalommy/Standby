@@ -18,7 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from api import common  # noqa: E402
 import helpers as v  # noqa: E402
 
-GROUPS = ['triggers', 'restore', 'nodes', 'sets', 'persistence', 'fees', 'security', 'core']
+GROUPS = ['triggers', 'restore', 'nodes', 'sets', 'persistence', 'fees', 'security', 'core',
+          'evaluation', 'checkin', 'prices', 'utxo']
 
 
 def main():

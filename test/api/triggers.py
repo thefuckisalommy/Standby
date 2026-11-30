@@ -72,7 +72,7 @@ def run():
     s, r = add_tx('BH nolatch', {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP - 100000}}, 110108, trigger_confirmed=True)
     check('2c no-latch add: past height accepted with triggerConfirmed (201)', s == 201, (s, r))
     bh_nl = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(bh_nl, {'enabled': False})
+    s, r = put_set(set_of(bh_nl), {'enabled': False})
     check('2c no-latch: disarmed at once (200)', s == 200, (s, r))
     wait_slice(bh_nl, {'status': 'due', 'lastTipHeight': STUB_TIP})  # one full tick at the 10 s cadence
     t = state_tx(bh_nl)
@@ -118,14 +118,14 @@ def run():
     check('2c primary stub tip restored to 900000 (AND)', s == 200 and r.get('height') == STUB_TIP, r)
     # (d) Editing the target starts fresh: the edited rule is
     # judged against the NEW target, with no memory of the old one.
-    s, r = put_tx(bh_nl, {'trigger': {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}})
+    s, r = put_set(set_of(bh_nl), {'trigger': {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}})
     check('2c no-latch edit: retarget above the tip saves (200)', s == 200, (s, r))
     wait_slice(bh_nl, {'status': 'watching', 'lastTipHeight': STUB_TIP})  # one full tick at the 10 s cadence
     t = state_tx(bh_nl)
     sl = rule_slice(t)
     check('2c no-latch edit: retargeted rule is watching (tip 900000 of 950000)',
           sl.get('status') == 'watching' and sl.get('lastTipHeight') == STUB_TIP, sl)
-    s, r = put_tx(bh_nl, {'trigger': {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP - 100000}}, 'triggerConfirmed': True})
+    s, r = put_set(set_of(bh_nl), {'trigger': {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP - 100000}}, 'triggerConfirmed': True})
     check('2c no-latch edit: retarget back below the tip saves with confirmation (200)', s == 200, (s, r))
     wait_slice(bh_nl, {'status': 'due', 'lastTipHeight': STUB_TIP})  # one full tick at the 10 s cadence
     t = state_tx(bh_nl)
@@ -140,8 +140,8 @@ def run():
     t = state_tx(bh_nl)
     check('2c no-latch safety: the disarmed due tx is still un-broadcast',
           t is not None and not t.get('broadcasted') and not t.get('release'), t)
-    s, r = put_tx(bh_nl, {'enabled': True})
-    check('2c no-latch rearm: the tx re-arms (200)', s == 200 and r.get('tx', {}).get('enabled') is True, r)
+    s, r = put_set(set_of(bh_nl), {'enabled': True})
+    check('2c no-latch rearm: the tx re-arms (200)', s == 200 and r.get('set', {}).get('enabled') is True, r)
     s, r, res = release_results()
     check('2c no-latch rearm: re-armed tx broadcasts with the tip past the target',
           s == 200 and res.get(bh_nl, {}).get('action') == 'broadcast', res.get(bh_nl))
@@ -628,7 +628,7 @@ def run():
     s, r = add_tx('WF UTXO spent', {'type': 'utxo', 'params': {'outpoint': SECOND + ':0'}}, 111000, trigger_confirmed=True)
     check('6d wouldFire: the spent UTXO tx adds (triggerConfirmed)', s == 201, (s, r))
     wf_utxo_spent = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(wf_utxo_spent, {'enabled': False})
+    s, r = put_set(set_of(wf_utxo_spent), {'enabled': False})
     check('6d wouldFire: the spent UTXO tx is disarmed', s == 200, (s, r))
     s, r, res = release_results()
     check('6d wouldFire: the disarmed spent UTXO tx is skipped, not broadcast',

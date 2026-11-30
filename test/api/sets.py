@@ -76,11 +76,11 @@ def run():
     s, r = add_tx('H manual', {'type': 'manual', 'params': {}}, 115002)
     check('15 add: manual tx accepted (201)', s == 201, (s, r))
     h_m = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(h_m, {'label': 'H manual renamed'})
+    s, r = put_set(set_of(h_m), {'label': 'H manual renamed'})
     check('15 edit: label change saves (200)', s == 200, (s, r))
-    s, r = put_tx(h_m, {'enabled': False})
+    s, r = put_set(set_of(h_m), {'enabled': False})
     check('15 edit: disarm saves (200)', s == 200, (s, r))
-    s, r = put_tx(h_m, {'enabled': True})
+    s, r = put_set(set_of(h_m), {'enabled': True})
     check('15 edit: re-arm saves (200)', s == 200, (s, r))
     t = state_tx(h_m)
     h = t.get('history') if t else None
@@ -563,7 +563,8 @@ def run():
     last_attempt2 = (t.get('release') or {}).get('lastAttemptAt') if t else None
     check('18 manual: the manual check moved lastAttemptAt forward',
           isinstance(last_attempt2, str) and last_attempt2 > last_attempt, (last_attempt, last_attempt2))
-    s, r = broadcast_tx(bo18)
+    s, r = broadcast_set(set_of(bo18))
+    r = result_for(r, bo18)
     check('18 manual: a manual broadcast retries despite the backoff',
           s == 200 and r.get('action') == 'failed', r)
     s, c4p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
@@ -636,7 +637,7 @@ def run():
     s, r = add_tx('FM live disarmed', {'type': 'feemarket', 'params': {'maxFeeRate': 0.5}}, 119000)
     check('19 fee: disarmed fee tx adds (201)', s == 201, (s, r))
     fm_live = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(fm_live, {'enabled': False})
+    s, r = put_set(set_of(fm_live), {'enabled': False})
     check('19 fee: disarmed at once (200)', s == 200, (s, r))
     t = state_tx(fm_live)
     check('19 fee: live status is watching with the economy fee',
@@ -645,7 +646,7 @@ def run():
     s, r = add_tx('FM live disarmed due', {'type': 'feemarket', 'params': {'maxFeeRate': 5}}, 119002, trigger_confirmed=True)
     check('19 fee due: disarmed fee tx adds with confirmation (201)', s == 201, (s, r))
     fm_due = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(fm_due, {'enabled': False})
+    s, r = put_set(set_of(fm_due), {'enabled': False})
     check('19 fee due: disarmed at once (200)', s == 200, (s, r))
     t = state_tx(fm_due)
     check('19 fee due: live status is due',
@@ -654,7 +655,7 @@ def run():
     s, r = add_tx('SD live disarmed', {'type': 'setdate', 'params': {'fireAt': '2030-01-01T00:00:00.000Z'}}, 119004)
     check('19 setdate: disarmed set-date tx adds (201)', s == 201, (s, r))
     sd_live = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(sd_live, {'enabled': False})
+    s, r = put_set(set_of(sd_live), {'enabled': False})
     check('19 setdate: disarmed at once (200)', s == 200, (s, r))
     t = state_tx(sd_live)
     check('19 setdate: future date reads watching live',
@@ -663,7 +664,7 @@ def run():
     s, r = add_tx('SD past live disarmed', {'type': 'setdate', 'params': {'fireAt': past_date}}, 119006, trigger_confirmed=True)
     check('19 setdate past: disarmed past-date tx adds with confirmation (201)', s == 201, (s, r))
     sd_past = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(sd_past, {'enabled': False})
+    s, r = put_set(set_of(sd_past), {'enabled': False})
     check('19 setdate past: disarmed at once (200)', s == 200, (s, r))
     t = state_tx(sd_past)
     check('19 setdate past: past date reads due live',
@@ -673,7 +674,7 @@ def run():
     s, r = add_tx('AND live disarmed', {'op': 'AND', 'rules': [{'type': 'price', 'params': {'op': '>=', 'value': 62625}}, {'type': 'feemarket', 'params': {'maxFeeRate': 5, 'direction': 'below'}}]}, 119008, trigger_confirmed=True)
     check('19 AND: disarmed AND tx adds with confirmation (201)', s == 201, (s, r))
     and_live = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(and_live, {'enabled': False})
+    s, r = put_set(set_of(and_live), {'enabled': False})
     check('19 AND: disarmed at once (200)', s == 200, (s, r))
     t = state_tx(and_live)
     ts = (t or {}).get('triggerStatus', {})
@@ -685,12 +686,12 @@ def run():
     s, r = add_tx('BH live disarmed', {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}, 119010)
     check('19 blockheight: disarmed tx adds (201)', s == 201, (s, r))
     bh_live = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(bh_live, {'enabled': False})
+    s, r = put_set(set_of(bh_live), {'enabled': False})
     check('19 blockheight: disarmed at once (200)', s == 200, (s, r))
     s, r = add_tx('UTXO live disarmed', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'condition': 'spent', 'confirmations': 1}}, 119012)
     check('19 utxo: disarmed tx adds (201)', s == 201, (s, r))
     ux_live = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(ux_live, {'enabled': False})
+    s, r = put_set(set_of(ux_live), {'enabled': False})
     check('19 utxo: disarmed at once (200)', s == 200, (s, r))
     # A manual check evaluates every disarmed tx: fresh slices, no
     # broadcast, due ones listed as skipped.
@@ -791,7 +792,7 @@ def run():
     s, r = add_tx('22 price disarmed', {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 122000, trigger_confirmed=True)
     check('22 price: disarmed price tx adds with confirmation (201)', s == 201, (s, r))
     pr22 = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(pr22, {'enabled': False})
+    s, r = put_set(set_of(pr22), {'enabled': False})
     check('22 price: disarmed at once (200)', s == 200, (s, r))
     # Poll until a tick writes the slice.
     wait_slice(pr22, {'status': 'due', 'lastPrice': 98200})
@@ -805,7 +806,7 @@ def run():
     s, r = add_tx('22 fee disarmed', {'type': 'feemarket', 'params': {'maxFeeRate': 5, 'direction': 'below'}}, 122002, trigger_confirmed=True)
     check('22 fee: disarmed fee tx adds with confirmation (201)', s == 201, (s, r))
     fm22 = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(fm22, {'enabled': False})
+    s, r = put_set(set_of(fm22), {'enabled': False})
     check('22 fee: disarmed at once (200)', s == 200, (s, r))
     # (Optimization O3) Poll until a full tick has written the
     # due fee slice — the tick's observable effect.
@@ -818,7 +819,7 @@ def run():
     s, r = add_tx('22 blockheight disarmed', {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}, 122004)
     check('22 blockheight: disarmed tx adds (201)', s == 201, (s, r))
     bh22 = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(bh22, {'enabled': False})
+    s, r = put_set(set_of(bh22), {'enabled': False})
     check('22 blockheight: disarmed at once (200)', s == 200, (s, r))
     # (Optimization O3) Poll until a full tick has written the
     # live block-height slice — the tick's observable effect.
@@ -831,7 +832,7 @@ def run():
     s, r = add_tx('22 utxo disarmed', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'condition': 'spent', 'confirmations': 1}}, 122006)
     check('22 utxo: disarmed tx adds (201)', s == 201, (s, r))
     ux22 = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(ux22, {'enabled': False})
+    s, r = put_set(set_of(ux22), {'enabled': False})
     check('22 utxo: disarmed at once (200)', s == 200, (s, r))
     # (Optimization O3) Poll until a full tick has written the
     # live UTXO slice — the tick's observable effect.
@@ -865,8 +866,8 @@ def run():
     check('22 safety: the manual check reason names the disarmed firing',
           r.get('reason') == 'trigger fired — transaction disarmed', r.get('reason'))
     # (f) Re-arming the satisfied tx DOES broadcast on the next tick.
-    s, r = put_tx(pr22, {'enabled': True})
-    check('22 rearm: the satisfied tx re-arms (200)', s == 200 and r.get('tx', {}).get('enabled') is True, r)
+    s, r = put_set(set_of(pr22), {'enabled': True})
+    check('22 rearm: the satisfied tx re-arms (200)', s == 200 and r.get('set', {}).get('enabled') is True, r)
     # (Optimization O3) Poll until the next tick broadcasts the
     # re-armed tx — the tick's observable effect.
     wait_until(lambda: ((state_tx(pr22) or {}).get('release') or {}).get('status') == 'broadcast', deadline=12)
@@ -896,8 +897,8 @@ def run():
     stj['checkin']['lastCheckinAt'] = iso_ago(days=13)
     stj['checkin']['lastOnlineAt'] = iso_ago(minutes=5)
     save_state_file(stj)
-    s, r = put_tx(ck22, {'enabled': False})
-    check('22 frozen: disarmed at 13/25 (200)', s == 200 and r.get('tx', {}).get('enabled') is False, r)
+    s, r = put_set(set_of(ck22), {'enabled': False})
+    check('22 frozen: disarmed at 13/25 (200)', s == 200 and r.get('set', {}).get('enabled') is False, r)
     # Simulate 14 more days disarmed: the bar stays at the frozen 13.
     stj = load_state_file()
     stj['checkin']['lastCheckinAt'] = iso_ago(days=27, seconds=30)
@@ -960,34 +961,19 @@ def run():
             req('DELETE', '/api/bitcoin/sets/' + x['id'], base=base)
     s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
     check('27 setup: cadence parked at 3600 s', s == 200, (s, r))
-    # (a) Three members with past set-date triggers of their own, in a
-    # set whose rule watches FINNEY:1 (unspent): the startup tick
-    # evaluates the set once; the members' own triggers are never
-    # evaluated and nothing broadcasts.
-    s, r = add_tx_vout('Set 27a m1', {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 1, 112700, trigger_confirmed=True)
-    check('27 single: member 1 adds (own past setdate trigger)', s == 201, (s, r))
-    m1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx_vout('Set 27a m2', {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 2, 112701, trigger_confirmed=True)
-    check('27 single: member 2 adds (own past setdate trigger)', s == 201, (s, r))
-    m2 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx_vout('Set 27a m3', {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 0, 112702, prev=SECOND, trigger_confirmed=True)
-    check('27 single: member 3 adds (own past setdate trigger, SECOND:0)', s == 201, (s, r))
-    m3 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Set 27a', 'txIds': [m1, m2, m3],
-              'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}}})
-    check('27 single: set created with 3 members (201)', s == 201, (s, r))
-    set27a = r.get('set', {}).get('id') if s == 201 else None
-    # The set's trail opens with each member's 'added' (tagged, oldest
-    # first), then the creation event.
-    hist27a = r.get('set', {}).get('history', []) if s == 201 else []
-    check('27 single: set serves its label, members, arm, and backfilled history',
-          s == 201 and r.get('set', {}).get('label') == 'Set 27a'
-          and r.get('set', {}).get('txIds') == [m1, m2, m3]
-          and r.get('set', {}).get('enabled') is True
-          and [e.get('type') for e in hist27a] == ['added', 'added', 'added', 'added']
-          and hist27a[-1].get('detail') == 'Set created with 3 transactions'
-          and {'"Set 27a" - Tx 1', '"Set 27a" - Tx 2', '"Set 27a" - Tx 3'} == {e.get('detail', '').split(':')[0] for e in hist27a[:3]}
-          and [e.get('ts') for e in hist27a] == sorted(e.get('ts') for e in hist27a), r.get('set'))
+    # (a) A set of three whose rule watches FINNEY:1 (unspent): the
+    # startup tick evaluates the set once and nothing broadcasts.
+    s, x27a, (m1, m2, m3) = add_set('Set 27a', [craft_prev(FINNEY, 1, 112700), craft_prev(FINNEY, 2, 112701), craft_prev(SECOND, 0, 112702)],
+                                    trigger={'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}})
+    check('27 single: set built with 3 members (the first creates it, two join)', s == 201, (s, x27a))
+    set27a = x27a.get('id') if s == 201 else None
+    # The set's trail opens with its creation, then a join per member.
+    hist27a = x27a.get('history', []) if s == 201 else []
+    check('27 single: set serves its label, members, arm, and its history',
+          s == 201 and x27a.get('label') == 'Set 27a' and x27a.get('txIds') == [m1, m2, m3]
+          and x27a.get('enabled') is True and hist27a[:1] and hist27a[0].get('type') == 'added'
+          and [e.get('detail') for e in hist27a].count('Members changed (+1)') == 2
+          and [e.get('ts') for e in hist27a] == sorted(e.get('ts') for e in hist27a), x27a)
     p0, s0, bp0, bs0 = outspend_counts()
     bc0 = broadcast_counts()
     check('27 single: app restarted (startup tick is the measured evaluation)', restart())
@@ -1042,18 +1028,9 @@ def run():
     check('27 fire: cleanup leaves no sets (empty sets go with their last tx)',
           state_sets() == [], state_sets())
     # (c) A disarmed set is evaluated but never broadcasts.
-    s, r = add_tx_vout('Set 27c m1', {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 1, 112710, trigger_confirmed=True)
-    check('27 disarmed: member 1 adds', s == 201, (s, r))
-    n1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx_vout('Set 27c m2', {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 2, 112711, trigger_confirmed=True)
-    check('27 disarmed: member 2 adds', s == 201, (s, r))
-    n2 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Set 27c', 'txIds': [n1, n2],
-              'trigger': {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 'triggerConfirmed': True})
-    check('27 disarmed: set created with a past setdate trigger', s == 201, (s, r))
-    set27c = r.get('set', {}).get('id') if s == 201 else None
-    s, r = req('PUT', '/api/bitcoin/sets/' + set27c, {'enabled': False})
-    check('27 disarmed: set disarmed', s == 200 and r.get('set', {}).get('enabled') is False, (s, r))
+    s, x, (n1, n2) = add_set('Set 27c', [craft_prev(FINNEY, 1, 112710), craft_prev(FINNEY, 2, 112711)], trigger={'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, enabled=False, trigger_confirmed=True)
+    check('27 disarmed: an unarmed set built with a past setdate trigger', s == 201 and x.get('enabled') is False, (s, x))
+    set27c = x.get('id') if s == 201 else None
     bc0 = broadcast_counts()
     s, r, res = release_results()
     check('27 disarmed: release check runs', s == 200, (s, r))
@@ -1068,17 +1045,9 @@ def run():
         check('27 disarmed: member not broadcast', t is not None and not t.get('broadcasted'), (t or {}).get('broadcasted'))
     delete_all_txs()
     # (d) Removing a member deletes it; deleting the set deletes the rest.
-    s, r = add_tx_vout('Set 27d m1', {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 1, 112720, trigger_confirmed=True)
-    check('27 detach: member 1 adds', s == 201, (s, r))
-    d1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx_vout('Set 27d m2', {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 2, 112721, trigger_confirmed=True)
-    check('27 detach: member 2 adds', s == 201, (s, r))
-    d2 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Set 27d', 'txIds': [d1, d2],
-              'trigger': {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}})
-    check('27 detach: set created with a future setdate trigger (the sets of one it came from are gone)',
-          s == 201 and len(state_sets()) == 1, (s, r, state_sets()))
-    set27d = r.get('set', {}).get('id') if s == 201 else None
+    s, x, (d1, d2) = add_set('Set 27d', [craft_prev(FINNEY, 1, 112720), craft_prev(FINNEY, 2, 112721)], trigger={'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}})
+    check('27 detach: one set built with a future setdate trigger', s == 201 and len(state_sets()) == 1, (s, x, state_sets()))
+    set27d = x.get('id') if s == 201 else None
     s, r = req('PUT', '/api/bitcoin/sets/' + set27d, {'txIds': [d1]})
     check('27 detach: PUT txIds drops member 2', s == 200 and r.get('set', {}).get('txIds') == [d1], (s, r))
     check('27 detach: the dropped member is deleted', state_tx(d2) is None, state_tx(d2))
@@ -1096,16 +1065,9 @@ def run():
     delete_all_txs()
     # (e) One fine member and one spending FINNEY:0: the fine one
     # broadcasts, the spent one is marked stale, the set stays live.
-    s, r = add_tx_vout('Set 27e m1', {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}, 1, 112730)
-    check('27 stale: member 1 adds (FINNEY:1, fine)', s == 201, (s, r))
-    e1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx_vout('Set 27e m2', {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}, 0, 112731)
-    check('27 stale: member 2 adds (FINNEY:0, confirmed spent)', s == 201, (s, r))
-    e2 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Set 27e', 'txIds': [e1, e2],
-              'trigger': {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 'triggerConfirmed': True})
-    check('27 stale: set created with a past setdate trigger', s == 201, (s, r))
-    set27e = r.get('set', {}).get('id') if s == 201 else None
+    s, x, (e1, e2) = add_set('Set 27e', [craft_prev(FINNEY, 1, 112730), craft_prev(FINNEY, 0, 112731)], trigger={'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, trigger_confirmed=True)
+    check('27 stale: a set of FINNEY:1 (fine) and FINNEY:0 (confirmed spent) with a past setdate trigger', s == 201, (s, x))
+    set27e = x.get('id') if s == 201 else None
     bc0 = broadcast_counts()
     s, r, res = release_results()
     check('27 stale: release check runs', s == 200, (s, r))
@@ -1129,16 +1091,9 @@ def run():
     delete_all_txs()
     # (g) Both members spend FINNEY:0: nothing broadcasts, and the set
     # then reads archived.
-    s, r = add_tx_vout('Set 27g m1', {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}, 0, 112750)
-    check('27 all-stale: member 1 adds (FINNEY:0, confirmed spent)', s == 201, (s, r))
-    g1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx_vout('Set 27g m2', {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}, 0, 112751)
-    check('27 all-stale: member 2 adds (FINNEY:0, confirmed spent)', s == 201, (s, r))
-    g2 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Set 27g', 'txIds': [g1, g2],
-              'trigger': {'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, 'triggerConfirmed': True})
-    check('27 all-stale: set created with a past setdate trigger', s == 201, (s, r))
-    set27g = r.get('set', {}).get('id') if s == 201 else None
+    s, x, (g1, g2) = add_set('Set 27g', [craft_prev(FINNEY, 0, 112750), craft_prev(FINNEY, 0, 112751)], trigger={'type': 'setdate', 'params': {'fireAt': '2020-01-01T00:00:00.000Z'}}, trigger_confirmed=True)
+    check('27 all-stale: a set of two FINNEY:0 spends with a past setdate trigger', s == 201, (s, x))
+    set27g = x.get('id') if s == 201 else None
     bc0 = broadcast_counts()
     s, r, res = release_results()
     check('27 all-stale: release check runs', s == 200, (s, r))
@@ -1187,29 +1142,20 @@ def run():
           sets27f.get('set_hand1', {}).get('enabled') is True
           and [e.get('type') for e in handHist27f] == ['added']
           and handHist27f[0].get('detail', '').startswith('Fires on'), sets27f.get('set_hand1'))
-    # (h) Building a set from transactions added on their own (each in a
-    # set of one, which the new set replaces); edit to add a third and drop
-    # one (it is deleted); deleting the set deletes the rest.
+    # (h) A set built the way the page builds it, with the shared trigger:
+    # add a third and drop one (it is deleted); deleting the set deletes
+    # the rest.
     shared27h = {'op': 'OR', 'rules': [{'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}]}
     # A one-rule set is served as its single rule.
     shared_rule27h = {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 1, 112760), 'trigger': shared27h})
-    check('27 add-set: member 1 adds with the SHARED trigger in the body (201)', s == 201, (s, r))
-    h1 = r['tx']['id'] if s == 201 else None
-    t = state_tx(h1) if h1 else None
-    check('27 add-set: member 1 keeps the shared trigger (not the 35-day default)',
-          t is not None and t.get('trigger') == shared_rule27h, (t or {}).get('trigger'))
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 2, 112761), 'trigger': shared27h})
-    check('27 add-set: member 2 adds with the SHARED trigger in the body (201)', s == 201, (s, r))
-    h2 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Set 27h', 'txIds': [h1, h2], 'trigger': shared27h, 'enabled': True})
-    check('27 add-set: set created with BOTH members and the ONE label in one call (201)', s == 201, (s, r))
-    set27h = r.get('set', {}).get('id') if s == 201 else None
+    s, x, (h1, h2) = add_set('Set 27h', [craft_prev(FINNEY, 1, 112760), craft_prev(FINNEY, 2, 112761)], trigger=shared27h)
+    check('27 add-set: set built with both members under ONE label (201)', s == 201, (s, x))
+    set27h = x.get('id') if s == 201 else None
     x = state_set(set27h) if set27h else None
     check('27 add-set: the set serves both members under that label',
           x is not None and x.get('txIds') == [h1, h2] and x.get('label') == 'Set 27h', (x or {}).get('txIds'))
-    check('27 add-set: the set carries the shared trigger',
-          x is not None and x.get('trigger') == shared_rule27h, (x or {}).get('trigger'))
+    check('27 add-set: the set carries the shared trigger, and so does each member as served',
+          x is not None and x.get('trigger') == shared_rule27h and (state_tx(h1) or {}).get('trigger') == shared_rule27h, (x or {}).get('trigger'))
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 1, 112762), 'setId': set27h})
     check('27 add-set: member 3 joins the set (POST with setId, 201)', s == 201 and (r.get('set') or {}).get('txIds') == [h1, h2, r['tx']['id']], (s, r))
     h3 = r['tx']['id'] if s == 201 else None
@@ -1273,27 +1219,20 @@ def run():
           and r.get('inputs') == ['cd' * 32 + ':0'], (s, r))
     s, r = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': craft_prev('ce' * 32, 0, 112769)})
     check('27 preview: an unrelated transaction shares nothing', s == 200 and r.get('duplicateOf') is None and r.get('sharesInputWith') == [], (s, r))
-    delete_tx(pv_base)
+    delete_set(set_of(pv_base))
     # (i) One history per card (the set's): member events are
     # forwarded, tagged; the set's trail opens with its members'; a
     # member's own history survives the set's delete.
-    s, r = add_tx_vout('Dom Single M1', {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}, 1, 112800)
-    check('27 single-hist: member 1 adds (future setdate)', s == 201, (s, r))
-    i1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx_vout('Dom Single M2', {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}, 2, 112801)
-    check('27 single-hist: member 2 adds (future setdate)', s == 201, (s, r))
-    i2 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Dom Single Set', 'txIds': [i1, i2],
-              'trigger': {'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}}})
-    check('27 single-hist: set created with 2 members (201)', s == 201, (s, r))
-    set27i = r.get('set', {}).get('id') if s == 201 else None
-    hist27i = r.get('set', {}).get('history', []) if s == 201 else []
-    check('27 single-hist: creation backfills both members, creation event last, chronological',
-          [e.get('type') for e in hist27i] == ['added', 'added', 'added']
-          and hist27i[-1].get('detail') == 'Set created with 2 transactions'
-          and {'"Dom Single Set" - Tx 1', '"Dom Single Set" - Tx 2'} == {e.get('detail', '').split(':')[0] for e in hist27i[:2]}
+    s, x, (i1, i2) = add_set('Dom Single Set', [craft_prev(FINNEY, 1, 112800), craft_prev(FINNEY, 2, 112801)],
+                             trigger={'type': 'setdate', 'params': {'fireAt': '2999-01-01T00:00:00.000Z'}})
+    check('27 single-hist: set built with 2 members (201)', s == 201, (s, x))
+    set27i = x.get('id') if s == 201 else None
+    hist27i = x.get('history', []) if s == 201 else []
+    check('27 single-hist: the trail opens with the creation, then the join, chronological',
+          hist27i[:1] and hist27i[0].get('type') == 'added'
+          and [e.get('detail') for e in hist27i].count('Members changed (+1)') == 1
           and [e.get('ts') for e in hist27i] == sorted(e.get('ts') for e in hist27i), hist27i)
-    s, r = put_tx(i1, {'notes': 'edited note'})
+    s, r = req('PUT', '/api/bitcoin/txs/' + i1, {'notes': 'edited note'})
     check('27 single-hist: member 1 notes edited (200)', s == 200, (s, r))
     t = state_tx(i1)
     check('27 single-hist: the edit lands on the member own history',
@@ -1315,7 +1254,7 @@ def run():
     check('27 single-hist: member 3 joins the set (POST with setId, 201)',
           s == 201 and (r.get('set') or {}).get('txIds') == [i1, i2, r['tx']['id']], (s, r))
     i3 = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(i3, {'notes': 'third note'})
+    s, r = req('PUT', '/api/bitcoin/txs/' + i3, {'notes': 'third note'})
     check('27 single-hist: member 3 notes edited (200)', s == 200, (s, r))
     x = state_set(set27i)
     hist27i = (x or {}).get('history', [])
@@ -1330,7 +1269,7 @@ def run():
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 4, 112803), 'setId': set27i})
     i4 = r['tx']['id'] if s == 201 else None
     check('27 single-hist: label-less member joins as Tx 3 (201)', s == 201 and (r.get('set') or {}).get('txIds') == [i1, i2, i4], (s, r))
-    s, r = put_tx(i4, {'notes': 'fourth note'})
+    s, r = req('PUT', '/api/bitcoin/txs/' + i4, {'notes': 'fourth note'})
     check('27 single-hist: label-less member notes edited (200)', s == 200, (s, r))
     x = state_set(set27i)
     hist27i = (x or {}).get('history', [])
@@ -1359,15 +1298,9 @@ def run():
     # (j) A set's route: one Broadcast via and Public fallback for every
     # member, logged once; locked once a member is out the door.
     man27j = {'type': 'manual', 'params': {}}
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(11, 112771), 'trigger': man27j})
-    j1 = r['tx']['id'] if s == 201 else None
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(12, 112772), 'trigger': man27j})
-    j2 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx_vout('Set 27j stale', man27j, 0, 112773)
-    j3 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Set 27j', 'txIds': [j1, j2, j3], 'trigger': man27j, 'enabled': True})
-    set27j = r.get('set', {}).get('id') if s == 201 else None
-    check('27 set route: a public set of three is created', s == 201 and bool(j1 and j2 and j3), (s, r))
+    s, x, (j1, j2, j3) = add_set('Set 27j', [craft(11, 112771), craft(12, 112772), craft_prev(FINNEY, 0, 112773)], trigger=man27j)
+    set27j = x.get('id') if s == 201 else None
+    check('27 set route: a public set of three is built', s == 201 and bool(j1 and j2 and j3), (s, x))
     s, r = req('POST', '/api/broadcast/test', {'setId': set27j})
     check('27 set route: a dry run finds member 3 spent, so it reads stale',
           s == 200 and ((state_tx(j3) or {}).get('release') or {}).get('status') == 'stale', (state_tx(j3) or {}).get('release'))
@@ -1438,11 +1371,11 @@ def run():
     s, r, res = release_results()
     check('27 old file: the disarmed due set does not broadcast',
           res.get(k1, {}).get('action') == 'skipped' and (res.get(k1, {}).get('reason') or '').startswith('disarmed'), res.get(k1))
-    s, r = put_tx(k1, {'enabled': True})
+    s, r = put_set(set_of(k1), {'enabled': True})
     check('27 old file: arming the transaction arms its set of one', s == 200 and (state_set(s1.get('id')) or {}).get('enabled') is True, (s, r))
     s, r, res = release_results()
     check('27 old file: then it fires and broadcasts as before', res.get(k1, {}).get('action') == 'broadcast', res.get(k1))
-    s, r = put_tx(k2, {'enabled': False})
+    s, r = put_set(set_of(k2), {'enabled': False})
     check('27 old file: a set of one is armed through its transaction too', s == 200 and (state_set(s2.get('id')) or {}).get('enabled') is False, (s, r))
     delete_all_txs()
     # --- 28. not-found broadcast txs get a stale/conflict verdict ---
@@ -1612,16 +1545,9 @@ def run():
     conflict30 = r['tx']['id'] if s == 201 else None
     # A set with one stale and one live member: the stale one is noted
     # on its own and the set's history; the set stays live.
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 0, 113003), 'label': 'Set stale m', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
-    check('30 set: the stale member adds', s == 201, (s, r))
-    sm30 = r['tx']['id'] if s == 201 else None
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 1, 113004), 'label': 'Set live m', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
-    check('30 set: the live member adds', s == 201, (s, r))
-    lm30 = r['tx']['id'] if s == 201 else None
-    s, r = group_txs({'label': 'Set 30', 'txIds': [sm30, lm30],
-              'trigger': {'type': 'manual', 'params': {}}, 'enabled': True})
-    check('30 set: set created with 2 members (201)', s == 201, (s, r))
-    set30 = r.get('set', {}).get('id') if s == 201 else None
+    s, x, (sm30, lm30) = add_set('Set 30', [craft_prev(FINNEY, 0, 113003), craft_prev(FINNEY, 1, 113004)], trigger={'type': 'manual', 'params': {}})
+    check('30 set: a set of a stale-to-be and a live member is built (201)', s == 201, (s, x))
+    set30 = x.get('id') if s == 201 else None
     check('30 setup: app restarted (startup hourly tick is the refresh)', restart())
     # Poll until the tx is marked stale.
     wait_until(lambda: ((state_tx(stale30) or {}).get('release') or {}).get('status') == 'stale', deadline=5)
@@ -1654,8 +1580,8 @@ def run():
           t is not None and not t.get('release'), t)
     # No re-check: with only the stale tx left, the next startup tick
     # makes no outspend request.
-    for tid in (live30, conflict30, sm30, lm30):
-        s, r = delete_tx(tid)
+    for sid in {set_of(t) for t in (live30, conflict30, sm30, lm30)} - {None}:
+        delete_set(sid)
     p0, s0, bp0, bs0 = outspend_counts()
     check('30 no-recheck: app restarted with only the stale tx left', restart())
     p1, s1, bp1, bs1 = outspend_counts()

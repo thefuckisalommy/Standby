@@ -1,14 +1,13 @@
 # Standby test suites.
 #
 # Runs the 099 generation under test/:
-#   - API suite:        python3 test/verify099.py            (~6 min; CI runs
+#   - API suite:        python3 test/verify099.py            (~11 min; CI runs
 #     one job per group with --only, about 1-2 min each)
-#   - Regression suite: python3 test/verify099-regress.py    (~5 min)
 #   - DOM suite:        python3 test/dom_launcher099.py      (~4 min, TZ set)
 #     (boots the app + stubs, runs dom_check099.js, the 390px
 #     width check, the error-screen script dom_check099_error.js, and
 #     the first-open setup check setup_check099.js)
-#   Each of the three runs twice, in a matrix: the default profile
+#   Each of the two runs twice, in a matrix: the default profile
 #   (code defaults, loopback bind) and STANDBY_TEST_PROFILE=umbrel
 #   (STANDBY_BIND=0.0.0.0 and STANDBY_ALLOWED_HOSTS, as on Umbrel).
 #   Matrix jobs run on separate runners, so the hardcoded ports
@@ -16,8 +15,8 @@
 #   - Image job:        bash test/smoke_compose.sh            (~3 min)
 #     (builds the image and runs both install paths for real — see
 #     the script — after shellcheck on the shell scripts)
-#   - Bundle job:       test/make_bundled_app.sh, then the API and
-#     regression suites with STANDBY_TEST_APP_DIR on the bundled copy
+#   - Bundle job:       test/make_bundled_app.sh, then the API suite
+#     with STANDBY_TEST_APP_DIR on the bundled copy
 #     (~12 min), then test/bundle_nolib_check.sh
 #   - Lint job:         npx eslint@9.17.0                     (~30 s)
 #     (eslint.config.js at the repo root; nothing is added to the app)
@@ -39,12 +38,10 @@
 #     installs and the Playwright browser download.
 #   - Timeouts: the suites take ~4-6 minutes each; the job gives
 #     each 15 minutes so a slow runner does not flake the run.
-#   - Ports: API 3438/3439 + stubs 18235/18236, regression
-#     3448/3449 + stubs 18245/18246, DOM shares the API ports plus
-#     an error phase on 3468/3469 + stubs 18265/18266 and a setup
-#     phase on 3458 + stub 18255. API and
-#     regression run in parallel (distinct ports); DOM runs after
-#     API because it shares its ports.
+#   - Ports: API 3438/3439 + stubs 18235/18236, DOM shares the API
+#     ports plus an error phase on 3468/3469 + stubs 18265/18266 and a
+#     setup phase on 3458 + stub 18255. On one machine, run the API
+#     groups and the DOM suite one after another (test/run_all.sh).
 #
 # What it does NOT do: build or push the Docker image.
 # The image workflow (.github/workflows/build-standby-image.yml)
@@ -99,7 +96,7 @@ jobs:
       matrix:
         profile: [default, umbrel]
         # One job per group (test/api/<group>.py), so they run in parallel.
-        group: [triggers, restore, nodes, sets, persistence, fees, security, core]
+        group: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo]
     env:
       STANDBY_TEST_PROFILE: ${{ matrix.profile }}
     steps:
@@ -114,7 +111,7 @@ jobs:
         run: python3 test/verify099.py --only ${{ matrix.group }}
 
   # The single-script bundles (tools/bundle.js) that the standalone builds
-  # embed: the API and regression suites run against a copy of the app
+  # embed: the API suite runs against a copy of the app
   # whose entry scripts are the bundles, then the bundles must start and
   # answer with lib/ deleted (nothing loaded from the app's files).
   bundle:
@@ -136,12 +133,10 @@ jobs:
         run: bash test/make_bundled_app.sh
       - name: API suite against the bundles
         run: STANDBY_TEST_APP_DIR="$PWD/standby-bundled" python3 test/verify099.py
-      - name: Regression suite against the bundles
-        run: STANDBY_TEST_APP_DIR="$PWD/standby-bundled" python3 test/verify099-regress.py
       - name: The bundles run without lib/
         run: bash test/bundle_nolib_check.sh
 
-  # The same API groups and regression suite on Windows (plain Node, no
+  # The same API groups on Windows (plain Node, no
   # Docker), so a Windows-only break shows up here.
   windows:
     runs-on: windows-latest
@@ -149,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [triggers, restore, nodes, sets, persistence, fees, security, core, regression]
+        suite: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo]
     defaults:
       run:
         shell: bash
@@ -162,38 +157,13 @@ jobs:
         with:
           python-version: '3.11'
       - name: Run ${{ matrix.suite }} on Windows
-        run: |
-          if [ "${{ matrix.suite }}" = regression ]; then
-            python test/verify099-regress.py
-          else
-            python test/verify099.py --only ${{ matrix.suite }}
-          fi
+        run: python test/verify099.py --only ${{ matrix.suite }}
       - name: The page's copies of server rules agree with the server
         if: matrix.suite == 'core'
         run: node test/mirror_check.js
       - name: Recovery, revocation, bulk controls and backup fault checks
         if: matrix.suite == 'core'
         run: node test/release_safety_check.js
-
-  regression:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [default, umbrel]
-    env:
-      STANDBY_TEST_PROFILE: ${{ matrix.profile }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '26'
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.11'
-      - name: Run regression suite
-        run: python3 test/verify099-regress.py
 
   dom:
     runs-on: ubuntu-latest
@@ -230,6 +200,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Lint shell scripts (shellcheck is preinstalled on ubuntu-latest)
-        run: shellcheck test/smoke_compose.sh test/bundle_nolib_check.sh test/make_bundled_app.sh
+        run: shellcheck test/run_all.sh test/smoke_compose.sh test/bundle_nolib_check.sh test/make_bundled_app.sh
       - name: Image + compose smoke test (generic Docker and simulated Umbrel)
         run: bash test/smoke_compose.sh

@@ -36,6 +36,7 @@ CHECKIN_DIR = TMP + '/standby-test099-dom-checkin'
 BASE = 'http://127.0.0.1:3478'
 RBASE = 'http://127.0.0.1:3479'
 LOG = TMP + '/standby-test099-dom-proc.log'
+PAGE_CHECKS = [os.path.join(TESTDIR, 'page', 'checks.js')]
 FINNEY_OUTPOINT = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16:1'
 
 # STANDBY_TEST_PROFILE=umbrel runs the app and receiver with
@@ -118,8 +119,7 @@ try:
             body['trigger'] = trig
         s, r = v.req('POST', '/api/bitcoin/txs', body, base=BASE)
         assert s == 201, r
-        tid = r['tx']['id']
-        s, r = v.put_tx(BASE, tid, {'enabled': True})
+        s, r = v.req('PUT', '/api/bitcoin/sets/' + r['set']['id'], {'enabled': True}, base=BASE)
         assert s == 200, r
     s, r = v.req('POST', '/api/bitcoin/connection/test', {}, base=BASE)
     assert r.get('ok') is True, r
@@ -133,7 +133,6 @@ try:
     for t in st.get('bitcoin', {}).get('txs', []):
         print('seed triggerStatus: %-14s %s' % (t.get('label'), (t.get('triggerStatus') or {}).get('reason')))
     print('seeded: 7 armed txs (checkin/price/utxo/manual/blockheight/setdate/feemarket), nodes tested OK, 1 check-in, 1 release check (no broadcasts)')
-    rc = subprocess.run(['node', TESTDIR + '/dom_check099.js']).returncode
     # Width check at 390px against the same instance.
     # PLAYWRIGHT_BROWSERS_PATH is used when set; otherwise Playwright's
     # default cache.
@@ -142,6 +141,7 @@ try:
         _local_browsers = os.path.join(GOAL, 'screenshots', 'browsers')
         if os.path.isdir(_local_browsers):
             _pw_env['PLAYWRIGHT_BROWSERS_PATH'] = _local_browsers
+    rc = subprocess.run(['node', TESTDIR + '/page/run.js', BASE, DATA] + PAGE_CHECKS, env=_pw_env).returncode
     wrc = subprocess.run(['node', TESTDIR + '/width_check099.js'],
                          env=_pw_env).returncode
     rc = rc or wrc
@@ -173,7 +173,7 @@ try:
                       'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 150000}}},
                      base='http://127.0.0.1:3468')
         assert s == 201, r
-        err_env = dict(os.environ)
+        err_env = dict(_pw_env)
         err_env.update({
             'ERR_BASE': 'http://127.0.0.1:3468',
             'ERR_PORT': '3468',
@@ -184,7 +184,8 @@ try:
             'ERR_STUB_P': '18265',
             'ERR_STUB_S': '18266',
         })
-        erc = subprocess.run(['node', TESTDIR + '/dom_check099_error.js'], env=err_env).returncode
+        erc = subprocess.run(['node', TESTDIR + '/page/run.js', 'http://127.0.0.1:3468', err_data,
+                              os.path.join(TESTDIR, 'page', 'error_screen.js')], env=err_env).returncode
         rc = rc or erc
     finally:
         # Stop whatever is left (receiver, stubs, and the app if the
