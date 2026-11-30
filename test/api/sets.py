@@ -166,11 +166,12 @@ def run():
     # Phase 1: the price crosses ($101,000) while the fee is 1.
     s, pr = req('POST', '/__test__/price', {'usd': 101000}, base=STUB_BASE_P)
     check('17 AND: stub price $101,000', s == 200, pr)
-    # Clear caches so the next tick fetches the new price, then poll
-    # for the due slice.
+    # Clear caches so the evaluation fetches the new price (the manual
+    # check is the same evaluation a tick runs, without the wait).
     check('17 AND phase 1: caches cleared for a cold price cache', clear_caches())
-    wait_slice(and17, {'status': 'due', 'lastPrice': 101000})
     s, r, res = release_results()
+    sl = rule_slice(state_tx(and17))
+    check('17 AND phase 1: the price rule reads due at $101,000', sl.get('status') == 'due' and sl.get('lastPrice') == 101000, sl)
     check('17 AND phase 1: price holds, fee does not — no broadcast',
           s == 200 and res.get(and17, {}).get('action') == 'skipped'
           and res.get(and17, {}).get('triggerStatus') == 'watching', res.get(and17))
@@ -193,9 +194,9 @@ def run():
     # before the manual check, so read the stored release).
     s, pr = req('POST', '/__test__/price', {'usd': 101000}, base=STUB_BASE_P)
     check('17 AND: stub price $101,000 again', s == 200, pr)
-    # Clear caches, then poll until the tick broadcasts.
+    # Clear caches, then evaluate (a tick may get there first: either
+    # way the stored release is the broadcast).
     check('17 AND phase 3: caches cleared for a cold price cache', clear_caches())
-    wait_until(lambda: ((state_tx(and17) or {}).get('release') or {}).get('status') == 'broadcast', deadline=12)
     s, r, res = release_results()
     t = state_tx(and17)
     check('17 AND phase 3: both hold on the same tick — broadcasts',
@@ -707,104 +708,31 @@ def run():
     # The tick evaluates every tx but only armed ones can fire: a
     # disarmed tx whose conditions hold shows Met and never
     # broadcasts; re-arming broadcasts on the next tick. A disarmed
-    # check-in clock stays frozen.
+    # check-in clock stays frozen. Every case is set up first, so one
+    # tick serves them all (that nothing reaches the nodes is the
+    # safety group's job).
     setting({'checkCadenceSeconds': 10})
     s, r = req('POST', '/__test__/broadcast-fail', {'fail': False}, base=STUB_BASE_P)
     check('22 stubs: primary accepting broadcasts', s == 200 and r.get('fail') is False, r)
     s, r = req('POST', '/__test__/broadcast-fail', {'fail': False}, base=STUB_BASE_S)
     check('22 stubs: secondary accepting broadcasts', s == 200 and r.get('fail') is False, r)
     delete_all_txs()
-    # (a) A disarmed price tx: the tick still warms the price cache
-    # and writes a due slice.
-    s, r = add_tx('22 price disarmed', {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 122000, trigger_confirmed=True)
-    check('22 price: disarmed price tx adds with confirmation (201)', s == 201, (s, r))
-    pr22 = r['tx']['id'] if s == 201 else None
-    s, r = put_set(set_of(pr22), {'enabled': False})
-    check('22 price: disarmed at once (200)', s == 200, (s, r))
-    # Poll until a tick writes the slice.
-    wait_slice(pr22, {'status': 'due', 'lastPrice': 98200})
-    t = state_tx(pr22)
-    sl = rule_slice(t)
-    check('22 price: the tick wrote a fresh slice for the disarmed tx',
-          sl.get('status') == 'due' and sl.get('lastPrice') == 98200, sl)
-    check('22 price: live status is due with zero armed price txs',
-          t and t.get('triggerStatus', {}).get('status') == 'due', t.get('triggerStatus') if t else None)
-    # (b) Disarmed fee tx stays due past one cadence.
-    s, r = add_tx('22 fee disarmed', {'type': 'feemarket', 'params': {'maxFeeRate': 5, 'direction': 'below'}}, 122002, trigger_confirmed=True)
-    check('22 fee: disarmed fee tx adds with confirmation (201)', s == 201, (s, r))
-    fm22 = r['tx']['id'] if s == 201 else None
-    s, r = put_set(set_of(fm22), {'enabled': False})
-    check('22 fee: disarmed at once (200)', s == 200, (s, r))
-    # (Optimization O3) Poll until a full tick has written the
-    # due fee slice — the tick's observable effect.
-    wait_slice(fm22, {'status': 'due', 'lastEconomyFee': STUB_ECONOMY_FEE})
-    t = state_tx(fm22)
-    sl = rule_slice(t)
-    check('22 fee: disarmed fee slice still due past one cadence',
-          sl.get('status') == 'due' and sl.get('lastEconomyFee') == STUB_ECONOMY_FEE, sl)
-    # (c) Disarmed block-height tx: the slice goes live from the stub tip.
-    s, r = add_tx('22 blockheight disarmed', {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}, 122004)
-    check('22 blockheight: disarmed tx adds (201)', s == 201, (s, r))
-    bh22 = r['tx']['id'] if s == 201 else None
-    s, r = put_set(set_of(bh22), {'enabled': False})
-    check('22 blockheight: disarmed at once (200)', s == 200, (s, r))
-    # (Optimization O3) Poll until a full tick has written the
-    # live block-height slice — the tick's observable effect.
-    wait_slice(bh22, {'status': 'watching', 'lastTipHeight': STUB_TIP})
-    t = state_tx(bh22)
-    sl = rule_slice(t)
-    check('22 blockheight: disarmed slice is live (watching, tip 900000)',
-          sl.get('status') == 'watching' and sl.get('lastTipHeight') == STUB_TIP, sl)
-    # (d) Disarmed UTXO tx: the slice updates on the tick.
-    s, r = add_tx('22 utxo disarmed', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'condition': 'spent', 'confirmations': 1}}, 122006)
-    check('22 utxo: disarmed tx adds (201)', s == 201, (s, r))
-    ux22 = r['tx']['id'] if s == 201 else None
-    s, r = put_set(set_of(ux22), {'enabled': False})
-    check('22 utxo: disarmed at once (200)', s == 200, (s, r))
-    # (Optimization O3) Poll until a full tick has written the
-    # live UTXO slice — the tick's observable effect.
-    wait_slice(ux22, {'status': 'watching'})
-    t = state_tx(ux22)
-    sl = rule_slice(t)
-    check('22 utxo: disarmed slice is live (watching, FINNEY:1 unspent)',
-          sl.get('status') == 'watching', sl)
-    # (e) Its conditions hold, yet ticks never broadcast it; the
-    # manual check lists it as skipped.
-    c0p, c0s = broadcast_counts()
-    check('22 safety: attempt counts read', isinstance(c0p, int) and isinstance(c0s, int), (c0p, c0s))
-    # Poll for one more evaluation.
-    before22e = rule_slice(state_tx(pr22)).get('lastEvalAt')
-    wait_last_eval(pr22, before22e)
-    c1p, c1s = broadcast_counts()
-    check('22 safety: the tick made no broadcast attempt for the disarmed due tx',
-          c1p == c0p and c1s == c0s, (c0p, c1p, c0s, c1s))
-    t = state_tx(pr22)
-    check('22 safety: the disarmed due tx is still un-broadcast (no release record)',
-          t is not None and not t.get('broadcasted') and not t.get('release'), t)
-    h = t.get('history') if t else None
-    types = [e.get('type') for e in h] if isinstance(h, list) else []
-    check('22 safety: no fired history event for the disarmed due tx',
-          'fired' not in types, types)
-    s, r, res = release_results()
-    check('22 safety: the manual check lists the disarmed due tx as skipped (evaluated, not broadcast)',
-          res.get(pr22, {}).get('action') == 'skipped' and (res.get(pr22, {}).get('reason') or '').startswith('disarmed'), res.get(pr22))
-    check('22 safety: the manual check reason names the disarmed firing',
-          r.get('reason') == 'trigger fired — transaction disarmed', r.get('reason'))
-    # (f) Re-arming the satisfied tx DOES broadcast on the next tick.
-    s, r = put_set(set_of(pr22), {'enabled': True})
-    check('22 rearm: the satisfied tx re-arms (200)', s == 200 and r.get('set', {}).get('enabled') is True, r)
-    # (Optimization O3) Poll until the next tick broadcasts the
-    # re-armed tx — the tick's observable effect.
-    wait_until(lambda: ((state_tx(pr22) or {}).get('release') or {}).get('status') == 'broadcast', deadline=12)
-    t = state_tx(pr22)
-    check('22 rearm: the next tick broadcast the re-armed tx',
-          t is not None and (t.get('release') or {}).get('status') == 'broadcast', (t or {}).get('release'))
-    h = t.get('history') if t else None
-    types = [e.get('type') for e in h] if isinstance(h, list) else []
-    check('22 rearm: fired logged exactly once, on the re-arm',
-          types.count('fired') == 1, types)
-    delete_all_txs()
-    # (g) A disarmed check-in tx's clock stays frozen across ticks.
+    # (a)-(d) A disarmed tx of each kind: price and fee are met, block
+    # height and UTXO are not.
+    disarmed22 = {}
+    for key, label, trig, value, confirmed in (
+            ('price', '22 price disarmed', {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 122000, True),
+            ('fee', '22 fee disarmed', {'type': 'feemarket', 'params': {'maxFeeRate': 5, 'direction': 'below'}}, 122002, True),
+            ('blockheight', '22 blockheight disarmed', {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}, 122004, False),
+            ('utxo', '22 utxo disarmed', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'condition': 'spent', 'confirmations': 1}}, 122006, False)):
+        s, r = add_tx(label, trig, value, trigger_confirmed=confirmed)
+        tid = r['tx']['id'] if s == 201 else None
+        s2, r2 = put_set(set_of(tid), {'enabled': False}) if tid else (0, None)
+        check('22 %s: the tx adds and disarms at once' % key, s == 201 and s2 == 200, (s, r, s2, r2))
+        disarmed22[key] = tid
+    pr22, fm22, bh22, ux22 = (disarmed22[k] for k in ('price', 'fee', 'blockheight', 'utxo'))
+    # (g) A check-in tx disarmed at 13/25, then 14 more days pass: its
+    # bar must stay at the frozen 13.
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 122100), 'label': '22 ck frozen',
                                             'trigger': {'type': 'checkin', 'params': {'thresholdDays': 25}}})
     check('22 frozen: the check-in tx adds (201)', s == 201, (s, r))
@@ -817,24 +745,50 @@ def run():
         os.remove(os.path.join(CHECKIN_DIR, 'last.json'))
     except OSError:
         pass
-    # Backdate the clock 13 days, then disarm at 13/25.
     stj = load_state_file()
     stj['checkin']['lastCheckinAt'] = iso_ago(days=13)
     stj['checkin']['lastOnlineAt'] = iso_ago(minutes=5)
     save_state_file(stj)
     s, r = put_set(set_of(ck22), {'enabled': False})
     check('22 frozen: disarmed at 13/25 (200)', s == 200 and r.get('set', {}).get('enabled') is False, r)
-    # Simulate 14 more days disarmed: the bar stays at the frozen 13.
     stj = load_state_file()
     stj['checkin']['lastCheckinAt'] = iso_ago(days=27, seconds=30)
     stj['checkin']['lastOnlineAt'] = iso_ago(minutes=5)
-    for txj in stj.get('bitcoin', {}).get('txs', []):
-        if txj.get('id') == ck22:
-            holder_of(stj, ck22)['checkinInactiveSince'] = iso_ago(days=14)
+    holder_of(stj, ck22)['checkinInactiveSince'] = iso_ago(days=14)
     save_state_file(stj)
-    # Poll for one evaluation.
+    # One tick for every case.
     before22g = rule_slice(state_tx(ck22)).get('lastEvalAt')
     wait_last_eval(ck22, before22g)
+    wait_slice(pr22, {'status': 'due', 'lastPrice': 98200})
+    wait_slice(fm22, {'status': 'due', 'lastEconomyFee': STUB_ECONOMY_FEE})
+    wait_slice(bh22, {'status': 'watching', 'lastTipHeight': STUB_TIP})
+    wait_slice(ux22, {'status': 'watching'})
+    t = state_tx(pr22)
+    sl = rule_slice(t)
+    check('22 price: the tick wrote a fresh slice for the disarmed tx',
+          sl.get('status') == 'due' and sl.get('lastPrice') == 98200, sl)
+    check('22 price: live status is due with zero armed price txs',
+          t and t.get('triggerStatus', {}).get('status') == 'due', t.get('triggerStatus') if t else None)
+    sl = rule_slice(state_tx(fm22))
+    check('22 fee: disarmed fee slice due', sl.get('status') == 'due' and sl.get('lastEconomyFee') == STUB_ECONOMY_FEE, sl)
+    sl = rule_slice(state_tx(bh22))
+    check('22 blockheight: disarmed slice is live (watching, tip 900000)',
+          sl.get('status') == 'watching' and sl.get('lastTipHeight') == STUB_TIP, sl)
+    sl = rule_slice(state_tx(ux22))
+    check('22 utxo: disarmed slice is live (watching, FINNEY:1 unspent)', sl.get('status') == 'watching', sl)
+    # (e) Its conditions hold, yet the tick did not fire it; the manual
+    # check lists it as skipped and says why.
+    t = state_tx(pr22)
+    check('22 disarmed: the due tx is still un-broadcast (no release record)',
+          t is not None and not t.get('broadcasted') and not t.get('release'), t)
+    h = t.get('history') if t else None
+    types = [x.get('type') for x in h] if isinstance(h, list) else []
+    check('22 disarmed: no fired history event for the due tx', 'fired' not in types, types)
+    s, r, res = release_results()
+    check('22 disarmed: the manual check lists the due tx as skipped (evaluated, not broadcast)',
+          res.get(pr22, {}).get('action') == 'skipped' and (res.get(pr22, {}).get('reason') or '').startswith('disarmed'), res.get(pr22))
+    check('22 disarmed: the manual check reason names the disarmed firing',
+          r.get('reason') == 'trigger fired — transaction disarmed', r.get('reason'))
     s, st = req('GET', '/api/status')
     bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
     check('22 frozen: the bar is STILL 13 of 25 after the tick (frozen)',
@@ -847,6 +801,16 @@ def run():
           sl.get('status') == 'on-track', sl)
     check('22 frozen: the disarmed tx is still un-broadcast',
           t is not None and not t.get('broadcasted') and not t.get('release'), t)
+    # (f) Re-arming the satisfied tx DOES broadcast on the next tick.
+    s, r = put_set(set_of(pr22), {'enabled': True})
+    check('22 rearm: the satisfied tx re-arms (200)', s == 200 and r.get('set', {}).get('enabled') is True, r)
+    wait_until(lambda: ((state_tx(pr22) or {}).get('release') or {}).get('status') == 'broadcast', deadline=12)
+    t = state_tx(pr22)
+    check('22 rearm: the next tick broadcast the re-armed tx',
+          t is not None and (t.get('release') or {}).get('status') == 'broadcast', (t or {}).get('release'))
+    h = t.get('history') if t else None
+    types = [x.get('type') for x in h] if isinstance(h, list) else []
+    check('22 rearm: fired logged exactly once, on the re-arm', types.count('fired') == 1, types)
     # Restore the default cadence for the remaining sections.
     setting({'checkCadenceSeconds': 60})
     delete_all_txs()

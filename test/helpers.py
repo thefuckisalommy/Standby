@@ -124,11 +124,15 @@ def start(cmd, env=None, cwd=None, log=None, signal_group=False):
 
 
 def wait_up(base, tries=25, path='/api/health'):
+    """True once the path answers 200. A 500 is an app that started but
+    could not load its state: that is final, so it returns False at once."""
     for _ in range(tries):
         try:
             s, _ = req('GET', path, base=base, timeout=3)
             if s == 200:
                 return True
+            if s == 500:
+                return False
         except Exception:
             pass
         time.sleep(0.4)
