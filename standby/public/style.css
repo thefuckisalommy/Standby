@@ -334,6 +334,13 @@ a { color: var(--accent); }
 }
 /* The Transactions section: blue left border. */
 .tx-trigger.tx-item { border-left-color: #60a5fa; }
+/* A transaction in the Edit pop-up: one box with its heading, Delete and
+   notes. */
+.set-member { background: #0d1014; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin-top: 10px; }
+.set-member-head { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; }
+.set-member-name { flex: 1 1 auto; min-width: 0; color: var(--ink); }
+.set-member-txid { font-family: var(--mono); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.set-member-head .set-member-remove { flex: 0 0 auto; margin: 0; }
 /* The set modal: label and arm switch in the header, blue Transactions
    and orange Triggers sections. */
 .set-head-row { display: flex; align-items: flex-end; gap: 12px; }

@@ -144,8 +144,8 @@ function removeSetNewTxEntry(entry) {
   syncSetNewTxEntries();
 }
 
-// Member lines (number, txid, amount, delete) with each one's notes,
-// rendered from setEditMembers so deletions renumber at once. Notes typed
+// Member boxes (number, amount, txid, delete, notes), rendered from
+// setEditMembers so deletions renumber at once. Notes typed
 // here are kept across a re-render.
 var setMemberNotesEls = {}; // tx id -> its notes box
 function renderSetMembers() {
@@ -155,10 +155,14 @@ function renderSetMembers() {
   membersEl.innerHTML = '';
   setMemberNotesEls = {};
   setEditMembers.forEach(function (t, i) {
+    // One box per transaction: "Tx N · amount" over its short txid, its
+    // Delete beside them, its notes below.
     var box = mkEl('div', 'set-member');
-    var line = mkEl('p', 'muted');
-    line.style.margin = '6px 0 0';
-    line.appendChild(mkEl('span', null, 'Tx ' + (i + 1) + ' — ' + t.txid.slice(0, 16) + '… · ' + fmtBtc(t.totalOutSats) + ' BTC'));
+    var line = mkEl('div', 'set-member-head');
+    var name = mkEl('div', 'set-member-name');
+    name.appendChild(mkEl('div', null, 'Tx ' + (i + 1) + ' · ' + fmtBtc(t.totalOutSats) + ' BTC'));
+    name.appendChild(mkEl('div', 'set-member-txid', t.txid.slice(0, 16) + '…'));
+    line.appendChild(name);
     var rm = mkEl('button', 'rule-remove set-member-remove', '× Delete');
     rm.type = 'button';
     rm.addEventListener('click', function () { removeSetMember(t.id); });
