@@ -368,9 +368,6 @@ a { color: var(--accent); }
 .rule-manual-note { color: var(--muted); font-size: 14px; margin: 8px 0 2px; }
 .rule-add { width: 100%; margin-top: 10px; }
 .rule-add:disabled { opacity: 0.5; cursor: default; }
-/* A member removed in an edit popup stays, dimmed, until save (its button
-   becomes Undo). */
-.tx-entry-removed { opacity: 0.55; }
 /* A check-in API key row: label left, dates muted, Revoke right. */
 .api-key-row { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap;
   padding: 10px 0; border-bottom: 1px solid var(--line); }

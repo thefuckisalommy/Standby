@@ -1766,6 +1766,14 @@ def main():
         bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16b a pending (broadcast, 0 confirmations) check-in tx gets no bar',
               list(bars) == [txb16b], st.get('checkinTxs'))
+        check('16b one check-in set broadcast while another still counts down: the card follows the live one, not "Broadcasted"',
+              st.get('state') in ('on-track', 'release-due', 'grace'), st.get('state'))
+        s, r = put_tx(txb16b, {'enabled': False})
+        s, st = req('GET', '/api/status')
+        check('16b with no armed check-in set left counting down, the card reads "Broadcasted"',
+              st.get('state') == 'broadcasted', st.get('state'))
+        s, r = put_tx(txb16b, {'enabled': True})
+        check('16b the 10-day set re-arms', s == 200, (s, r))
         set_tx_fate(txb16a,
                     release={'status': 'submitted-slipstream', 'kind': 'release', 'trigger': 'checkin',
                              'txid': txid16a, 'method': 'slipstream', 'lastAttemptAt': now16},

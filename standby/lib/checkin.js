@@ -434,7 +434,8 @@ function txSettledOrPending(t) {
 // top-level state, due and window come from armed entries only:
 // 'not-started', 'on-track', 'release-due', 'grace' (past due but held:
 // nothing can fire, and the due is not pushed out) or 'broadcasted' once a
-// release has finished every armed check-in tx (a failed one keeps it due).
+// release has finished and no armed check-in set is still counting down
+// (a failed one keeps it due).
 // A check-in clears the cycle records, so it returns to on-track.
 function checkinStatus(state, now) {
   const s = state.settings;
@@ -488,7 +489,7 @@ function checkinStatus(state, now) {
   // One waiting on MARA means the release is not done, so the status is
   // not 'broadcasted'.
   const anyWaitingMara = armedCheckinTxs.some((t) => t.release && t.release.status === 'submitted-slipstream');
-  if (!anyFailed && !anyWaitingMara && checkinSets.flatMap(membersOf).some((t) => t.release && t.release.status === 'broadcast' && t.release.kind === 'release')) {
+  if (!anyFailed && !anyWaitingMara && !armedEntries.length && checkinSets.flatMap(membersOf).some((t) => t.release && t.release.status === 'broadcast' && t.release.kind === 'release')) {
     return { ...base, state: 'broadcasted', label: 'Broadcasted' };
   }
   // Only armed check-in txs can make the card release-due; during a grace
