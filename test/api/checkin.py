@@ -1,5 +1,17 @@
-"""API suite: Check-in rule, guards, per-set bars, grace for every trigger, the freeze."""
+"""API suite: Check-in rule, guards, per-set bars, the freeze (grace is in grace.py)."""
 from api.common import *  # noqa: F401,F403 (the suite's helpers and constants)
+
+
+def checkin25_at13(sec, label, value):
+    """A 25-day check-in transaction 13 days into its window (added, a
+    check-in, then the clock backdated): where the freeze cases start."""
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, value), 'label': label,
+                                            'trigger': {'type': 'checkin', 'params': {'thresholdDays': 25}}})
+    tx_id = r['tx']['id'] if s == 201 else None
+    s2, r2 = req('POST', '/api/checkin', {'method': 'app'})
+    check('%s setup: a 25-day check-in tx at day 13' % sec, tx_id and s2 == 200 and r2.get('ok') is True, (s, r, s2, r2))
+    set_clock(13)
+    return tx_id
 
 
 def run():
@@ -351,335 +363,6 @@ def run():
     check('16b clearing the fates restores both bars',
           set(bars) == {txb16a, txb16b}, st.get('checkinTxs'))
 
-    # --- 18. grace period for all triggers ---
-    # Back online after more than graceOfflineDays (default 7), every
-    # trigger type is paused for graceDurationDays (default 7, null =
-    # until resumed), even one that becomes true during the grace.
-    # Afterwards triggers evaluate normally. A check-in does not clear
-    # it.
-    s, st = req('GET', '/api/state')
-    check('18 grace settings default to graceOfflineDays 7 and graceDurationDays 7',
-          st.get('settings', {}).get('graceOfflineDays') == 7
-          and st.get('settings', {}).get('graceDurationDays') == 7,
-          st.get('settings'))
-    check('18 no grace active on a fresh state (grace is null on /api/state)',
-          st.get('grace') is None, st.get('grace'))
-    s, stat = req('GET', '/api/status')
-    check('18 /api/status does NOT carry a grace field (the grace lives on /api/state only)',
-          'grace' not in stat, [k for k in stat.keys() if 'grace' in k.lower()])
-    # Settings validation: only the dropdown values are
-    # accepted; anything else is a 400.
-    for bad_off in (5, 0, 31, '7'):
-        s, r = req('PUT', '/api/settings', {'graceOfflineDays': bad_off})
-        check('18 graceOfflineDays %r is a 400' % (bad_off,),
-              s == 400 and 'graceOfflineDays' in (r.get('error') or ''), (s, r))
-    for bad_dur in (5, 31, '7'):
-        s, r = req('PUT', '/api/settings', {'graceDurationDays': bad_dur})
-        check('18 graceDurationDays %r is a 400' % (bad_dur,),
-              s == 400 and 'graceDurationDays' in (r.get('error') or ''), (s, r))
-    s, r = req('PUT', '/api/settings', {'graceOfflineDays': 3, 'graceDurationDays': 14})
-    check('18 graceOfflineDays 3 + graceDurationDays 14 save (200)', s == 200, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 saved grace settings read back (3 / 14)',
-          st['settings']['graceOfflineDays'] == 3 and st['settings']['graceDurationDays'] == 14,
-          st['settings'])
-    s, r = req('PUT', '/api/settings', {'graceOfflineDays': 7, 'graceDurationDays': 7})
-    check('18 grace settings restored to 7 / 7', s == 200, (s, r))
-    s, r = req('PUT', '/api/settings', {'graceDurationDays': None})
-    check('18 graceDurationDays null (indefinite) is valid', s == 200, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 graceDurationDays reads back as null',
-          st['settings'].get('graceDurationDays') is None, st['settings'])
-    s, r = req('PUT', '/api/settings', {'graceDurationDays': 7})
-    check('18 graceDurationDays restored to 7', s == 200, (s, r))
-    s, r = req('PUT', '/api/settings', {'graceDurationDays': 0})
-    check('18 graceDurationDays 0 (off, back-compat) is valid (0.8.8)', s == 200, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 graceDurationDays reads back as 0',
-          st['settings'].get('graceDurationDays') == 0, st['settings'])
-    s, r = req('PUT', '/api/settings', {'graceDurationDays': 7})
-    check('18 graceDurationDays restored to 7 after the 0 check', s == 200, (s, r))
-
-    # A holding price rule, an unspent UTXO rule and a check-in rule,
-    # all armed.
-    restart()
-    delete_all_txs()
-    set_price(98200)
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 200001), 'label': 'Grace Price',
-                                            'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}},
-                                            'triggerConfirmed': True})
-    check('18 the holding price tx adds (triggerConfirmed)', s == 201, (s, r))
-    txg_price = r['tx']['id'] if s == 201 else None
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 200002), 'label': 'Grace UTXO',
-                                            'trigger': {'type': 'utxo', 'params': {'outpoint': SECOND + ':0'}}})
-    check('18 the UTXO tx adds (outpoint unspent)', s == 201, (s, r))
-    txg_utxo = r['tx']['id'] if s == 201 else None
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 200003), 'label': 'Grace Check-in',
-                                            'trigger': {'type': 'checkin', 'params': {'thresholdDays': 35}}})
-    check('18 the check-in tx adds', s == 201, (s, r))
-    txg_ck = r['tx']['id'] if s == 201 else None
-    # 6 days offline is within the 7-day threshold: no grace.
-    set_clock(0, 6)
-    s, st = req('GET', '/api/state')
-    check('18 no grace when the offline gap (6d) is within the threshold (7d)',
-          st.get('grace') is None, st.get('grace'))
-    s, stat = req('GET', '/api/status')
-    check('18 /api/status agrees — no grace field at a 6-day gap',
-          'grace' not in stat, [k for k in stat.keys() if 'grace' in k.lower()])
-    # 8 days offline sets the grace on the next read; the check-in
-    # rule is on track but still held.
-    set_clock(0, 8)
-    s, st = req('GET', '/api/state')
-    g = st.get('grace') or {}
-    check('18 a grace sets when the offline gap (8d) exceeds the threshold (7d)',
-          g.get('active') is True and g.get('indefinite') is False and g.get('offlineGapDays') == 8, g)
-    gu = g.get('graceUntil')
-    check('18 graceUntil is ~7 days out (the default duration)',
-          bool(gu) and abs((datetime.fromisoformat(gu.replace('Z', '+00:00'))
-                            - datetime.now(timezone.utc)).total_seconds() - 7 * 86400) < 180,
-          gu)
-    s, stat = req('GET', '/api/status')
-    check('18 /api/status stays grace-free even while a grace is active',
-          'grace' not in stat, [k for k in stat.keys() if 'grace' in k.lower()])
-    # The UTXO (SECOND:0, since the txs themselves spend FINNEY:1) is
-    # now spent and the price holds: both held by the grace.
-    set_outspend(SECOND, 0, 899999)
-    s, rc, res = release_results()
-    check('18 the holding price tx does NOT fire during the grace (skipped, status grace)',
-          res.get(txg_price, {}).get('action') == 'skipped'
-          and res.get(txg_price, {}).get('triggerStatus') == 'grace',
-          res.get(txg_price))
-    check('18 the spent UTXO tx does NOT fire during the grace (skipped, status grace)',
-          res.get(txg_utxo, {}).get('action') == 'skipped'
-          and res.get(txg_utxo, {}).get('triggerStatus') == 'grace',
-          res.get(txg_utxo))
-    check('18 the check-in tx IS held by the grace too (skipped, status grace)',
-          res.get(txg_ck, {}).get('action') == 'skipped'
-          and res.get(txg_ck, {}).get('triggerStatus') == 'grace',
-          res.get(txg_ck))
-    check('18 neither tx broadcasted during the grace',
-          (state_tx(txg_price) or {}).get('broadcasted') is None
-          and (state_tx(txg_utxo) or {}).get('broadcasted') is None,
-          ((state_tx(txg_price) or {}).get('broadcasted'), (state_tx(txg_utxo) or {}).get('broadcasted')))
-    # Grace card: of three held txs only the price tx would fire now
-    # (warm price cache). The UTXO tx would not (its rule reads its
-    # stored slice), nor the check-in tx (fresh clock). 1 of 3.
-    s, st = req('GET', '/api/state')
-    wf1 = {t.get('id'): (t.get('triggerStatus') or {}).get('wouldFire') for t in st.get('bitcoin', {}).get('txs', [])}
-    check('18 wouldFire: the holding price tx would fire (warm price cache, 98200 >= 90000)',
-          wf1.get(txg_price) is True, wf1.get(txg_price))
-    check('18 wouldFire: the spent UTXO tx would NOT fire (no stored slice — the spend landed after its last evaluation)',
-          wf1.get(txg_utxo) is False, wf1.get(txg_utxo))
-    # Saving new grace settings does NOT change an active
-    # grace (it keeps the duration it was created with).
-    gu_before = (req('GET', '/api/state')[1].get('grace') or {}).get('graceUntil')
-    s, r = req('PUT', '/api/settings', {'graceDurationDays': 30})
-    check('18 saving a new grace duration (30d) is a 200', s == 200, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 the active grace keeps its original graceUntil after the settings change',
-          (st.get('grace') or {}).get('graceUntil') == gu_before, st.get('grace'))
-    s, r = req('PUT', '/api/settings', {'graceDurationDays': 7})
-    check('18 grace duration restored to 7', s == 200, (s, r))
-    # Checking in does NOT clear the grace.
-    s, r = req('POST', '/api/checkin', {})
-    check('18 a check-in lands (200)', s == 200 and r.get('ok') is True, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 the grace is still active after a check-in',
-          (st.get('grace') or {}).get('active') is True, st.get('grace'))
-    check('18 the grace keeps its original graceUntil after a check-in',
-          (st.get('grace') or {}).get('graceUntil') == gu_before, st.get('grace'))
-    # Resume clears the grace; a second resume is a no-op 200.
-    s, r = req('POST', '/api/grace/resume', {})
-    check('18 POST /api/grace/resume clears the grace (200, grace null)',
-          s == 200 and r.get('ok') is True and r.get('grace') is None, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 the grace is gone after resume', st.get('grace') is None, st.get('grace'))
-    s, r = req('POST', '/api/grace/resume', {})
-    check('18 a second resume is a no-op 200 (grace still null)',
-          s == 200 and r.get('ok') is True and r.get('grace') is None, (s, r))
-    # An indefinite grace (duration null) stays active until resumed.
-    s, r = req('PUT', '/api/settings', {'graceDurationDays': None})
-    check('18 grace duration set to null (indefinite)', s == 200, (s, r))
-    set_clock(0, 8)
-    s, st = req('GET', '/api/state')
-    g = st.get('grace') or {}
-    check('18 an indefinite grace sets (graceUntil null, indefinite true, 8 days offline)',
-          g.get('active') is True and g.get('indefinite') is True
-          and g.get('graceUntil') is None and g.get('offlineGapDays') == 8, g)
-    s, r = req('POST', '/api/grace/resume', {})
-    check('18 resume clears the indefinite grace',
-          s == 200 and r.get('ok') is True and r.get('grace') is None, (s, r))
-    s, r = req('PUT', '/api/settings', {'graceDurationDays': 7})
-    check('18 grace duration restored to 7', s == 200, (s, r))
-    # After the grace expires (seeded an hour ago, fresh
-    # lastOnlineAt), triggers fire normally.
-    restart()
-    set_price(98200)
-    stj = load_state_file()
-    stj['grace'] = {'graceUntil': iso_ago(hours=1), 'triggeredAt': iso_ago(days=8), 'offlineGapDays': 8}
-    stj['checkin']['lastOnlineAt'] = iso_now()
-    stj['checkin']['lastCheckinAt'] = iso_now()
-    save_state_file(stj)
-    s, st = req('GET', '/api/state')
-    check('18 an expired grace reads as no grace (grace null)',
-          st.get('grace') is None, st.get('grace'))
-    # The startup tick already fired both; the release check finds
-    # them broadcast.
-    pg = state_tx(txg_price)
-    ug = state_tx(txg_utxo)
-    check('18 after expiry the startup tick fired the holding price tx',
-          ((pg or {}).get('release') or {}).get('status') == 'broadcast', (pg or {}).get('release'))
-    check('18 after expiry the startup tick fired the spent UTXO tx',
-          ((ug or {}).get('release') or {}).get('status') == 'broadcast', (ug or {}).get('release'))
-    s, rc, res = release_results()
-    check('18 after expiry the release check finds the price tx already broadcast',
-          res.get(txg_price, {}).get('action') == 'skipped' and res.get(txg_price, {}).get('reason') == 'already broadcast', res.get(txg_price))
-    check('18 after expiry the release check finds the UTXO tx already broadcast',
-          res.get(txg_utxo, {}).get('action') == 'skipped' and res.get(txg_utxo, {}).get('reason') == 'already broadcast', res.get(txg_utxo))
-    check('18 the check-in tx does NOT broadcast (clock fresh, not due)',
-          res.get(txg_ck, {}).get('action') == 'skipped', res.get(txg_ck))
-    # Clear the SECOND:0 override so the next UTXO tx is unspent when
-    # added.
-    set_outspend(SECOND, 0, None)
-    # A due check-in tx is held by the grace like the others, then
-    # broadcasts once resumed.
-    restart()
-    delete_all_txs()
-    set_price(98200)
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 200011), 'label': 'Grace Price 2',
-                                            'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}},
-                                            'triggerConfirmed': True})
-    check('18 the second holding price tx adds', s == 201, (s, r))
-    txg_price2 = r['tx']['id'] if s == 201 else None
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 200012), 'label': 'Grace UTXO 2',
-                                            'trigger': {'type': 'utxo', 'params': {'outpoint': SECOND + ':0'}}})
-    check('18 the second UTXO tx adds (outpoint unspent)', s == 201, (s, r))
-    txg_utxo2 = r['tx']['id'] if s == 201 else None
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 200013), 'label': 'Grace Check-in 2',
-                                            'trigger': {'type': 'checkin', 'params': {'thresholdDays': 35}}})
-    check('18 the second check-in tx adds', s == 201, (s, r))
-    txg_ck2 = r['tx']['id'] if s == 201 else None
-    set_outspend(SECOND, 0, 899999)
-    set_clock(36, 8)
-    s, st = req('GET', '/api/state')
-    check('18 the grace sets again on the 8-day gap',
-          (st.get('grace') or {}).get('active') is True, st.get('grace'))
-    s, rc, res = release_results()
-    check('18 the due check-in tx is held by the grace too (skipped, status grace)',
-          res.get(txg_ck2, {}).get('action') == 'skipped'
-          and res.get(txg_ck2, {}).get('triggerStatus') == 'grace',
-          res.get(txg_ck2))
-    check('18 the second price tx is held by the grace (skipped, status grace)',
-          res.get(txg_price2, {}).get('action') == 'skipped'
-          and res.get(txg_price2, {}).get('triggerStatus') == 'grace',
-          res.get(txg_price2))
-    check('18 the second UTXO tx is held by the grace (skipped, status grace)',
-          res.get(txg_utxo2, {}).get('action') == 'skipped'
-          and res.get(txg_utxo2, {}).get('triggerStatus') == 'grace',
-          res.get(txg_utxo2))
-    check('18 the due check-in tx did NOT broadcast during the grace',
-          (state_tx(txg_ck2) or {}).get('broadcasted') is None, (state_tx(txg_ck2) or {}).get('broadcasted'))
-    # Grace card: 2 of 3 would fire (the holding price and the past-
-    # due check-in); the UTXO tx's slice was never written.
-    s, st = req('GET', '/api/state')
-    wf2 = {t.get('id'): (t.get('triggerStatus') or {}).get('wouldFire') for t in st.get('bitcoin', {}).get('txs', [])}
-    check('18 wouldFire: the second holding price tx would fire (warm price cache)',
-          wf2.get(txg_price2) is True, wf2.get(txg_price2))
-    check('18 wouldFire: the second spent UTXO tx would NOT fire (no stored slice)',
-          wf2.get(txg_utxo2) is False, wf2.get(txg_utxo2))
-    # Resume: the check-in tx broadcasts. Clear the outspend cache
-    # first (it still says unspent).
-    s, r = req('POST', '/api/grace/resume', {})
-    check('18 resumed after the held check-in leg', s == 200, (s, r))
-    s, r = req('POST', '/api/__test__/clear-caches', {'only': ['outspend']})
-    check('18 outspend cache cleared after the resume', s == 200 and r.get('ok') is True, (s, r))
-    s, rc, res = release_results()
-    check('18 the due check-in tx broadcasts once the grace is resumed',
-          s == 200 and res.get(txg_ck2, {}).get('action') == 'broadcast', res.get(txg_ck2))
-    check('18 the second price tx broadcasts once the grace is resumed',
-          s == 200 and res.get(txg_price2, {}).get('action') == 'broadcast', res.get(txg_price2))
-    check('18 the second UTXO tx broadcasts once the grace is resumed',
-          s == 200 and res.get(txg_utxo2, {}).get('action') == 'broadcast', res.get(txg_utxo2))
-    # Re-seed an active grace for the restore section (the restore
-    # must drop it).
-    stj = load_state_file()
-    stj['grace'] = {'graceUntil': (datetime.now(timezone.utc) + timedelta(days=6)).isoformat().replace('+00:00', 'Z'),
-                    'triggeredAt': iso_ago(days=1), 'offlineGapDays': 8}
-    save_state_file(stj)
-    s, st = req('GET', '/api/state')
-    check('18 an active grace is seeded again for the restore leg',
-          (st.get('grace') or {}).get('active') is True, st.get('grace'))
-    # Restore carries the grace settings and price sources (older
-    # backups get the defaults); an active grace does not ride along,
-    # since a restore counts as a check-in.
-    s, r = req('PUT', '/api/settings', {'graceOfflineDays': 14, 'graceDurationDays': 30,
-                                        'priceSources': {'source1': 'kraken', 'source2': 'bitstamp'}})
-    check('18 restore: non-default grace + price-source settings save', s == 200, (s, r))
-    s, bak = req('POST', '/api/backup', {})
-    check('18 restore: the backup carries the grace settings (14 / 30)',
-          bak.get('state', {}).get('settings', {}).get('graceOfflineDays') == 14
-          and bak.get('state', {}).get('settings', {}).get('graceDurationDays') == 30,
-          bak.get('state', {}).get('settings'))
-    check('18 restore: the backup carries the price sources (kraken / bitstamp)',
-          bak.get('state', {}).get('settings', {}).get('priceSources') == {'source1': 'kraken', 'source2': 'bitstamp'},
-          bak.get('state', {}).get('settings', {}).get('priceSources'))
-    check('18 restore: the backup carries the ACTIVE grace (it is set now)',
-          (bak.get('state', {}).get('grace') or {}).get('graceUntil') is not None,
-          bak.get('state', {}).get('grace'))
-    s, r = req('POST', '/api/restore', bak)
-    check('18 restore: the restore lands', s == 200, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 restore: the grace settings ride along (14 / 30)',
-          st['settings']['graceOfflineDays'] == 14 and st['settings']['graceDurationDays'] == 30,
-          st['settings'])
-    check('18 restore: the price sources ride along (kraken / bitstamp)',
-          st['settings'].get('priceSources') == {'source1': 'kraken', 'source2': 'bitstamp'},
-          st['settings'].get('priceSources'))
-    check('18 restore: the ACTIVE grace does NOT ride along (grace null — the restore counts as a check-in)',
-          st.get('grace') is None, st.get('grace'))
-    # A backup with an invalid grace setting rejects the
-    # whole restore (400), like a bad node URL.
-    bad = json.loads(json.dumps(bak))
-    bad['state']['settings']['graceOfflineDays'] = 5
-    s, r = req('POST', '/api/restore', bad)
-    check('18 restore: a backup with graceOfflineDays 5 is a 400',
-          s == 400 and 'graceOfflineDays' in (r.get('error') or ''), (s, r))
-    bad = json.loads(json.dumps(bak))
-    bad['state']['settings']['graceDurationDays'] = 5
-    s, r = req('POST', '/api/restore', bad)
-    check('18 restore: a backup with graceDurationDays 5 is a 400',
-          s == 400 and 'graceDurationDays' in (r.get('error') or ''), (s, r))
-    bad = json.loads(json.dumps(bak))
-    bad['state']['settings']['priceSources'] = {'source1': 'kraken', 'source2': 'kraken'}
-    s, r = req('POST', '/api/restore', bad)
-    check('18 restore: a backup with identical price sources is a 400',
-          s == 400 and 'price sources must be different' in (r.get('error') or ''), (s, r))
-    # A backup from before 0.8.0 (no grace settings, no
-    # priceSources) restores as the defaults.
-    old = json.loads(json.dumps(bak))
-    del old['state']['settings']['graceOfflineDays']
-    del old['state']['settings']['graceDurationDays']
-    del old['state']['settings']['priceSources']
-    s, r = req('POST', '/api/restore', old)
-    check('18 restore: a pre-0.8.0 backup (no grace/price-source settings) lands', s == 200, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 restore: a pre-0.8.0 backup restores the grace defaults (7 / 7)',
-          st['settings']['graceOfflineDays'] == 7 and st['settings']['graceDurationDays'] == 7,
-          st['settings'])
-    check('18 restore: a pre-0.8.0 backup restores the price-source defaults (coingecko / coinbase)',
-          st['settings'].get('priceSources') == {'source1': 'coingecko', 'source2': 'coinbase'},
-          st['settings'].get('priceSources'))
-    # Cleanup: resume, clear overrides, reset price and grace
-    # settings, fresh clock, no txs.
-    s, r = req('POST', '/api/grace/resume', {})
-    check('18 cleanup: resume is a 200', s == 200, (s, r))
-    set_outspend(SECOND, 0, None)
-    set_price(98200)
-    s, r = req('PUT', '/api/settings', {'graceOfflineDays': 7, 'graceDurationDays': 7})
-    check('18 cleanup: grace settings back to 7 / 7', s == 200, (s, r))
-    set_clock(0, 0)
-    delete_all_txs()
-
     # --- 21. the freeze ---
     # Inactive time (vacation, global disarm, per-tx disarm) does not
     # count toward the check-in countdown; one per-tx offset covers
@@ -776,13 +459,7 @@ def run():
     delete_all_txs()
     # (c) Disarm freeze: disarm at 13/25, advance time, the
     # bar shows the frozen 13/25; re-arm, it resumes from 13.
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 210301), 'label': 'V21c ck 25d',
-                                            'trigger': {'type': 'checkin', 'params': {'thresholdDays': 25}}})
-    txv21c = r['tx']['id'] if s == 201 else None
-    check('21c setup: the 25d check-in tx added', s == 201, r)
-    s, r = req('POST', '/api/checkin', {'method': 'app'})
-    check('21c check-in lands', s == 200 and r.get('ok') is True, r)
-    set_clock(13)
+    txv21c = checkin25_at13('21c', 'V21c ck 25d', 210301)
     s, r = put_set(set_of(txv21c), {'enabled': False})
     check('21c disarming the tx at 13/25', s == 200 and r.get('set', {}).get('enabled') is False, r)
     set_clock(27)
@@ -906,13 +583,7 @@ def run():
     delete_all_txs()
     # (f) An indefinite vacation never expires (clock frozen; off
     # resumes it). A dated one ends after its last day.
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 210601), 'label': 'V21f ck 25d',
-                                            'trigger': {'type': 'checkin', 'params': {'thresholdDays': 25}}})
-    txv21f = r['tx']['id'] if s == 201 else None
-    check('21f setup: the 25d check-in tx added', s == 201, r)
-    s, r = req('POST', '/api/checkin', {'method': 'app'})
-    check('21f check-in lands', s == 200 and r.get('ok') is True, r)
-    set_clock(13)
+    txv21f = checkin25_at13('21f', 'V21f ck 25d', 210601)
     s, r = req('PUT', '/api/settings', {'vacationMode': True, 'vacationUntil': None})
     check('21f indefinite vacation on (vacationUntil null)',
           s == 200 and r.get('vacationMode') is True and r.get('vacationUntil') is None, r)
@@ -979,13 +650,7 @@ def run():
     delete_all_txs()
     # (g) No double-counting: disarm, vacation on, off, re-arm; the
     # banked offset is the single 14-day span.
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 210701), 'label': 'V21g ck 25d',
-                                            'trigger': {'type': 'checkin', 'params': {'thresholdDays': 25}}})
-    txv21g = r['tx']['id'] if s == 201 else None
-    check('21g setup: the 25d check-in tx added', s == 201, r)
-    s, r = req('POST', '/api/checkin', {'method': 'app'})
-    check('21g check-in lands', s == 200 and r.get('ok') is True, r)
-    set_clock(13)
+    txv21g = checkin25_at13('21g', 'V21g ck 25d', 210701)
     s, r = put_set(set_of(txv21g), {'enabled': False})
     check('21g disarming the tx at 13/25', s == 200 and r.get('set', {}).get('enabled') is False, r)
     # 5 days pass disarmed only.
@@ -1081,7 +746,6 @@ def run():
           len(rt) == 1 and rt[0].get('checkinOffsetMs') == 0 and rt[0].get('checkinInactiveSince') is None
           and rt[0].get('enabled') is True and 'paused' not in st.get('settings', {}), (rt, st.get('settings')))
     # Cleanup: no txs, vacation off, clock fresh.
-    s, r = req('PUT', '/api/settings', {'vacationMode': False, 'vacationUntil': None})
-    check('21 cleanup: vacation off', s == 200, (s, r))
+    setting({'vacationMode': False, 'vacationUntil': None})
     delete_all_txs()
     set_clock(0, 0)

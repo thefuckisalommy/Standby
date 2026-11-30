@@ -56,7 +56,9 @@ function renderFingerprint() {
   return d.body.innerHTML + '\u0001' + fields.join('\u0002');
 }
 // Wait until no fetch is in flight and the page is stable for one 50 ms
-// sample, up to deadlineMs.
+// sample. A page that has not settled within deadlineMs fails a check
+// naming the section and the caller.
+let currentSection = '';
 async function waitForRender(deadlineMs = 900) {
   const end = Date.now() + deadlineMs;
   let prev = null;
@@ -66,6 +68,9 @@ async function waitForRender(deadlineMs = 900) {
     if (fp !== null) prev = fp;
     await new Promise((r) => setTimeout(r, 50));
   }
+  const caller = (new Error().stack.split('\n')[2] || '').trim().replace(/^at /, '').replace(location.origin + '/__checks/', '');
+  check('the page settles within ' + deadlineMs + ' ms (' + currentSection + ', ' + caller + ')', false,
+    'fetches in flight: ' + appWin().__inflight);
 }
 // Page loads of the app so far, and a wait for the next one after a
 // count (true when it came within ms).
@@ -123,7 +128,7 @@ async function runChecks() {
   try {
     if (!doc() || doc().readyState !== 'complete') await new Promise((r) => appFrame().addEventListener('load', r, { once: true }));
     await waitForRender(3000);
-    for (const s of sections) await s.fn();
+    for (const s of sections) { currentSection = s.name; await s.fn(); }
   } catch (e) {
     error = (e && e.stack) || String(e);
   }

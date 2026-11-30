@@ -541,8 +541,7 @@ def run():
     check('33 fsync: saved value round-trips through state.json',
           _saved.get('settings', {}).get('checkCadenceSeconds') == 33,
           _saved.get('settings', {}).get('checkCadenceSeconds'))
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('33 fsync: cadence restored to 60 (200)', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     # (fsync, receiver) A check-in writes last.json durably:
     # the file parses with the key id, and no .tmp is left.
     s, r = req('POST', '/api/checkin-keys', {'label': '33 fsync'})
@@ -571,8 +570,7 @@ def run():
     # values leave state.json byte-identical and the heartbeat
     # untouched within its 5-minute throttle.
     delete_all_txs()
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 10})
-    check('34 quiet: cadence set to 10 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 10})
     s, r = add_tx('34 quiet price', {'type': 'price', 'params': {'op': '>=', 'value': 200000}}, 121000, trigger_confirmed=True)
     check('34 quiet: watching price tx adds (201)', s == 201, (s, r))
     q34 = r['tx']['id'] if s == 201 else None
@@ -593,8 +591,7 @@ def run():
     check('34 quiet: heartbeat unrewritten inside its throttle',
           os.path.getmtime(os.path.join(DATA, 'heartbeat.json')) == hb_mtime_before
           and json.load(open(os.path.join(DATA, 'heartbeat.json'))) == hb_before)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('34 quiet: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
     # (b) A grace activation still writes (clock backdated 10 days,
     # heartbeat and last.json dropped).

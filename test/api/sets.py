@@ -1,4 +1,4 @@
-"""API suite: Concurrency, history, multi-rule and shared sets, evaluation, staleness (sections 14-19, 22, 27-30)."""
+"""API suite: Concurrency, history, multi-rule and shared sets, evaluation, staleness (sections 14, 15, 17-19, 22, 27-30; the grace gate is in grace.py)."""
 from api.common import *  # noqa: F401,F403 (the suite's helpers and constants)
 from api.common import _bind_checkin, _bind_data, _bind_log  # noqa: F401
 
@@ -113,63 +113,6 @@ def run():
           isinstance(h3, list) and len(h3) == 1 and h3[0].get('type') == 'added' and h3[0].get('detail') == '', h3)
     delete_all_txs()
 
-    # --- 16. gate vs evaluator under grace and vacation ---
-    # The add gate answers the raw condition (it blocks an already-met
-    # condition even while held); only the evaluator applies holds.
-    # Price under a grace: the gate fires, the release does not
-    # broadcast until resumed.
-    s, r = add_tx('16 price grace', {'type': 'price', 'params': {'asset': 'BTC', 'op': '>=', 'value': 90000}}, 116000, trigger_confirmed=True)
-    check('16 grace: price tx accepted (201)', s == 201, (s, r))
-    g16 = r['tx']['id'] if s == 201 else None
-    stj = load_state_file()
-    stj['checkin']['lastOnlineAt'] = iso_ago(days=10)
-    stj['grace'] = {'offlineDays': 10, 'startedAt': iso_ago(hours=1), 'durationDays': 7, 'resumedAt': None}
-    save_state_file(stj)
-    check('16 grace: app restarted with an active grace', restart())
-    s, st = req('GET', '/api/state')
-    check('16 grace: the grace is active', st.get('grace', {}).get('active') is True, st.get('grace'))
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}})
-    check('16 grace: the gate still reports fire during a grace (no grace in the gate)',
-          s == 200 and r.get('fire') is True, r)
-    s, r, res = release_results()
-    check('16 grace: the price tx does NOT broadcast during a grace',
-          s == 200 and res.get(g16, {}).get('action') == 'skipped' and res.get(g16, {}).get('triggerStatus') == 'grace', res.get(g16))
-    s, r = req('POST', '/api/grace/resume', {})
-    check('16 grace: resumed', s == 200, (s, r))
-    s, r, res = release_results()
-    check('16 grace: the price tx broadcasts once the grace is resumed',
-          s == 200 and res.get(g16, {}).get('action') == 'broadcast', res.get(g16))
-    delete_all_txs()
-
-    # Vacation: the gate still reports fire for a past-due check-in
-    # (with or without txId); the release does not broadcast until
-    # vacation ends.
-    s, r = req('PUT', '/api/settings', {'vacationMode': True, 'vacationUntil': None})
-    check('16 vacation: vacation mode on', s == 200, (s, r))
-    s, r = add_tx('16 checkin vacation', {'type': 'checkin', 'params': {'thresholdDays': 35}}, 116002)
-    check('16 vacation: check-in tx accepted (201)', s == 201, (s, r))
-    v16 = r['tx']['id'] if s == 201 else None
-    stj = load_state_file()
-    stj['checkin']['lastCheckinAt'] = iso_ago(days=40)
-    stj['checkin']['lastOnlineAt'] = iso_ago(minutes=5)
-    save_state_file(stj)
-    check('16 vacation: app restarted with the clock 40 days past due', restart())
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'checkin', 'params': {'thresholdDays': 35}}})
-    check('16 vacation: the gate reports fire during vacation (no vacation in the gate)',
-          s == 200 and r.get('fire') is True, r)
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'checkin', 'params': {'thresholdDays': 35}}, 'txId': v16})
-    check('16 vacation: the gate reports fire with the txId too',
-          s == 200 and r.get('fire') is True, r)
-    s, r, res = release_results()
-    check('16 vacation: the check-in tx does NOT broadcast during vacation',
-          s == 200 and res.get(v16, {}).get('action') == 'skipped' and res.get(v16, {}).get('triggerStatus') == 'vacation', res.get(v16))
-    s, r = req('PUT', '/api/settings', {'vacationMode': False, 'vacationUntil': None})
-    check('16 vacation: vacation mode off', s == 200, (s, r))
-    s, r, res = release_results()
-    check('16 vacation: the check-in tx broadcasts once vacation is off',
-          s == 200 and res.get(v16, {}).get('action') == 'broadcast', res.get(v16))
-    delete_all_txs()
-
     # --- 17. multi-rule sets ---
     # OR fires on any rule; AND only when all hold on the same tick;
     # unknown blocks AND and is ignored by OR; a grace holds every
@@ -217,8 +160,7 @@ def run():
         {'type': 'price', 'params': {'asset': 'BTC', 'op': '>=', 'value': 100000}},
         {'type': 'feemarket', 'params': {'maxFeeRate': 0.5, 'direction': 'below'}},
     ]}
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 10})
-    check('17 AND: cadence 10 s for the price-cache TTL', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 10})
     s, r = add_tx('17 AND no latch', and_set, 116102)
     check('17 AND: accepted without confirm (nothing holds yet, 201)', s == 201, (s, r))
     and17 = r['tx']['id'] if s == 201 else None
@@ -267,8 +209,7 @@ def run():
     check('17 AND: primary fee restored to 1', s == 200, (s, r))
     s, r = req('POST', '/__test__/fees', {'economyFee': 1}, base=STUB_BASE_S)
     check('17 AND: secondary fee restored to 1', s == 200, (s, r))
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('17 AND: cadence back to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
 
     # 17.3 Sources 8.7% apart make price unknown: the AND set cannot
@@ -479,8 +420,7 @@ def run():
     # broadcast is not retried by the tick within the hour; a manual
     # check or broadcast bypasses the backoff, and the retry succeeds
     # after the hour.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 10})
-    check('18 tick: cadence set to 10 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 10})
     # 18.1 AND [checkin, price] fires on the startup tick (clock 40
     # days past due, price past $90,000).
     cross_set = {'op': 'AND', 'rules': [
@@ -512,9 +452,8 @@ def run():
     check('18 backoff: primary stub rejecting broadcasts', s == 200 and r.get('fail') is True, r)
     s, r = req('POST', '/__test__/broadcast-fail', {'fail': True}, base=STUB_BASE_S)
     check('18 backoff: secondary stub rejecting broadcasts', s == 200 and r.get('fail') is True, r)
-    s, c0p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-    s, c0s = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
-    check('18 backoff: attempt counts read', isinstance(c0p.get('count'), int) and isinstance(c0s.get('count'), int), (c0p, c0s))
+    c0p, c0s = broadcast_counts()
+    check('18 backoff: attempt counts read', isinstance(c0p, int) and isinstance(c0s, int), (c0p, c0s))
     s, r = add_tx('18 backoff checkin', {'type': 'checkin', 'params': {'thresholdDays': 35}}, 118102, trigger_confirmed=True)
     check('18 backoff: check-in tx accepted with confirm (201)', s == 201, (s, r))
     check('18 backoff: the add reset the clock (danger-zone add-reset)', r.get('checkinReset') is True, r)
@@ -527,10 +466,9 @@ def run():
     check('18 backoff: the startup tick attempted once and it failed',
           t is not None and (t.get('release') or {}).get('status') == 'failed'
           and isinstance((t.get('release') or {}).get('lastAttemptAt'), str), (t or {}).get('release'))
-    s, c1p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-    s, c1s = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
+    c1p, c1s = broadcast_counts()
     check('18 backoff: the attempt hit the primary once and fell back to the secondary once',
-          c1p.get('count') == c0p.get('count') + 1 and c1s.get('count') == c0s.get('count') + 1, (c0p, c1p, c0s, c1s))
+          c1p == c0p + 1 and c1s == c0s + 1, (c0p, c1p, c0s, c1s))
     last_attempt = (t.get('release') or {}).get('lastAttemptAt') if t else None
     h = t.get('history') if t else None
     types = [e.get('type') for e in h] if isinstance(h, list) else []
@@ -539,10 +477,9 @@ def run():
     # A later tick must not retry: poll for one more evaluation.
     before18 = rule_slice(state_tx(bo18)).get('lastEvalAt')
     wait_last_eval(bo18, before18)
-    s, c2p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-    s, c2s = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
+    c2p, c2s = broadcast_counts()
     check('18 backoff: the next tick made no second attempt on either node',
-          c2p.get('count') == c1p.get('count') and c2s.get('count') == c1s.get('count'), (c1p, c2p, c1s, c2s))
+          c2p == c1p and c2s == c1s, (c1p, c2p, c1s, c2s))
     t = state_tx(bo18)
     check('18 backoff: lastAttemptAt unchanged across the second tick',
           t is not None and (t.get('release') or {}).get('lastAttemptAt') == last_attempt, (t or {}).get('release'))
@@ -555,10 +492,9 @@ def run():
     s, r, res = release_results()
     check('18 manual: a manual release check retries despite the backoff',
           s == 200 and res.get(bo18, {}).get('action') == 'failed', res.get(bo18))
-    s, c3p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-    s, c3s = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
+    c3p, c3s = broadcast_counts()
     check('18 manual: the manual check attempted once more on each node',
-          c3p.get('count') == c2p.get('count') + 1 and c3s.get('count') == c2s.get('count') + 1, (c2p, c3p, c2s, c3s))
+          c3p == c2p + 1 and c3s == c2s + 1, (c2p, c3p, c2s, c3s))
     t = state_tx(bo18)
     last_attempt2 = (t.get('release') or {}).get('lastAttemptAt') if t else None
     check('18 manual: the manual check moved lastAttemptAt forward',
@@ -567,10 +503,9 @@ def run():
     r = result_for(r, bo18)
     check('18 manual: a manual broadcast retries despite the backoff',
           s == 200 and r.get('action') == 'failed', r)
-    s, c4p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-    s, c4s = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
+    c4p, c4s = broadcast_counts()
     check('18 manual: the manual broadcast attempted once more on each node',
-          c4p.get('count') == c3p.get('count') + 1 and c4s.get('count') == c3s.get('count') + 1, (c3p, c4p, c3s, c4s))
+          c4p == c3p + 1 and c4s == c3s + 1, (c3p, c4p, c3s, c4s))
     t = state_tx(bo18)
     last_attempt3 = (t.get('release') or {}).get('lastAttemptAt') if t else None
     check('18 manual: the manual broadcast moved lastAttemptAt forward again',
@@ -578,13 +513,17 @@ def run():
     # 18.4 Retry after the window: lastAttemptAt is backdated two
     # hours while the app is stopped, so the startup tick retries.
     # Phase 1: the stubs still reject.
-    stop_app()
-    stj = load_state_file()
-    for txj in stj.get('bitcoin', {}).get('txs', []):
-        if txj.get('id') == bo18 and isinstance(txj.get('release'), dict):
-            txj['release']['lastAttemptAt'] = iso_ago(hours=2)
-    save_state_file(stj)
-    start_app()
+    def restart_attempt_2h_back(tx_id):
+        # The last broadcast attempt two hours back, as after an hour's
+        # wait, then a fresh start.
+        stop_app()
+        stj = load_state_file()
+        for txj in stj.get('bitcoin', {}).get('txs', []):
+            if txj.get('id') == tx_id and isinstance(txj.get('release'), dict):
+                txj['release']['lastAttemptAt'] = iso_ago(hours=2)
+        save_state_file(stj)
+        start_app()
+    restart_attempt_2h_back(bo18)
     check('18 retry: app restarted with lastAttemptAt two hours back', wait_up(BASE))
     # Poll until the startup retry moves lastAttemptAt.
     wait_until(lambda: ((state_tx(bo18) or {}).get('release') or {}).get('lastAttemptAt', '') > last_attempt3, deadline=7)
@@ -592,23 +531,16 @@ def run():
     check('18 retry: the startup tick retried after the hour and failed again',
           t is not None and (t.get('release') or {}).get('status') == 'failed'
           and (t.get('release') or {}).get('lastAttemptAt') > last_attempt3, (t or {}).get('release'))
-    s, c5p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-    s, c5s = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
+    c5p, c5s = broadcast_counts()
     check('18 retry: the retry attempted once more on each node',
-          c5p.get('count') == c4p.get('count') + 1 and c5s.get('count') == c4s.get('count') + 1, (c4p, c5p, c4s, c5s))
+          c5p == c4p + 1 and c5s == c4s + 1, (c4p, c5p, c4s, c5s))
     # Phase 2 — the stubs accept again: the same backdate +
     # restart retries and the broadcast lands.
     s, r = req('POST', '/__test__/broadcast-fail', {'fail': False}, base=STUB_BASE_P)
     check('18 retry: primary stub accepting broadcasts again', s == 200 and r.get('fail') is False, r)
     s, r = req('POST', '/__test__/broadcast-fail', {'fail': False}, base=STUB_BASE_S)
     check('18 retry: secondary stub accepting broadcasts again', s == 200 and r.get('fail') is False, r)
-    stop_app()
-    stj = load_state_file()
-    for txj in stj.get('bitcoin', {}).get('txs', []):
-        if txj.get('id') == bo18 and isinstance(txj.get('release'), dict):
-            txj['release']['lastAttemptAt'] = iso_ago(hours=2)
-    save_state_file(stj)
-    start_app()
+    restart_attempt_2h_back(bo18)
     check('18 retry: app restarted with lastAttemptAt two hours back again', wait_up(BASE))
     # Poll until the startup retry broadcasts.
     wait_until(lambda: ((state_tx(bo18) or {}).get('release') or {}).get('status') == 'broadcast', deadline=7)
@@ -621,8 +553,7 @@ def run():
           types.count('fired') == 1, types)
 
     # Restore the default cadence for the remaining sections.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('18 tick: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
 
     # --- 19. live rule status for never-evaluated / disarmed txs ---
@@ -742,8 +673,7 @@ def run():
     # TTL expiry: the last known fee is trusted until a fresh one
     # arrives (like price), so past one cadence the fee rule still
     # reads live. Cadence 10 s keeps the wait short.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 10})
-    check('19 ttl: cadence set to 10 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 10})
     s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'feemarket', 'params': {'maxFeeRate': 5}}})
     check('19 ttl: fee trigger check re-warms the cache', s == 200, (s, r))
     s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}})
@@ -771,8 +701,7 @@ def run():
           t and (t.get('triggerStatus', {}).get('rules') or [{}])[1].get('status') == 'due', t.get('triggerStatus') if t else None)
     check('19 ttl: AND combined status still due past one cadence',
           t and t.get('triggerStatus', {}).get('status') == 'due', t.get('triggerStatus') if t else None)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('19 ttl: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
 
     # --- 22. evaluate all, broadcast armed only ---
@@ -780,8 +709,7 @@ def run():
     # disarmed tx whose conditions hold shows Met and never
     # broadcasts; re-arming broadcasts on the next tick. A disarmed
     # check-in clock stays frozen.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 10})
-    check('22 tick: cadence set to 10 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 10})
     s, r = req('POST', '/__test__/broadcast-fail', {'fail': False}, base=STUB_BASE_P)
     check('22 stubs: primary accepting broadcasts', s == 200 and r.get('fail') is False, r)
     s, r = req('POST', '/__test__/broadcast-fail', {'fail': False}, base=STUB_BASE_S)
@@ -843,16 +771,14 @@ def run():
           sl.get('status') == 'watching', sl)
     # (e) Its conditions hold, yet ticks never broadcast it; the
     # manual check lists it as skipped.
-    s, c0p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-    s, c0s = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
-    check('22 safety: attempt counts read', isinstance(c0p.get('count'), int) and isinstance(c0s.get('count'), int), (c0p, c0s))
+    c0p, c0s = broadcast_counts()
+    check('22 safety: attempt counts read', isinstance(c0p, int) and isinstance(c0s, int), (c0p, c0s))
     # Poll for one more evaluation.
     before22e = rule_slice(state_tx(pr22)).get('lastEvalAt')
     wait_last_eval(pr22, before22e)
-    s, c1p = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-    s, c1s = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
+    c1p, c1s = broadcast_counts()
     check('22 safety: the tick made no broadcast attempt for the disarmed due tx',
-          c1p.get('count') == c0p.get('count') and c1s.get('count') == c0s.get('count'), (c0p, c1p, c0s, c1s))
+          c1p == c0p and c1s == c0s, (c0p, c1p, c0s, c1s))
     t = state_tx(pr22)
     check('22 safety: the disarmed due tx is still un-broadcast (no release record)',
           t is not None and not t.get('broadcasted') and not t.get('release'), t)
@@ -923,8 +849,7 @@ def run():
     check('22 frozen: the disarmed tx is still un-broadcast',
           t is not None and not t.get('broadcasted') and not t.get('release'), t)
     # Restore the default cadence for the remaining sections.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('22 tick: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
 
     # --- 27. shared trigger sets ---
@@ -947,10 +872,6 @@ def run():
         if trigger_confirmed:
             body['triggerConfirmed'] = True
         return req('POST', '/api/bitcoin/txs', body)
-    def broadcast_counts():
-        _, rp = req('GET', '/__test__/broadcast-count', base=STUB_BASE_P)
-        _, rs = req('GET', '/__test__/broadcast-count', base=STUB_BASE_S)
-        return rp.get('count', -1), rs.get('count', -1)
     def set_rule_slice(x, i=0):
         ts = (x or {}).get('triggerState')
         if isinstance(ts, list):
@@ -959,8 +880,7 @@ def run():
     def delete_all_sets(base=BASE):
         for x in state_sets(base):
             req('DELETE', '/api/bitcoin/sets/' + x['id'], base=base)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('27 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     # (a) A set of three whose rule watches FINNEY:1 (unspent): the
     # startup tick evaluates the set once and nothing broadcasts.
     s, x27a, (m1, m2, m3) = add_set('Set 27a', [craft_prev(FINNEY, 1, 112700), craft_prev(FINNEY, 2, 112701), craft_prev(SECOND, 0, 112702)],
@@ -1385,8 +1305,7 @@ def run():
     # records the verdicts.
     CONFLICT = 'cc' * 32
     CONFLICT_SPENDER = 'dd' * 32
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('28 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     check('28 setup: caches cleared for a cold cache', clear_caches())
     FROZEN28 = iso_ago(hours=2)
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 0, 112800), 'label': 'Stale NF', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
@@ -1448,8 +1367,7 @@ def run():
           t is not None and (t.get('broadcasted') or {}).get('conflictInput', {}).get('spentBy') == CONFLICT_SPENDER, (t or {}).get('broadcasted'))
     delete_all_txs()
     # Cleanup: cadence back to 60.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('27 cleanup: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
 
     # --- 29. archived broadcast txs show a derived confirmation count
@@ -1458,8 +1376,7 @@ def run():
     # height and the cached tip (one tip fetch for all, zero on a
     # hit); the stored snapshot is never overwritten. Below 6, txs are
     # still re-queried.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('29 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     s, r = req('POST', '/__test__/tip', {'height': STUB_TIP}, base=STUB_BASE_P)
     s, r = req('POST', '/__test__/tip', {'height': STUB_TIP}, base=STUB_BASE_S)
     s, r = req('POST', '/__test__/tip-fail', {'fail': False}, base=STUB_BASE_P)
@@ -1522,8 +1439,7 @@ def run():
     s, r = req('POST', '/__test__/tip-fail', {'fail': False}, base=STUB_BASE_S)
     s, r = req('POST', '/__test__/tip', {'height': STUB_TIP}, base=STUB_BASE_P)
     s, r = req('POST', '/__test__/tip', {'height': STUB_TIP}, base=STUB_BASE_S)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('29 cleanup: settings and cadence restored', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
 
     # --- 30. staged txs go stale on the hourly refresh ---
@@ -1531,8 +1447,7 @@ def run():
     # one history event, a note on its set); an unconfirmed spend
     # changes nothing; an already-stale tx is not re-checked.
     CONFLICT = 'cc' * 32
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('30 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     check('30 setup: caches cleared for a cold cache', clear_caches())
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 0, 113000), 'label': 'Stale staged', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
     check('30 stale: the FINNEY:0 staged tx adds', s == 201, (s, r))
@@ -1591,6 +1506,5 @@ def run():
     check('30 no-recheck: still exactly one stale history event after the second tick',
           t is not None and [e.get('type') for e in t.get('history', [])].count('stale') == 1, (t or {}).get('history'))
     # Cleanup: cadence back to 60.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('30 cleanup: settings and cadence restored', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()

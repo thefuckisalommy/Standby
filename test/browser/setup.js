@@ -1,31 +1,23 @@
 // First-open setup, App login and Start fresh in Chromium (Playwright),
-// against the fresh instance the DOM launcher runs on :3458 (nodes and
+// against the fresh instance run_page.py runs on :3458 (nodes and
 // prices on the local stub, so nothing reaches a real service).
-// Prints PASS/FAIL per check, then FAILURES: N; exits 0 when all pass.
 'use strict';
-const { chromium } = require('playwright');
+const session = require('./session');
 
 const BASE = 'http://127.0.0.1:3458/';
-const failures = [];
-function check(name, cond, detail) {
-  console.log((cond ? 'PASS' : 'FAIL'), '-', 'setup: ' + name, cond ? '' : '| ' + String(detail).slice(0, 200));
-  if (!cond) failures.push(name);
-}
 
 (async () => {
-  const browser = await chromium.launch();
-  const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  const errs = [];
-  p.on('pageerror', (e) => errs.push(e.message));
+  const s = await session('setup: ');
+  const check = s.check;
+  const p = s.watch(await s.browser.newPage({ viewport: { width: 390, height: 844 } }));
   const vis = (sel) => p.isVisible(sel);
   // Settings shows one group at a time: open the one holding a section.
   const openSection = async (name) => { if (await vis('#set-back')) { await p.click('#set-back'); await p.waitForTimeout(100); } await p.locator('.setnav-item').filter({ hasText: name }).first().click(); await p.waitForTimeout(150); };
   try {
     // The download's "Start with this computer" page, before Done: this
     // run is not a download, so its answers are faked in the browser.
-    const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 } });
-    const d = await ctx2.newPage();
-    d.on('pageerror', (e) => errs.push(e.message));
+    const ctx2 = await s.browser.newContext({ viewport: { width: 390, height: 844 } });
+    const d = s.watch(await ctx2.newPage());
     const fake = { available: true, startAtLogin: true, stop: true, error: null };
     const sent = [];
     await d.route('**/api/desktop', (route) => route.fulfill({ json: fake }));
@@ -183,11 +175,8 @@ function check(name, cond, detail) {
     await p.evaluate(() => localStorage.clear()); await p.reload(); await p.waitForTimeout(1000);
     await p.fill('#login-password', 'a brand new password'); await p.click('#btn-login'); await p.waitForTimeout(1200);
     check('the new password logs in', !(await vis('#login-modal .modal')));
-    check('no page errors', errs.length === 0, JSON.stringify(errs));
   } catch (e) {
     check('ran to the end', false, e.message);
   }
-  await browser.close();
-  console.log('FAILURES: ' + failures.length + (failures.length ? '' : ' (none)'));
-  process.exit(failures.length ? 1 : 0);
-})();
+  await s.finish();
+})().catch((e) => { console.log('RUNNER ERROR:', e); process.exit(1); });

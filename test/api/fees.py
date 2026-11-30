@@ -11,8 +11,7 @@ def run():
         _, rp = req('GET', '/__test__/fee-count', base=STUB_BASE_P)
         _, rs = req('GET', '/__test__/fee-count', base=STUB_BASE_S)
         return rp.get('count', -1), rs.get('count', -1)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('24 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     s, r = req('POST', '/__test__/fees', {'economyFee': 5}, base=STUB_BASE_P)
     check('24 setup: primary stub fee set to 5', s == 200, (s, r))
     s, r = req('POST', '/__test__/fees', {'economyFee': 4.5}, base=STUB_BASE_S)
@@ -45,8 +44,7 @@ def run():
               and rule_slice(t).get('feeNote') == 'primary only — secondary not needed', rule_slice(t))
     # Restore: secondary back to the stub, both fees back to
     # 1, cadence back to 60.
-    s, r = req('PUT', '/api/settings', {'secondaryApiUrl': STUB_BASE_S, 'checkCadenceSeconds': 60})
-    check('24 cleanup: secondary and cadence restored', s == 200, (s, r))
+    setting({'secondaryApiUrl': STUB_BASE_S, 'checkCadenceSeconds': 60})
     s, r = req('POST', '/__test__/fees', {'economyFee': 1}, base=STUB_BASE_P)
     s, r = req('POST', '/__test__/fees', {'economyFee': 1}, base=STUB_BASE_S)
     check('24 cleanup: stubs restored to fee 1', s == 200, (s, r))

@@ -1,6 +1,6 @@
 // The state-error screen (#state-error-card) and its restore and
 // start-fresh flows, on the error-phase instance: its state is broken and
-// the app restarted through error_screen.node.js. dom_launcher099.py boots
+// the app restarted through error_screen.node.js. run_page.py boots
 // it and seeds one tx.
 'use strict';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

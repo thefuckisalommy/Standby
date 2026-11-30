@@ -246,6 +246,10 @@ async function acceptSharedCoins() {
     await waitForRender();
   }
 }
+// Save the Add/Edit pop-up as a user does: Save, then past the
+// shared-coins question if it comes up.
+async function settleSave() { await waitForRender(); await acceptSharedCoins(); }
+async function saveSet() { els['btn-set-save'].click(); await settleSave(); }
 // The set routes. setOf(txId) is the id of the set a transaction is in.
 async function setOf(txId) {
   const st = await (await fetch('/api/state')).json();

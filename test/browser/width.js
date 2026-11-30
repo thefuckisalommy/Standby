@@ -1,23 +1,17 @@
-// Width check: Chromium (Playwright) at 390px against the app the DOM
-// launcher runs on :3478. Forms, notes, Settings cards and help buttons
+// Width check: Chromium (Playwright) as a 390px phone against the app
+// run_page.py runs on :3478. Forms, notes, Settings cards and help buttons
 // must fit; readiness rows stay one line; exchange and node pills
 // share a right edge; on a phone the tabs are a bar along the bottom.
-// Exits 0 when every check passes; prints PASS/FAIL per check, then
-// FAILURES: N.
 'use strict';
-const { chromium, devices } = require('playwright');
+const session = require('./session');
 
 const BASE = 'http://127.0.0.1:3478';
-const failures = [];
-function check(name, cond, detail) {
-  console.log((cond ? 'PASS' : 'FAIL'), '-', name, cond ? '' : '| ' + String(detail).slice(0, 200));
-  if (!cond) failures.push(name);
-}
 
 (async () => {
-  const browser = await chromium.launch();
-  const ctx = await browser.newContext({ ...devices['Pixel 7'], viewport: { width: 390, height: 844 } });
-  const page = await ctx.newPage();
+  const s = await session();
+  const check = s.check;
+  const ctx = await s.browser.newContext({ ...s.devices['Pixel 7'], viewport: { width: 390, height: 844 } });
+  const page = s.watch(await ctx.newPage());
   await page.goto(BASE, { waitUntil: 'networkidle' });
   // The cards live on the Bitcoin tab, which is hidden until it is
   // the active tab — switch first, then wait for a card to be visible.
@@ -595,8 +589,5 @@ function check(name, cond, detail) {
   const feePills = await page.evaluate(() => document.querySelectorAll('.readiness-tx-member .pill.fee-pill').length);
   check('width dashboard: a fee-verdict pill is still present on a readiness line', feePills >= 1, 'fee pills=' + feePills);
 
-  await browser.close();
-  console.log();
-  console.log('FAILURES: ' + failures.length + (failures.length ? ' ' + JSON.stringify(failures) : ' (none)'));
-  process.exit(failures.length ? 1 : 0);
-})().catch((e) => { console.error(e); process.exit(1); });
+  await s.finish();
+})().catch((e) => { console.log('RUNNER ERROR:', e); process.exit(1); });

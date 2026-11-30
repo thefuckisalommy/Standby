@@ -1,21 +1,22 @@
-// Runs page checks in real Chromium. The checks live in this folder and
-// run in a test page on the app's own origin; the app itself loads in a
+// Runs the in-page checks (test/page/) in real Chromium. They run in a
+// test page on the app's own origin; the app itself loads in a
 // same-origin frame, so a check can reload it (a real page load) and keep
 // going. Timers in the app frame are captured, not scheduled, so checks
 // fire the 1-second tick by hand.
-//   node test/page/run.js <base url> <data dir> <check file>...
-// Prints PASS/FAIL per check and FAILURES: N; exits 1 on any failure.
+//   node test/browser/checks.js <base url> <data dir> <check file>...
+// Prints PASS/FAIL per check and FAILURES: N (see session.js for the time
+// limit and page errors).
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
+const session = require('./session');
 
 const [BASE, DATA_DIR, ...FILES] = process.argv.slice(2);
 if (!BASE || !DATA_DIR || !FILES.length) {
-  console.error('usage: node test/page/run.js <base url> <data dir> <check file>...');
+  console.error('usage: node test/browser/checks.js <base url> <data dir> <check file>...');
   process.exit(2);
 }
-const HERE = __dirname;
+const PAGE_DIR = path.join(__dirname, '..', 'page');
 const STATE = path.join(DATA_DIR, 'state.json');
 const APP_VERSION = require('../../standby/package.json').version;
 
@@ -46,13 +47,13 @@ function appFrameSetup() {
 }
 
 (async () => {
-  const browser = await chromium.launch();
-  const context = await browser.newContext({
+  const s = await session();
+  const context = await s.browser.newContext({
     viewport: { width: 1280, height: 900 },
     locale: 'en-US',
     timezoneId: process.env.TZ || undefined,
   });
-  const page = await context.newPage();
+  const page = s.watch(await context.newPage());
   await page.addInitScript(appFrameSetup);
   // The test page and the check files, served on the app's origin.
   const scripts = ['harness.js', ...FILES.map((f) => path.basename(f))];
@@ -69,7 +70,7 @@ function appFrameSetup() {
       });
     }
     if (!scripts.includes(name)) return route.fulfill({ status: 404, body: '' });
-    return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(HERE, name), 'utf8') });
+    return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(PAGE_DIR, name), 'utf8') });
   });
   // What the page cannot do itself: the data file, and calls to the stubs
   // (another origin).
@@ -89,13 +90,11 @@ function appFrameSetup() {
   }
   let result = null;
   const finished = new Promise((resolve) => page.exposeFunction('checksDone', (r) => { result = r; resolve(); }));
+  // The checks print their own PASS/FAIL lines; failures come back with
+  // the result.
   page.on('console', (m) => console.log(m.text()));
-  page.on('pageerror', (e) => console.log('PAGE ERROR:', e.message));
   await page.goto(BASE + '/__checks/');
   await finished;
-  await browser.close();
-  if (result.error) console.log('CHECK SCRIPT ERROR:', result.error);
-  console.log();
-  console.log('FAILURES: ' + result.failures.length + (result.failures.length ? ' ' + JSON.stringify(result.failures) : ' (none)'));
-  process.exit(result.failures.length || result.error ? 1 : 0);
-})().catch((e) => { console.error('RUNNER ERROR:', e); process.exit(1); });
+  s.failed(result.failures);
+  await s.finish(result.error ? 'CHECK SCRIPT ERROR: ' + result.error : null);
+})().catch((e) => { console.log('RUNNER ERROR:', e); process.exit(1); });

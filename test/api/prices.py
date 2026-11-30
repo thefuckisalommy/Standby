@@ -787,8 +787,7 @@ def run():
     check('20 cadence 10s: the full tick broadcast it within ~15s',
           state_tx(cad10) is not None and state_tx(cad10).get('broadcasted') is not None,
           state_tx(cad10))
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('20 cadence set to 3600s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     # A different value (100001) so the hex is not a duplicate.
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(SECOND, 0, 100001), 'label': 'Cadence 3600s', 'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
     check('20 cadence 3600s: seeding an identical firing price tx (201)', s == 201, (s, r))
@@ -802,8 +801,7 @@ def run():
     check('20 cadence 3600s: no full-tick evaluation fired in the next ~12s (still unbroadcast)',
           state_tx(cad3600) is not None and state_tx(cad3600).get('broadcasted') is None,
           state_tx(cad3600))
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('20 cadence restored to 60s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
     # (f) Fee multipliers, on lib/bitcoin/ directly, peak 2.0: 4.0
     # sat/vB is Low at 2x/1x and Medium at 3x/1.5x; 2.5 is Medium,
@@ -895,8 +893,7 @@ def run():
           st['settings'])
     # Cleanup: default settings, $98,200 everywhere, no txs, fresh
     # clock.
-    s, r = req('PUT', '/api/settings', {'priceAgreementPct': 5, 'checkCadenceSeconds': 60, 'feeLowMultiplier': 2, 'feeMediumMultiplier': 1})
-    check('20 cleanup: settings restored to the defaults', s == 200, (s, r))
+    setting({'priceAgreementPct': 5, 'checkCadenceSeconds': 60, 'feeLowMultiplier': 2, 'feeMediumMultiplier': 1})
     set_price(98200)
     delete_all_txs()
     set_clock(0, 0)

@@ -35,11 +35,11 @@ const topNames = (f) => [...fs.readFileSync(path.join(PAGE_DIR, f), 'utf8').matc
 const pageGlobals = (own) => Object.fromEntries(pageFiles.filter((f) => f !== own).flatMap(topNames).map((n) => [n, 'writable']));
 const pageRules = { ...rules, 'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none', vars: 'local' }] };
 
-// The page checks (test/page/, not run.js or the *.node.js hooks) run in
+// The page checks (test/page/, not the *.node.js hooks) run in
 // the browser and share one scope: the harness, lib.js, the feature files
 // and the functions run.js exposes.
 const CHECK_DIR = path.join(__dirname, 'test', 'page');
-const checkFiles = fs.existsSync(CHECK_DIR) ? fs.readdirSync(CHECK_DIR).filter((f) => f.endsWith('.js') && f !== 'run.js' && !f.endsWith('.node.js')) : [];
+const checkFiles = fs.existsSync(CHECK_DIR) ? fs.readdirSync(CHECK_DIR).filter((f) => f.endsWith('.js') && !f.endsWith('.node.js')) : [];
 const checkTop = (f) => [...fs.readFileSync(path.join(CHECK_DIR, f), 'utf8').matchAll(/^(?:async )?(?:function|const|let|var) ([A-Za-z_$][\w$]*)/gm)].map((m) => m[1])
   .concat([...fs.readFileSync(path.join(CHECK_DIR, f), 'utf8').matchAll(/^let ([\w$, ]+);/gm)].flatMap((m) => m[1].split(/, */)));
 const exposed = ['readStateText', 'writeStateText', 'unlinkHeartbeat', 'nodeFetch', 'checksDone', 'APP_VERSION',

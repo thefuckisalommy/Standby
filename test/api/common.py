@@ -340,6 +340,20 @@ def wait_last_eval(tx_id, before, deadline=12, interval=0.5, i=0):
 
 # Sets are what the API changes: a transaction's arm, trigger, label,
 # route and membership are its set's; only its notes are its own.
+def broadcast_counts():
+    """Broadcast attempts the primary and secondary stubs have seen."""
+    return tuple(req('GET', '/__test__/broadcast-count', base=b)[1].get('count') for b in (STUB_BASE_P, STUB_BASE_S))
+
+
+def setting(values, base=None):
+    """Save settings a section needs: a fixture step, not a check. Only a
+    refused save is reported (as a failure naming the values)."""
+    s, r = req('PUT', '/api/settings', values, base=base)
+    if s != 200:
+        check('setting %s saves' % values, False, (s, r))
+    return s == 200
+
+
 def set_of(tx_id, base=None):
     return v.set_of(base or BASE, tx_id)
 
@@ -475,6 +489,19 @@ def restart(before_start=None):
                 pass
             time.sleep(0.25)
     return ok
+
+def restart_after_gap(days=10, **checkin):
+    """Restart the app as if it had been offline for `days` days
+    (lastOnlineAt backdated), so its startup decides on a grace exactly as
+    after a real outage. checkin: other check-in fields to set on disk too
+    (e.g. lastCheckinAt=iso_ago(days=40))."""
+    def seed():
+        stj = load_state_file()
+        stj['checkin']['lastOnlineAt'] = iso_ago(days=days)
+        stj['checkin'].update(checkin)
+        save_state_file(stj)
+    return restart(seed)
+
 
 def clear_caches():
     """Cold caches without a restart (price, fee, tip, current fees,

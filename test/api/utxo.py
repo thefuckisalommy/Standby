@@ -243,8 +243,7 @@ def run():
     check('13e restart before the full-tick eval (fresh tick clock)', restart())
     # Cadence 10 s for this section only, so the full tick fires
     # quickly (60 s is covered in §20). Restored after.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 10})
-    check('13e cadence set to 10 s for this section', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 10})
     set_clock(0)
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 130201), 'label': 'U13e full tick utxo',
                                             'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 1}},
@@ -276,8 +275,7 @@ def run():
           res.get(txc13e, {}).get('action') == 'skipped' and res.get(txu13e, {}).get('action') == 'skipped', res)
     # (Optimization O4) Restore the 60 s cadence before the
     # next section.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('13e cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     # Clear the outspend override so the suite ends clean.
     s, pr = set_outspend(FINNEY, 0, None)
     check('13e outspend override cleared',

@@ -66,7 +66,7 @@ section('status', async () => {
     tlRb ? tlRb.status + ' / ' + tlRb.statusCls : 'no block');
 
   // --- 13. a very long label ---
-  // This proves the row renders (labels are capped at 80 chars); width_check099.js proves it stays one
+  // This proves the row renders (labels are capped at 80 chars); test/browser/width.js proves it stays one
   // line at 390px.
   const LONG_LABEL = 'A very long transaction label that must be truncated with an ellipsis on the readiness row, never wrapping the status pill';
   const STORED_LABEL = LONG_LABEL.slice(0, 80);

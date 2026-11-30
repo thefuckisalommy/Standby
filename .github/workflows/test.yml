@@ -1,12 +1,12 @@
 # Standby test suites.
 #
-# Runs the 099 generation under test/:
-#   - API suite:        python3 test/verify099.py            (~11 min; CI runs
-#     one job per group with --only, about 1-2 min each)
-#   - DOM suite:        python3 test/dom_launcher099.py      (~4 min, TZ set)
-#     (boots the app + stubs, runs the page checks in test/page/ in
-#     Chromium, the 390px width check, the error-screen checks and the
-#     first-open setup check setup_check099.js)
+# Runs the suites under test/:
+#   - API suite:   python3 test/run_api.py   (~9 min; CI runs one job per
+#     group with --only, about 1-2 min each)
+#   - Page suite:  python3 test/run_page.py  (~4 min, TZ set): boots the
+#     app + stubs, then in Chromium the page checks (test/page/), the
+#     390px phone width check, the error-screen checks and the
+#     first-open setup check (drivers in test/browser/)
 #   Each of the two runs twice, in a matrix: the default profile
 #   (code defaults, loopback bind) and STANDBY_TEST_PROFILE=umbrel
 #   (STANDBY_BIND=0.0.0.0 and STANDBY_ALLOWED_HOSTS, as on Umbrel).
@@ -24,10 +24,10 @@
 # Runner needs:
 #   - ubuntu-latest, Node 26 (the version the image ships and
 #     package.json's engines field requires), Python 3.11+
-#   - playwright + chromium: `npm install --prefix test playwright`
-#     installs the driver into test/node_modules (no package.json is
-#     committed); `npx playwright install chromium` fetches the
-#     browser into Playwright's default cache. The launcher only
+#   - playwright + chromium: `npm install --prefix test playwright@1.63.0`
+#     installs the pinned driver into test/node_modules (no package.json
+#     is committed); `test/node_modules/.bin/playwright install chromium`
+#     fetches the matching browser into Playwright's default cache. The launcher only
 #     sets PLAYWRIGHT_BROWSERS_PATH when the variable is already
 #     set or a local screenshots/browsers copy exists, so CI just
 #     leaves it unset.
@@ -39,7 +39,7 @@
 #   - Timeouts: the suites take ~4-6 minutes each; the job gives
 #     each 15 minutes so a slow runner does not flake the run.
 #   - Ports: API 3438/3439 + stubs 18235/18236 (the groups take turns on
-#     them, so run them one after another: test/run_all.sh); DOM 3478/3479
+#     them, so run them one after another: test/run_all.sh); page suite 3478/3479
 #     + stubs 18275/18276, an error phase on 3468/3469 + stubs
 #     18265/18266 and a setup phase on 3458 + stub 18255.
 #
@@ -96,7 +96,7 @@ jobs:
       matrix:
         profile: [default, umbrel]
         # One job per group (test/api/<group>.py), so they run in parallel.
-        group: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo, safety]
+        group: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo, grace, safety]
     env:
       STANDBY_TEST_PROFILE: ${{ matrix.profile }}
     steps:
@@ -108,7 +108,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Run API suite (${{ matrix.group }})
-        run: python3 test/verify099.py --only ${{ matrix.group }}
+        run: python3 test/run_api.py --only ${{ matrix.group }}
 
   # The single-script bundles (tools/bundle.js) that the standalone builds
   # embed: the API suite runs against a copy of the app
@@ -132,7 +132,7 @@ jobs:
       - name: Build the bundled copy
         run: bash test/make_bundled_app.sh
       - name: API suite against the bundles
-        run: STANDBY_TEST_APP_DIR="$PWD/standby-bundled" python3 test/verify099.py
+        run: STANDBY_TEST_APP_DIR="$PWD/standby-bundled" python3 test/run_api.py
       - name: The bundles run without lib/
         run: bash test/bundle_nolib_check.sh
 
@@ -144,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo, safety]
+        suite: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo, grace, safety]
     defaults:
       run:
         shell: bash
@@ -157,7 +157,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Run ${{ matrix.suite }} on Windows
-        run: python test/verify099.py --only ${{ matrix.suite }}
+        run: python test/run_api.py --only ${{ matrix.suite }}
       - name: The page's copies of server rules agree with the server
         if: matrix.suite == 'core'
         run: node test/mirror_check.js
@@ -174,7 +174,7 @@ jobs:
         profile: [default, umbrel]
     env:
       STANDBY_TEST_PROFILE: ${{ matrix.profile }}
-      # A fixed UTC-5 offset (no DST, no place name): the DOM suite's
+      # A fixed UTC-5 offset (no DST, no place name): the page suite's
       # expected date strings are written for it.
       TZ: Etc/GMT+5
     steps:
@@ -186,11 +186,11 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install Playwright driver (test/node_modules, no package.json committed)
-        run: npm install --prefix test --no-save playwright
-      - name: Install Chromium for Playwright
-        run: npx playwright install chromium
-      - name: Run DOM suite (DOM checks + width check + error-screen script)
-        run: python3 test/dom_launcher099.py
+        run: npm install --prefix test --no-save playwright@1.63.0
+      - name: Install Chromium for that Playwright
+        run: test/node_modules/.bin/playwright install chromium
+      - name: Run the page suite (page checks, width, error screen, setup)
+        run: python3 test/run_page.py
 
   # The real image and both install paths, end to end — see
   # test/smoke_compose.sh. Also lints the shell scripts.

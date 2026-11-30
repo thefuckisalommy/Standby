@@ -6,19 +6,13 @@ nothing. Each case covers every trigger type."""
 from api.common import *  # noqa: F401,F403 (the suite's helpers and constants)
 
 
-def sends():
-    """Broadcast attempts the primary and secondary stubs have seen."""
-    return tuple(req('GET', '/__test__/broadcast-count', base=b)[1].get('count') for b in (STUB_BASE_P, STUB_BASE_S))
-
-
 def check_no_sends(name, before):
-    now = sends()
+    now = broadcast_counts()
     check(name, now == before, 'before=%s after=%s' % (before, now))
 
 
 def run():
-    s, r = req('PUT', '/api/settings', {'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S})
-    check('S setup: nodes point at the stubs', s == 200, (s, r))
+    setting({'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S})
     s, r = set_outspend(FINNEY, 0, STUB_TIP - 1)
     check('S setup: FINNEY:0 spent with 2 confirmations', s == 200, (s, r))
     # One met rule per type; check-in is met once its clock is 40 days old.
@@ -41,7 +35,7 @@ def run():
     ]
 
     # --- S1. disarmed: a met rule of every type sends nothing ---------
-    base = sends()
+    base = broadcast_counts()
     ids = {}
     for i, (name, trig) in enumerate(met):
         s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 120000 + i * 2), 'label': 'S disarmed ' + name,
@@ -70,12 +64,7 @@ def run():
         delete_set(set_of(tid))
 
     # --- S3. a grace holds every met type; resume sends each once -----
-    def grace_on():
-        stj = load_state_file()
-        stj['checkin']['lastOnlineAt'] = iso_ago(days=10)
-        stj['grace'] = {'offlineDays': 10, 'startedAt': iso_ago(hours=1), 'durationDays': 7, 'resumedAt': None}
-        save_state_file(stj)
-    check('S3 app restarted with an active grace', restart(grace_on))
+    check('S3 app restarted after a 10-day gap (a grace starts)', restart_after_gap(10))
     s, st = req('GET', '/api/state')
     check('S3 the grace is active', (st.get('grace') or {}).get('active') is True, st.get('grace'))
     for name, _ in met:
@@ -100,12 +89,12 @@ def run():
     s, r, res = release_results()
     for name, _ in met:
         check('S3 the %s tx broadcasts once resumed' % name, res.get(ids[name], {}).get('action') == 'broadcast', res.get(ids[name]))
-    now = sends()
+    now = broadcast_counts()
     check('S3 the primary took exactly one send per transaction, the secondary none',
           now == (base[0] + len(met), base[1]), 'before=%s after=%s' % (base, now))
 
     # --- S4. sent once, never again -----------------------------------
-    sent = sends()
+    sent = broadcast_counts()
     for _ in range(2):
         s, r, res = release_results()
     check('S4 later release checks do not broadcast them again',
@@ -118,7 +107,7 @@ def run():
     delete_all_txs()
 
     # --- S5. dry runs, previews and blocked adds send nothing ---------
-    sent = sends()
+    sent = broadcast_counts()
     for i, (name, trig) in enumerate(met[1:]):
         hexs = craft(1, 120200 + i * 2)
         s, r = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': hexs})

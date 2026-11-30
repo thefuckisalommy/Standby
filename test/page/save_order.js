@@ -20,9 +20,7 @@ section('save order', async () => {
   els['btn-set-add-tx'].click();
   addHex(0).value = craftHex(1, 460001);
   addHex(1).value = craftHex(2, 460002);
-  els['btn-set-save'].click();
-  await waitForRender();
-  await acceptSharedCoins();
+  await saveSet();
   check('save order: Add with two creates the set unarmed, adds the second, then arms it',
     JSON.stringify(steps29()) === JSON.stringify(['POST /api/bitcoin/txs', 'POST /api/bitcoin/txs', 'PUT /api/bitcoin/sets/:id'])
     && log29[0].body.enabled === false && log29[2].body.enabled === true && !!log29[2].body.trigger, JSON.stringify(log29));
@@ -36,9 +34,7 @@ section('save order', async () => {
   els['set-enabled'].checked = false;
   els['btn-set-add-tx'].click();
   addHex(0).value = craftHex(3, 460003);
-  els['btn-set-save'].click();
-  await waitForRender();
-  await acceptSharedCoins();
+  await saveSet();
   check('save order: Edit saves the set (disarmed) before the new transaction joins',
     JSON.stringify(steps29()) === JSON.stringify(['PUT /api/bitcoin/sets/:id', 'POST /api/bitcoin/txs'])
     && log29[0].body.enabled === false, JSON.stringify(log29));
@@ -61,9 +57,7 @@ section('save order', async () => {
   // the popup and says what was stored.
   addHex(1).value = craftHex(5, 460014);
   failHex29 = addHex(1).value;
-  els['btn-set-save'].click();
-  await waitForRender();
-  await acceptSharedCoins();
+  await saveSet();
   failHex29 = null;
   check('partial save: the popup closes', !els['set-modal'].classList.contains('open'), '');
   check('partial save: the list message says 1 of 2 was added and to use Edit for the rest',
@@ -78,9 +72,7 @@ section('save order', async () => {
   els['btn-btc-add-open'].click();
   doc().getElementById('set-label').value = 'Dom Replace Set';
   addHex(0).value = craftHex(7, 460007);
-  els['btn-set-save'].click();
-  await waitForRender();
-  await acceptSharedCoins();
+  await saveSet();
   const st29r = await (await fetch('/api/state')).json();
   const set29r = (st29r.bitcoin.sets || []).find((x) => x.label === 'Dom Replace Set');
   const old29r = set29r ? set29r.txIds[0] : null;
@@ -97,8 +89,7 @@ section('save order', async () => {
   check('replace: deleting the only transaction asks first',
     els['confirm-modal'].classList.contains('open') && els['confirm-title'].textContent === 'Delete a transaction?', els['confirm-title'].textContent);
   els['confirm-proceed'].click();
-  await waitForRender();
-  await acceptSharedCoins();
+  await settleSave();
   check('replace: saved unarmed, the new one joins, then the old one goes and it is armed last',
     JSON.stringify(steps29()) === JSON.stringify(['PUT /api/bitcoin/sets/:id', 'POST /api/bitcoin/txs', 'PUT /api/bitcoin/sets/:id'])
     && log29[0].body.enabled === false && !('txIds' in log29[0].body)
@@ -152,16 +143,12 @@ section('save order', async () => {
     els['btn-btc-add-open'].click();
     addHex(0).value = craftHex(5, 460005);
     els['set-enabled'].checked = false;
-    els['btn-set-save'].click();
-    await waitForRender();
-    await acceptSharedCoins();
+    await saveSet();
     check('check-in confirm: none when adding unarmed', !els['confirm-modal'].classList.contains('open'),
       els['confirm-title'] && els['confirm-title'].textContent);
     els['btn-btc-add-open'].click();
     addHex(0).value = craftHex(6, 460006);
-    els['btn-set-save'].click();
-    await waitForRender();
-    await acceptSharedCoins();
+    await saveSet();
     check('check-in confirm: asked when adding armed', els['confirm-modal'].classList.contains('open')
       && els['confirm-title'].textContent === 'Reset your check-in?', els['confirm-title'] && els['confirm-title'].textContent);
     check('check-in confirm: no "armed by default" wording', elText(els['confirm-modal']).indexOf('armed by default') === -1, elText(els['confirm-modal']));

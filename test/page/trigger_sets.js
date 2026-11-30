@@ -258,9 +258,7 @@ section('trigger sets', async () => {
   const entry228c = els['set-new-txs-list'].kids[1];
   entryField28c(entry228c, 'set-new-tx-notes').value = 'M2 note';
   entryField28c(entry228c, 'set-new-tx-hex').value = craftHex(2, 450002);
-  els['btn-set-save'].click();
-  await waitForRender();
-  await acceptSharedCoins();
+  await saveSet();
   check('add trigger set: the popup closes on save',
     els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
   check('add trigger set: the confirmation names the new set and both transactions',
@@ -398,9 +396,7 @@ section('trigger sets', async () => {
   entryField28c(entry28d, 'set-new-tx-hex').fire('input');
   check('one construct: once a second transaction exists, the first can be deleted',
     !!memberRemove28d(memberBox28d(0)) && memberRemove28d(memberBox28d(0)).disabled === false, '');
-  els['btn-set-save'].click();
-  await waitForRender();
-  await acceptSharedCoins();
+  await saveSet();
   check('one construct: the popup closes on save',
     els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
   check('one construct: the confirmation says one transaction was added',
@@ -443,8 +439,7 @@ section('trigger sets', async () => {
     && els['confirm-title'] && els['confirm-title'].textContent === 'Delete a transaction?',
     els['confirm-title'] && els['confirm-title'].textContent);
   els['confirm-proceed'].click();
-  await waitForRender();
-  await acceptSharedCoins();
+  await settleSave();
   check('one construct: the popup closes after the confirmed save',
     els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
   check('one construct: the confirmation names the deleted transaction',

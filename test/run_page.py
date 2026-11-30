@@ -145,8 +145,8 @@ try:
         _local_browsers = os.path.join(GOAL, 'screenshots', 'browsers')
         if os.path.isdir(_local_browsers):
             _pw_env['PLAYWRIGHT_BROWSERS_PATH'] = _local_browsers
-    rc = subprocess.run(['node', TESTDIR + '/page/run.js', BASE, DATA] + PAGE_CHECKS, env=_pw_env).returncode
-    wrc = subprocess.run(['node', TESTDIR + '/width_check099.js'],
+    rc = subprocess.run(['node', TESTDIR + '/browser/checks.js', BASE, DATA] + PAGE_CHECKS, env=_pw_env).returncode
+    wrc = subprocess.run(['node', TESTDIR + '/browser/width.js'],
                          env=_pw_env).returncode
     rc = rc or wrc
     # Error-screen phase: its own instance on ports 3468/3469 (stubs
@@ -188,7 +188,7 @@ try:
             'ERR_STUB_P': '18265',
             'ERR_STUB_S': '18266',
         })
-        erc = subprocess.run(['node', TESTDIR + '/page/run.js', 'http://127.0.0.1:3468', err_data,
+        erc = subprocess.run(['node', TESTDIR + '/browser/checks.js', 'http://127.0.0.1:3468', err_data,
                               os.path.join(TESTDIR, 'page', 'error_screen.js')], env=err_env).returncode
         rc = rc or erc
     finally:
@@ -201,7 +201,7 @@ try:
             print('ERROR PHASE STILL LISTENING:', err_open)
             rc = 1
         else:
-            print('all 099 error-phase ports closed (3468, 3469, 18265, 18266)')
+            print('all error-phase ports closed (3468, 3469, 18265, 18266)')
     # Setup phase: a fresh install (first-open setup, App login, Start
     # fresh) on its own instance, port 3458 with a stub on 18255. The
     # nodes are pointed at the stub first, so setup opens on "Choose own
@@ -223,7 +223,7 @@ try:
         s, r = v.req('PUT', '/api/settings', {'primaryApiUrl': 'http://127.0.0.1:18255', 'secondaryEnabled': False},
                      base='http://127.0.0.1:3458')
         assert s == 200, r
-        src = subprocess.run(['node', TESTDIR + '/setup_check099.js'], env=_pw_env).returncode
+        src = subprocess.run(['node', TESTDIR + '/browser/setup.js'], env=_pw_env).returncode
         rc = rc or src
     finally:
         for p in (sapp, s1):
@@ -233,7 +233,7 @@ try:
             print('SETUP PHASE STILL LISTENING:', setup_open)
             rc = 1
         else:
-            print('all 099 setup-phase ports closed (3458, 18255)')
+            print('all setup-phase ports closed (3458, 18255)')
 finally:
     for p in (app, recv, p1, p2):
         v.stop(p)
@@ -243,5 +243,5 @@ finally:
         print('STILL LISTENING after stop:', open_ports)
         rc = 1
     else:
-        print('all 099 ports closed (3478, 3479, 18275, 18276)')
+        print('all page-suite ports closed (3478, 3479, 18275, 18276)')
 sys.exit(rc)
