@@ -468,6 +468,22 @@ function fillMemberLeft(el, tx, index) {
   link.textContent = shortTxid16(tx.txid);
   link.txRef = tx;
 }
+// A transaction line's fee-risk pill, before its amount; none when the
+// verdict is unknown. Added, updated or removed in place.
+function syncMemberFeePill(entry, tx) {
+  var fv = txFeeVerdict(tx);
+  if (!fv) {
+    if (entry.feePill && entry.feePill.parentNode) entry.feePill.parentNode.removeChild(entry.feePill);
+    entry.feePill = null;
+    return;
+  }
+  if (!entry.feePill) {
+    entry.feePill = document.createElement('span');
+    entry.item.insertBefore(entry.feePill, entry.amt);
+  }
+  entry.feePill.className = 'pill fee-pill ' + feeVerdictCls(fv);
+  entry.feePill.textContent = feePillText(fv);
+}
 function readinessMemberParts(tx, index) {
   var short = (tx.txid || '').slice(0, 16);
   var left = 'Tx ' + index + (short ? ' \u2014 ' + short + '\u2026' : '');
@@ -508,21 +524,13 @@ function barLabel(b) {
 function readinessEntries() {
   var entries = [];
   var seenSets = {};
-  // A set of one reads as its transaction (it carries the set's arm and
-  // trigger); a set of several gets one row with its members under it.
+  // One row per set, whatever its size, with its transactions under it.
   (S.bitcoin.txs || []).forEach(function (t) {
     var set = setOfTxId(t.id);
-    if (set && (set.txIds || []).length > 1) {
-      if (seenSets[set.id]) return;
-      seenSets[set.id] = true;
-      var live = setMembersOf(set).some(function (m) { var ms = txStatus(m); return !ms.settled && !ms.pending; });
-      if (!live) return;
-      entries.push({ kind: 'set', set: set });
-      return;
-    }
-    var st = txStatus(t);
-    if (st.settled || st.pending) return;
-    entries.push({ kind: 'tx', tx: t });
+    if (!set || seenSets[set.id]) return;
+    seenSets[set.id] = true;
+    var live = setMembersOf(set).some(function (m) { var ms = txStatus(m); return !ms.settled && !ms.pending; });
+    if (live) entries.push({ kind: 'set', set: set });
   });
   return entries;
 }
@@ -597,73 +605,50 @@ function renderDashboard(status) {
   readinessEls = {};
   if (entries.length) {
     entries.forEach(function (e) {
-      // One block per armed rule: label and pills, then the condition
-      // ("Fires when ...").
+      // One block per set: its name and pill, the condition ("Fires when
+      // ..."), then a line per live transaction with its fee risk and
+      // amount.
+      var set = e.set;
+      var members = setMembersOf(set);
       var item = document.createElement('div');
-      var holder = e.kind === 'set' ? e.set : e.tx;
-      item.className = 'readiness-tx' + (holder.enabled === false ? ' off' : ' armed');
+      item.className = 'readiness-tx' + (set.enabled === false ? ' off' : ' armed');
+      item.dataset.setId = set.id;
       var row = document.createElement('div');
       row.className = 'readiness-tx-row';
       var label = document.createElement('b');
+      label.textContent = set.label || (members.length === 1 ? txDisplayName(members[0]) : 'Untitled set');
       var pill = document.createElement('span');
-      var fpill = null;
-      var key;
-      if (e.kind === 'set') {
-        key = 'set:' + e.set.id;
-        item.dataset.setId = e.set.id;
-        label.textContent = e.set.label || 'Untitled set';
-        var sst = setStatus(e.set);
-        pill.className = 'pill ' + sst.cls;
-        pill.textContent = setPillText(e.set, sst);
-      } else {
-        key = e.tx.id;
-        item.dataset.txId = e.tx.id;
-        // A label-less tx is named by its short txid, which opens the full one.
-        if (!e.tx.label && e.tx.txid) label.appendChild(txidLink(e.tx));
-        else label.textContent = txDisplayName(e.tx);
-        var st = txStatus(e.tx);
-        pill.className = 'pill ' + st.cls;
-        pill.textContent = txPillText(e.tx, st);
-        var fv = txFeeVerdict(e.tx);
-        if (fv) {
-          fpill = document.createElement('span');
-          fpill.className = 'pill fee-pill ' + feeVerdictCls(fv);
-          fpill.textContent = feePillText(fv);
-        }
-      }
+      var sst = setStatus(set);
+      pill.className = 'pill ' + sst.cls;
+      pill.textContent = setPillText(set, sst);
       row.appendChild(label);
       row.appendChild(pill);
-      if (fpill) row.appendChild(fpill);
       item.appendChild(row);
       var stateLine = document.createElement('div');
-      stateLine.className = 'readiness-tx-state ' + triggerTypeClass(holder);
-      // The state line is the card's condition text (one row per rule);
-      // current values live on the card and in the status sections.
-      stateLine.textContent = triggerSetCondition(e.kind === 'set' ? e.set : e.tx);
+      stateLine.className = 'readiness-tx-state ' + triggerTypeClass(set);
+      stateLine.textContent = triggerSetCondition(set);
       item.appendChild(stateLine);
-      if (e.kind === 'set') {
-        setMembersOf(e.set).forEach(function (m, i) {
-          var mst = txStatus(m);
-          if (mst.settled || mst.pending) return;
-          var parts = readinessMemberParts(m, i + 1);
-          var mrow = document.createElement('div');
-          mrow.className = 'readiness-tx-member';
-          mrow.dataset.txId = m.id;
-          var mleft = document.createElement('span');
-          mleft.className = 'readiness-tx-member-label';
-          fillMemberLeft(mleft, m, i + 1);
-          var mamt = document.createElement('span');
-          mamt.className = 'readiness-tx-member-amt';
-          mamt.textContent = parts.amt;
-          mrow.appendChild(mleft);
-          mrow.appendChild(mamt);
-          item.appendChild(mrow);
-          readinessEls[m.id] = { item: mrow, left: mleft, amt: mamt };
-        });
-      }
+      members.forEach(function (m, i) {
+        var mst = txStatus(m);
+        if (mst.settled || mst.pending) return;
+        var mrow = document.createElement('div');
+        mrow.className = 'readiness-tx-member';
+        mrow.dataset.txId = m.id;
+        var mleft = document.createElement('span');
+        mleft.className = 'readiness-tx-member-label';
+        fillMemberLeft(mleft, m, i + 1);
+        var mamt = document.createElement('span');
+        mamt.className = 'readiness-tx-member-amt';
+        mamt.textContent = readinessMemberParts(m, i + 1).amt;
+        mrow.appendChild(mleft);
+        mrow.appendChild(mamt);
+        item.appendChild(mrow);
+        readinessEls[m.id] = { item: mrow, left: mleft, amt: mamt, feePill: null };
+        syncMemberFeePill(readinessEls[m.id], m);
+      });
       txsEl.appendChild(item);
-      // The live tick patches this row's pills in place.
-      readinessEls[key] = { item: item, row: row, pill: pill, feePill: fpill };
+      // The live tick patches this row's pill and lines in place.
+      readinessEls['set:' + set.id] = { item: item, row: row, pill: pill };
     });
   } else {
     txsEl.textContent = (S.bitcoin.txs || []).length

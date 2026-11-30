@@ -165,13 +165,17 @@ function readinessBlocks() {
     .map((b) => {
       const row = b.children[0] || { children: [] };
       const state = b.children[1];
+      // The fee pill is on the first transaction line.
+      const line1 = (b.children || []).find((c) => (c.className || '').split(' ').includes('readiness-tx-member')) || { children: [] };
+      const fee = (line1.children || []).find((k) => (k.className || '').split(' ').includes('fee-pill'));
       return {
-        // A row is label, status pill and optional fee pill; the state
-        // line is the condition text.
+        // A row is label and status pill; the state line is the condition
+        // text; each transaction line may carry a fee pill.
         label: elText(row.children[0] || {}) || '',
         status: (row.children[1] || {}).textContent || '',
         statusCls: (row.children[1] || {}).className || '',
-        fee: (row.children[2] || {}).textContent || '',
+        fee: fee ? fee.textContent || '' : '',
+        headFee: (row.children[2] || {}).textContent || '',
         state: state ? (state.textContent || '') : '',
       };
     });
@@ -180,8 +184,8 @@ function readinessBlock(label) {
   const blocks = readinessBlocks();
   return blocks && blocks.find((x) => x.label === label);
 }
-// Member lines under a set's header: label and right-pinned amount, no
-// pill.
+// Transaction lines under a set's header: label, a fee pill when the
+// fee risk is known, and the right-pinned amount.
 function readinessMembers(label) {
   const txs = els['readiness-txs'];
   if (!txs) return null;
@@ -194,10 +198,10 @@ function readinessMembers(label) {
       left: elText(c.children[0] || {}) || '',
       leftCls: (c.children[0] || {}).className || '',
       link: ((c.children[0] || {}).children || []).find((k) => k.className === 'txid-link') || null,
-      amt: (c.children[1] || {}).textContent || '',
-      amtCls: (c.children[1] || {}).className || '',
-      hasPill: (c.children || []).some((k) => (k.className || '').split(' ').includes('pill')),
-      kids: (c.children || []).length,
+      amt: ((c.children || []).find((k) => k.className === 'readiness-tx-member-amt') || {}).textContent || '',
+      amtCls: ((c.children || []).find((k) => k.className === 'readiness-tx-member-amt') || {}).className || '',
+      hasPill: (c.children || []).some((k) => (k.className || '').split(' ').includes('pill') && !(k.className || '').split(' ').includes('fee-pill')),
+      kids: (c.children || []).filter((k) => !(k.className || '').split(' ').includes('fee-pill')).length,
     }));
 }
 // A card's status line (sent, submitted, failed) under its first
@@ -3449,7 +3453,7 @@ function check(name, cond, detail) {
     !!parts26a && parts26a.pill === 'Not met', parts26a ? parts26a.pill : 'no box');
   check('live view: before the move the price line reads $98,200',
     !!parts26a && parts26a.now.indexOf('$98,200') !== -1, parts26a ? parts26a.now : 'no box');
-  const rRow26 = priceCard26 ? (els['readiness-txs'].children || []).find((c) => c.dataset && c.dataset.txId === domPrice26.id) : null;
+  const rRow26 = priceCard26 ? (els['readiness-txs'].children || []).find((c) => c.dataset && c.dataset.setId === domPrice26.setId) : null;
   check('live view: the Dom Price readiness row exists', !!rRow26, '');
   // Leave Dom Price selected with its Details open, to see both survive
   // the tick.
@@ -3656,8 +3660,8 @@ function check(name, cond, detail) {
     !!rbDomSet && rbDomSet.statusCls === 'pill ok', rbDomSet ? rbDomSet.statusCls : 'no block');
   check('readiness set: the set row state line is the set condition ("Fires on Dec 31, 2998, 7:00 PM")',
     !!rbDomSet && rbDomSet.state.indexOf('Fires on Dec 31, 2998, 7:00 PM') !== -1, rbDomSet ? rbDomSet.state : 'no block');
-  check('readiness set: the set row carries NO fee pill (the fee is per tx, in Details)',
-    !!rbDomSet && rbDomSet.fee === '', rbDomSet ? 'fee=' + rbDomSet.fee : 'no block');
+  check('readiness set: the set heading carries NO fee pill (the fee is per tx, on its line)',
+    !!rbDomSet && rbDomSet.headFee === '', rbDomSet ? 'fee=' + rbDomSet.headFee : 'no block');
   check('readiness set: no readiness row for either member',
     !readinessBlock('Dom Set M1') && !readinessBlock('Dom Set M2'), '');
   check('readiness set: the standalone tx still has its own row',
@@ -4097,7 +4101,7 @@ function check(name, cond, detail) {
   check('readiness set: the row state line is the set condition ("Fires on Dec 31, 2998, 7:00 PM")',
     !!rbReady && rbReady.state.indexOf('Fires on Dec 31, 2998, 7:00 PM') !== -1, rbReady ? rbReady.state : 'no block');
   check('readiness set: the row carries NO fee pill',
-    !!rbReady && rbReady.fee === '', rbReady ? 'fee=' + rbReady.fee : 'no block');
+    !!rbReady && rbReady.headFee === '', rbReady ? 'fee=' + rbReady.headFee : 'no block');
   check('readiness set: NO "Untitled transaction" row for the label-less members',
     !(readinessBlocks() || []).some((b) => b.label === 'Untitled transaction'),
     (readinessBlocks() || []).map((b) => b.label).join(','));
@@ -4173,7 +4177,7 @@ function check(name, cond, detail) {
   check('readiness members: the header state line is the set condition ("Fires on Dec 31, 2998, 7:00 PM")',
     !!rbMembers && rbMembers.state.indexOf('Fires on Dec 31, 2998, 7:00 PM') !== -1, rbMembers ? rbMembers.state : 'no block');
   check('readiness members: the header carries NO fee pill',
-    !!rbMembers && rbMembers.fee === '', rbMembers ? 'fee=' + rbMembers.fee : 'no block');
+    !!rbMembers && rbMembers.headFee === '', rbMembers ? 'fee=' + rbMembers.headFee : 'no block');
   const rdyLines = readinessMembers('Dom Ready Members');
   check('readiness members: exactly 2 member lines under the header',
     !!rdyLines && rdyLines.length === 2, rdyLines ? 'got ' + rdyLines.length : 'no lines');
@@ -4195,9 +4199,9 @@ function check(name, cond, detail) {
       els['confirm-title'].textContent);
     els['confirm-cancel'].click();
   }
-  check('readiness members: member lines are label span + amount span (exactly 2 children each)',
+  check('readiness members: member lines are label span + amount span (plus a fee pill when known)',
     !!rdyLines && rdyLines.every((l) => l.kids === 2), rdyLines ? rdyLines.map((l) => l.kids).join(',') : 'no lines');
-  check('readiness members: member lines carry NO pill at all',
+  check('readiness members: member lines carry no status pill (a fee pill only)',
     !!rdyLines && rdyLines.every((l) => !l.hasPill), rdyLines ? rdyLines.map((l) => l.hasPill).join(',') : 'no lines');
   check('readiness members: the left span is the label class, the right span the amount class',
     !!rdyLines && rdyLines.every((l) => l.leftCls === 'readiness-tx-member-label' && l.amtCls === 'readiness-tx-member-amt'),
@@ -4248,7 +4252,7 @@ function check(name, cond, detail) {
   check('readiness members: after the tick member 2 line text is unchanged',
     !!rdyLinesAfter && rdyLinesAfter[1].left === 'Tx 2 \u2014 ' + rdyShort2 + '\u2026' && rdyLinesAfter[1].amt === '0.0025 BTC',
     rdyLinesAfter ? rdyLinesAfter[1].left + ' / ' + rdyLinesAfter[1].amt : 'no lines');
-  check('readiness members: after the tick member lines still carry NO pill',
+  check('readiness members: after the tick member lines still carry no status pill',
     !!rdyLinesAfter && rdyLinesAfter.every((l) => !l.hasPill), rdyLinesAfter ? rdyLinesAfter.map((l) => l.hasPill).join(',') : 'no lines');
   check('readiness members: after the tick still exactly 2 member lines (none duplicated, none resurrected)',
     !!rdyLinesAfter && rdyLinesAfter.length === 2, rdyLinesAfter ? 'got ' + rdyLinesAfter.length : 'no lines');

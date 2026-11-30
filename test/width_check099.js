@@ -591,9 +591,9 @@ function check(name, cond, detail) {
   check('width dashboard: the long-label row is still a single line with its status pill on it',
     !!longRow && longRow.height <= 30 && longRow.pillTopDelta !== null && longRow.pillTopDelta <= 3 && longRow.pillText !== '',
     longRow ? 'height=' + longRow.height + ' pillTopDelta=' + longRow.pillTopDelta + ' pill=' + longRow.pillText : 'no long row');
-  // The seeded Dom Price row still carries its fee pill.
-  const feePills = await page.evaluate(() => document.querySelectorAll('.readiness-tx-row .pill.fee-pill').length);
-  check('width dashboard: a fee-verdict pill is still present on a readiness row', feePills >= 1, 'fee pills=' + feePills);
+  // The seeded Dom Price line still carries its fee pill.
+  const feePills = await page.evaluate(() => document.querySelectorAll('.readiness-tx-member .pill.fee-pill').length);
+  check('width dashboard: a fee-verdict pill is still present on a readiness line', feePills >= 1, 'fee pills=' + feePills);
 
   await browser.close();
   console.log();

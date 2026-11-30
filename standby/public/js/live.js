@@ -498,49 +498,26 @@ function patchCheckinBars(status) {
     fillCkLeft(block.children[3], daysSince, windowDays, b.nextDue, frozen, b.state === 'grace');
   });
 }
-// Patch the readiness rows in place (status and fee pills; set rows by
-// setPillText, keyed 'set:' + id). Only rows the render created are
-// touched, so a tick never adds or revives a row or member line; a
-// member leaving live is structural.
+// Patch the readiness rows in place: each set's pill, and its lines'
+// labels, fee pills and amounts. Only rows the render created are
+// touched, so a tick never adds or revives a row or line; a line leaving
+// live is structural.
 function patchReadinessRows() {
   readinessEntries().forEach(function (e) {
-    var key = e.kind === 'set' ? 'set:' + e.set.id : e.tx.id;
-    var entry = readinessEls[key];
+    var entry = readinessEls['set:' + e.set.id];
     if (!entry) return;
-    if (e.kind === 'set') {
-      var sst = setStatus(e.set);
-      entry.pill.textContent = setPillText(e.set, sst);
-      entry.pill.className = 'pill ' + sst.cls;
-      setMembersOf(e.set).forEach(function (m, i) {
-        var mst = txStatus(m);
-        if (mst.settled || mst.pending) return;
-        var ment = readinessEls[m.id];
-        if (!ment) return;
-        var parts = readinessMemberParts(m, i + 1);
-        if (ment.left) fillMemberLeft(ment.left, m, i + 1);
-        if (ment.amt) ment.amt.textContent = parts.amt;
-      });
-      return;
-    }
-    var st = txStatus(e.tx);
-    entry.pill.textContent = txPillText(e.tx, st);
-    entry.pill.className = 'pill ' + st.cls;
-    var fv = txFeeVerdict(e.tx);
-    if (fv) {
-      if (entry.feePill) {
-        entry.feePill.textContent = feePillText(fv);
-        entry.feePill.className = 'pill fee-pill ' + feeVerdictCls(fv);
-      } else {
-        var fpill = document.createElement('span');
-        fpill.className = 'pill fee-pill ' + feeVerdictCls(fv);
-        fpill.textContent = feePillText(fv);
-        entry.row.appendChild(fpill);
-        entry.feePill = fpill;
-      }
-    } else if (entry.feePill) {
-      if (Array.prototype.indexOf.call(entry.row.children, entry.feePill) !== -1) entry.row.removeChild(entry.feePill);
-      entry.feePill = null;
-    }
+    var sst = setStatus(e.set);
+    entry.pill.textContent = setPillText(e.set, sst);
+    entry.pill.className = 'pill ' + sst.cls;
+    setMembersOf(e.set).forEach(function (m, i) {
+      var mst = txStatus(m);
+      if (mst.settled || mst.pending) return;
+      var ment = readinessEls[m.id];
+      if (!ment) return;
+      fillMemberLeft(ment.left, m, i + 1);
+      ment.amt.textContent = readinessMemberParts(m, i + 1).amt;
+      syncMemberFeePill(ment, m);
+    });
   });
 }
 // Patch every live value from the fresh state, never rebuilding lists,

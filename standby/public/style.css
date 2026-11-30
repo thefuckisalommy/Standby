@@ -603,8 +603,18 @@ button.btn-checkin-big { width: auto; flex: 0 0 auto; padding: 12px 22px; font-s
 .readiness-tx-state.t-setdate { color: var(--t-date); }
 .readiness-tx-state.t-feemarket { color: var(--t-fee); }
 .readiness-tx-state.t-manual, .readiness-tx-state.t-multi { color: var(--ink-2); }
-/* A low fee risk is the normal case: said quietly. */
-.readiness-tx-row .pill.fee-pill.ok { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-2); }
+/* A transaction line's fee-risk pill sits before its amount; a low fee
+   risk is the normal case: said quietly. On a phone the line wraps: the
+   txid on top, the pill and amount on the right below. */
+.readiness-tx-member .fee-pill { flex-shrink: 0; align-self: center; }
+.readiness-tx-member .pill.fee-pill.ok { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-2); }
+@media (max-width: 560px) {
+  .readiness-tx-member { flex-wrap: wrap; row-gap: 2px; }
+  .readiness-tx-member-label { flex: 1 0 100%; }
+  .readiness-tx-member .fee-pill { margin-left: auto; font-size: 12px; padding: 1px 8px; }
+  .readiness-tx-member .fee-pill + .readiness-tx-member-amt { margin-left: 0; }
+  .readiness-tx-member-label + .readiness-tx-member-amt { margin-left: auto; }
+}
 .readiness-tx.off { border-color: var(--line); }
 .readiness-tx.off, .readiness-tx.off .readiness-tx-state, .readiness-tx.off .pill { color: var(--faint); }
 .readiness-tx.off .pill { background: rgba(255, 255, 255, 0.04); box-shadow: none; }
