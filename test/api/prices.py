@@ -796,10 +796,10 @@ def run():
     check('20 cadence 3600s: the tx is not broadcast yet at seed time',
           state_tx(cad3600) is not None and state_tx(cad3600).get('broadcasted') is None,
           state_tx(cad3600))
-    # At 3600 s the next tick is far away: 20 s with no broadcast
-    # proves it.
-    time.sleep(20)
-    check('20 cadence 3600s: no full-tick evaluation fired in the next ~20s (still unbroadcast)',
+    # At 3600 s the next tick is far away: 12 s with no broadcast (past
+    # the 10 s cadence used just before) proves it.
+    time.sleep(12)
+    check('20 cadence 3600s: no full-tick evaluation fired in the next ~12s (still unbroadcast)',
           state_tx(cad3600) is not None and state_tx(cad3600).get('broadcasted') is None,
           state_tx(cad3600))
     s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})

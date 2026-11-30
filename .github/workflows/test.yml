@@ -96,7 +96,7 @@ jobs:
       matrix:
         profile: [default, umbrel]
         # One job per group (test/api/<group>.py), so they run in parallel.
-        group: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo]
+        group: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo, safety]
     env:
       STANDBY_TEST_PROFILE: ${{ matrix.profile }}
     steps:
@@ -144,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo]
+        suite: [triggers, restore, nodes, sets, persistence, fees, security, core, evaluation, checkin, prices, utxo, safety]
     defaults:
       run:
         shell: bash

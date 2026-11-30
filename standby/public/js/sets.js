@@ -74,7 +74,7 @@ function startEditSet(set) {
 
 // New transaction entries (notes, hex, import, remove), numbered after
 // the members. Each entry holds its fields by reference; the class names
-// are for the page tests' DOM shim.
+// are what the page checks find them by.
 function appendSetNewTxEntry() {
   var entry = mkEl('div', 'set-new-tx-entry');
   var head = mkEl('div', 'rule-head');

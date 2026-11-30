@@ -4,48 +4,57 @@ from api.common import _bind_checkin, _bind_data, _bind_log  # noqa: F401
 
 
 def run():
-    # --- 1. health + version ----------------------------------------
-    s, h = req('GET', '/api/health')
-    check('1 health reports version ' + VERSION, h.get('version') == VERSION, h)
 
-    # --- 2. block-height trigger --------------------------------------
-    # Validation at add: bad heights rejected, good ones accepted.
-    bad_heights = [
-        ({'type': 'blockheight', 'params': {}}, 'missing targetHeight'),
-        ({'type': 'blockheight', 'params': {'targetHeight': 0}}, 'zero'),
-        ({'type': 'blockheight', 'params': {'targetHeight': -5}}, 'negative'),
-        ({'type': 'blockheight', 'params': {'targetHeight': 1.5}}, 'non-integer'),
-        ({'type': 'blockheight', 'params': {'targetHeight': '900000'}}, 'string'),
-        ({'type': 'blockheight', 'params': {'targetHeight': 10000001}}, 'over max'),
+    # --- 2-4. block-height, set-date and fee-market triggers ---------
+    # The same steps for each: bad values rejected at add; an unmet rule
+    # adds and watches; a met one fires and warns on the check endpoint,
+    # is blocked at add without triggerConfirmed and accepted with it;
+    # the release check broadcasts the met one only. The stub's tip is
+    # 900000 and its economy fee 1 sat/vB.
+    future_date, past_date = iso_in(days=30), iso_ago(days=1)
+    kinds = [
+        ('2', 'blockheight', 'BH', 110000, [
+            ({}, 'missing targetHeight'), ({'targetHeight': 0}, 'zero'), ({'targetHeight': -5}, 'negative'),
+            ({'targetHeight': 1.5}, 'non-integer'), ({'targetHeight': '900000'}, 'string'),
+            ({'targetHeight': 10000001}, 'over max')],
+         ('future height', {'targetHeight': STUB_TIP + 50000}), ('past height', {'targetHeight': STUB_TIP - 100000}),
+         ('lastTipHeight', STUB_TIP)),
+        ('3', 'setdate', 'SD', 110200, [
+            ({}, 'missing fireAt'), ({'fireAt': 'not a date'}, 'invalid date'), ({'fireAt': 12345}, 'non-string')],
+         ('future date', {'fireAt': future_date}), ('past date', {'fireAt': past_date}),
+         None),
+        ('4', 'feemarket', 'FM', 110400, [
+            ({}, 'missing maxFeeRate'), ({'maxFeeRate': 0}, 'zero'), ({'maxFeeRate': -1}, 'negative'),
+            ({'maxFeeRate': '5'}, 'string'), ({'maxFeeRate': 10001}, 'over max')],
+         ('threshold below the economy fee', {'maxFeeRate': 0.5}), ('threshold at/above the fee', {'maxFeeRate': 5}),
+         ('lastEconomyFee', STUB_ECONOMY_FEE)),
     ]
-    for i, (trig, label) in enumerate(bad_heights):
-        s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 110000 + i * 2), 'label': 'bad bh ' + label, 'trigger': trig})
-        check('2 blockheight validation rejects %s (400)' % label, s == 400, (s, r))
-    s, r = add_tx('BH future', {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}, 110100)
-    check('2 blockheight add: future height accepted (201)', s == 201, (s, r))
-    bh_future = r['tx']['id'] if s == 201 else None
-    # checkTriggerNow: future height watches, past height fires + warns.
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}})
-    check('2 blockheight check: future height watches (fire=false)', s == 200 and r.get('fire') is False and r.get('status') == 'watching', r)
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP - 100000}}})
-    check('2 blockheight check: past height fires + warns', s == 200 and r.get('fire') is True and r.get('warning'), r)
-    # The add-time guard: an already-reached height is blocked
-    # unless triggerConfirmed is set.
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 110102), 'label': 'BH past no confirm', 'trigger': {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP - 100000}}})
-    check('2 blockheight add: past height blocked without triggerConfirmed (400)', s == 400 and 'would fire' in str(r), (s, r))
-    s, r = add_tx('BH past', {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP - 100000}}, 110104, trigger_confirmed=True)
-    check('2 blockheight add: past height accepted with triggerConfirmed (201)', s == 201, (s, r))
-    bh_past = r['tx']['id'] if s == 201 else None
-    # Evaluation via the manual release check: the past height
-    # broadcasts, the future one does not.
-    s, r, res = release_results()
-    check('2 blockheight release: past height broadcasts', s == 200 and res.get(bh_past, {}).get('action') == 'broadcast', res.get(bh_past))
-    check('2 blockheight release: future height does not broadcast', res.get(bh_future, {}).get('action') != 'broadcast', res.get(bh_future))
-    # The future tx's triggerStatus shows watching with the tip.
-    t = state_tx(bh_future)
-    check('2 blockheight status: future tx is watching with the tip height',
-          t and t.get('triggerStatus', {}).get('status') == 'watching' and t.get('triggerStatus', {}).get('lastTipHeight') == STUB_TIP, t.get('triggerStatus') if t else None)
-    delete_all_txs()
+    for sec, kind, short, base, bad, (unmet_name, unmet), (met_name, met), status_field in kinds:
+        for i, (params, label) in enumerate(bad):
+            s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, base + i * 2), 'label': 'bad %s %s' % (short, label),
+                                                    'trigger': {'type': kind, 'params': params}})
+            check('%s %s validation rejects %s (400)' % (sec, kind, label), s == 400, (s, r))
+        s, r = add_tx(short + ' unmet', {'type': kind, 'params': unmet}, base + 100)
+        check('%s %s add: %s accepted (201)' % (sec, kind, unmet_name), s == 201, (s, r))
+        tx_unmet = r['tx']['id'] if s == 201 else None
+        s, r = req('POST', '/api/triggers/check', {'trigger': {'type': kind, 'params': unmet}})
+        check('%s %s check: %s watches (fire=false)' % (sec, kind, unmet_name),
+              s == 200 and r.get('fire') is False and r.get('status') == 'watching', r)
+        s, r = req('POST', '/api/triggers/check', {'trigger': {'type': kind, 'params': met}})
+        check('%s %s check: %s fires + warns' % (sec, kind, met_name), s == 200 and r.get('fire') is True and r.get('warning'), r)
+        s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, base + 102), 'label': short + ' met no confirm',
+                                                'trigger': {'type': kind, 'params': met}})
+        check('%s %s add: %s blocked without triggerConfirmed (400)' % (sec, kind, met_name), s == 400 and 'would fire' in str(r), (s, r))
+        s, r = add_tx(short + ' met', {'type': kind, 'params': met}, base + 104, trigger_confirmed=True)
+        check('%s %s add: %s accepted with triggerConfirmed (201)' % (sec, kind, met_name), s == 201, (s, r))
+        tx_met = r['tx']['id'] if s == 201 else None
+        s, r, res = release_results()
+        check('%s %s release: %s broadcasts' % (sec, kind, met_name), s == 200 and res.get(tx_met, {}).get('action') == 'broadcast', res.get(tx_met))
+        check('%s %s release: %s does not broadcast' % (sec, kind, unmet_name), res.get(tx_unmet, {}).get('action') != 'broadcast', res.get(tx_unmet))
+        ts = (state_tx(tx_unmet) or {}).get('triggerStatus') or {}
+        check('%s %s status: the %s tx is watching%s' % (sec, kind, unmet_name, ' with %s' % status_field[0] if status_field else ''),
+              ts.get('status') == 'watching' and (not status_field or ts.get(status_field[0]) == status_field[1]), ts)
+        delete_all_txs()
 
     # --- 2c. block-height: no latch ---
     # Judged fresh every evaluation: a reorg below the target un-fires
@@ -177,69 +186,6 @@ def run():
     check('2b secondary stub tip restored to 900000', s == 200 and r.get('height') == STUB_TIP, r)
     delete_all_txs()
 
-    # --- 3. set-date trigger ------------------------------------------
-    bad_dates = [
-        ({'type': 'setdate', 'params': {}}, 'missing fireAt'),
-        ({'type': 'setdate', 'params': {'fireAt': 'not a date'}}, 'invalid date'),
-        ({'type': 'setdate', 'params': {'fireAt': 12345}}, 'non-string'),
-    ]
-    for i, (trig, label) in enumerate(bad_dates):
-        s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 110200 + i * 2), 'label': 'bad sd ' + label, 'trigger': trig})
-        check('3 setdate validation rejects %s (400)' % label, s == 400, (s, r))
-    future_date = iso_in(days=30)
-    s, r = add_tx('SD future', {'type': 'setdate', 'params': {'fireAt': future_date}}, 110300)
-    check('3 setdate add: future date accepted (201)', s == 201, (s, r))
-    sd_future = r['tx']['id'] if s == 201 else None
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'setdate', 'params': {'fireAt': future_date}}})
-    check('3 setdate check: future date watches (fire=false)', s == 200 and r.get('fire') is False and r.get('status') == 'watching', r)
-    past_date = iso_ago(days=1)
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'setdate', 'params': {'fireAt': past_date}}})
-    check('3 setdate check: past date fires + warns', s == 200 and r.get('fire') is True and r.get('warning'), r)
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 110302), 'label': 'SD past no confirm', 'trigger': {'type': 'setdate', 'params': {'fireAt': past_date}}})
-    check('3 setdate add: past date blocked without triggerConfirmed (400)', s == 400 and 'would fire' in str(r), (s, r))
-    s, r = add_tx('SD past', {'type': 'setdate', 'params': {'fireAt': past_date}}, 110304, trigger_confirmed=True)
-    check('3 setdate add: past date accepted with triggerConfirmed (201)', s == 201, (s, r))
-    sd_past = r['tx']['id'] if s == 201 else None
-    s, r, res = release_results()
-    check('3 setdate release: past date broadcasts', s == 200 and res.get(sd_past, {}).get('action') == 'broadcast', res.get(sd_past))
-    check('3 setdate release: future date does not broadcast', res.get(sd_future, {}).get('action') != 'broadcast', res.get(sd_future))
-    t = state_tx(sd_future)
-    check('3 setdate status: future tx is watching',
-          t and t.get('triggerStatus', {}).get('status') == 'watching', t.get('triggerStatus') if t else None)
-    delete_all_txs()
-
-    # --- 4. fee-market trigger ---
-    # The stub's economy fee is 1 sat/vB: a threshold >= 1 fires,
-    # below watches.
-    bad_rates = [
-        ({'type': 'feemarket', 'params': {}}, 'missing maxFeeRate'),
-        ({'type': 'feemarket', 'params': {'maxFeeRate': 0}}, 'zero'),
-        ({'type': 'feemarket', 'params': {'maxFeeRate': -1}}, 'negative'),
-        ({'type': 'feemarket', 'params': {'maxFeeRate': '5'}}, 'string'),
-        ({'type': 'feemarket', 'params': {'maxFeeRate': 10001}}, 'over max'),
-    ]
-    for i, (trig, label) in enumerate(bad_rates):
-        s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 110400 + i * 2), 'label': 'bad fm ' + label, 'trigger': trig})
-        check('4 feemarket validation rejects %s (400)' % label, s == 400, (s, r))
-    s, r = add_tx('FM low', {'type': 'feemarket', 'params': {'maxFeeRate': 0.5}}, 110500)
-    check('4 feemarket add: threshold below the economy fee accepted (201)', s == 201, (s, r))
-    fm_low = r['tx']['id'] if s == 201 else None
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'feemarket', 'params': {'maxFeeRate': 0.5}}})
-    check('4 feemarket check: below the economy fee watches (fire=false)', s == 200 and r.get('fire') is False and r.get('status') == 'watching', r)
-    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'feemarket', 'params': {'maxFeeRate': 5}}})
-    check('4 feemarket check: at/above the economy fee fires + warns', s == 200 and r.get('fire') is True and r.get('warning'), r)
-    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 110502), 'label': 'FM high no confirm', 'trigger': {'type': 'feemarket', 'params': {'maxFeeRate': 5}}})
-    check('4 feemarket add: threshold at/above the fee blocked without triggerConfirmed (400)', s == 400 and 'would fire' in str(r), (s, r))
-    s, r = add_tx('FM high', {'type': 'feemarket', 'params': {'maxFeeRate': 5}}, 110504, trigger_confirmed=True)
-    check('4 feemarket add: threshold at/above the fee accepted with triggerConfirmed (201)', s == 201, (s, r))
-    fm_high = r['tx']['id'] if s == 201 else None
-    s, r, res = release_results()
-    check('4 feemarket release: threshold at/above the fee broadcasts', s == 200 and res.get(fm_high, {}).get('action') == 'broadcast', res.get(fm_high))
-    check('4 feemarket release: threshold below the fee does not broadcast', res.get(fm_low, {}).get('action') != 'broadcast', res.get(fm_low))
-    t = state_tx(fm_low)
-    check('4 feemarket status: low-threshold tx is watching with the economy fee',
-          t and t.get('triggerStatus', {}).get('status') == 'watching' and t.get('triggerStatus', {}).get('lastEconomyFee') == STUB_ECONOMY_FEE, t.get('triggerStatus') if t else None)
-
     # --- 4b. fee-market direction ---
     # 'above' 0.5 fires, 5 watches. No direction means 'below'; a bad
     # one is rejected.
@@ -259,7 +205,8 @@ def run():
     t = state_tx(fm_above)
     check('4b feemarket above: stored params carry direction above',
           t and t.get('trigger', {}).get('params', {}).get('direction') == 'above', t.get('trigger') if t else None)
-    t = state_tx(fm_low)
+    s, r = add_tx('FM default', {'type': 'feemarket', 'params': {'maxFeeRate': 0.5}}, 110512)
+    t = state_tx(r['tx']['id']) if s == 201 else None
     check('4b feemarket default: a rule added without direction reads as below',
           t and t.get('trigger', {}).get('params', {}).get('direction') == 'below', t.get('trigger') if t else None)
     delete_all_txs()

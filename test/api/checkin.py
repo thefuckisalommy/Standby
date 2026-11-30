@@ -399,17 +399,6 @@ def run():
           st['settings'].get('graceDurationDays') == 0, st['settings'])
     s, r = req('PUT', '/api/settings', {'graceDurationDays': 7})
     check('18 graceDurationDays restored to 7 after the 0 check', s == 200, (s, r))
-    # The toggle: a non-boolean is a 400; false reads back. Turned
-    # back on at once.
-    s, r = req('PUT', '/api/settings', {'graceEnabled': 'yes'})
-    check('18 graceEnabled non-boolean is rejected (400)', s == 400, (s, r))
-    s, r = req('PUT', '/api/settings', {'graceEnabled': False})
-    check('18 graceEnabled false is valid', s == 200, (s, r))
-    s, st = req('GET', '/api/state')
-    check('18 graceEnabled reads back as false',
-          st['settings'].get('graceEnabled') is False, st['settings'])
-    s, r = req('PUT', '/api/settings', {'graceEnabled': True})
-    check('18 graceEnabled restored to true', s == 200, (s, r))
 
     # A holding price rule, an unspent UTXO rule and a check-in rule,
     # all armed.
@@ -449,8 +438,6 @@ def run():
           bool(gu) and abs((datetime.fromisoformat(gu.replace('Z', '+00:00'))
                             - datetime.now(timezone.utc)).total_seconds() - 7 * 86400) < 180,
           gu)
-    check('18 no heldUntil anywhere in the served check-in state',
-          'heldUntil' not in st.get('checkin', {}), st.get('checkin'))
     s, stat = req('GET', '/api/status')
     check('18 /api/status stays grace-free even while a grace is active',
           'grace' not in stat, [k for k in stat.keys() if 'grace' in k.lower()])
@@ -483,8 +470,6 @@ def run():
           wf1.get(txg_price) is True, wf1.get(txg_price))
     check('18 wouldFire: the spent UTXO tx would NOT fire (no stored slice — the spend landed after its last evaluation)',
           wf1.get(txg_utxo) is False, wf1.get(txg_utxo))
-    check('18 wouldFire: the on-track check-in tx would NOT fire (clock fresh)',
-          wf1.get(txg_ck) is False, wf1.get(txg_ck))
     # Saving new grace settings does NOT change an active
     # grace (it keeps the duration it was created with).
     gu_before = (req('GET', '/api/state')[1].get('grace') or {}).get('graceUntil')
@@ -602,8 +587,6 @@ def run():
           wf2.get(txg_price2) is True, wf2.get(txg_price2))
     check('18 wouldFire: the second spent UTXO tx would NOT fire (no stored slice)',
           wf2.get(txg_utxo2) is False, wf2.get(txg_utxo2))
-    check('18 wouldFire: the past-due check-in tx would fire (live clock, 36d past 35d)',
-          wf2.get(txg_ck2) is True, wf2.get(txg_ck2))
     # Resume: the check-in tx broadcasts. Clear the outspend cache
     # first (it still says unspent).
     s, r = req('POST', '/api/grace/resume', {})

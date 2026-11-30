@@ -19,7 +19,7 @@ from api import common  # noqa: E402
 import helpers as v  # noqa: E402
 
 GROUPS = ['triggers', 'restore', 'nodes', 'sets', 'persistence', 'fees', 'security', 'core',
-          'evaluation', 'checkin', 'prices', 'utxo']
+          'evaluation', 'checkin', 'prices', 'utxo', 'safety']
 
 
 def main():
