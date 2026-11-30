@@ -7,7 +7,7 @@ const NEXT = Symbol('next');
 // The already-satisfied gate for a whole rule set: OR is blocked when any
 // rule is satisfied now, AND when all are; unknown never blocks. Only sets
 // with a price, UTXO, height, date or fee rule get here (a due check-in
-// rule resets the clock instead). verb is 'add', 'import' or 'save'.
+// rule resets the clock instead). verb is 'add' or 'save'.
 // Returns { chk, blocked, message }.
 async function setGateCheck(trgSet, state, now, verb) {
   const hasGatedRule = trgSet.rules.some((r) => r.type === 'price' || r.type === 'utxo' || r.type === 'blockheight' || r.type === 'setdate' || r.type === 'feemarket');

@@ -330,6 +330,36 @@ function selectAddTrigger(v) {
 // --- rule-list helpers ---
 // Rule panels are built in JS (not in els): walk the list's children and
 // find fields by id within each.
+// Put transactions added on their own into one new set, by editing the
+// state file (the API builds a set by adding into it). Answers like fetch.
+async function groupTxs(body) {
+  const st = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  const id = 'set_' + require('crypto').randomBytes(4).toString('hex');
+  st.bitcoin.sets = (st.bitcoin.sets || []).filter((x) => !(x.txIds || []).some((t) => body.txIds.includes(t)));
+  st.bitcoin.sets.push({ id, label: body.label || '', enabled: body.enabled !== false, txIds: body.txIds.slice(),
+    trigger: body.trigger || { type: 'checkin', params: { thresholdDays: 35 } }, createdAt: new Date().toISOString() });
+  fs.writeFileSync(DATA_FILE, JSON.stringify(st, null, 2));
+  const served = await (await fetch('/api/state')).json();
+  const set = (served.bitcoin.sets || []).find((x) => x.id === id);
+  return { status: set ? 201 : 500, json: async () => ({ set }) };
+}
+// Change or delete a transaction as the page does: through its set (a
+// set of one goes with its transaction). Answer like fetch.
+async function setOfTx(id) {
+  const st = await (await fetch('/api/state')).json();
+  return (st.bitcoin.sets || []).find((x) => (x.txIds || []).includes(id)) || null;
+}
+async function putTx(id, body) {
+  const x = await setOfTx(id);
+  if (!x) return { status: 404, json: async () => ({ error: 'no such transaction' }) };
+  return fetch('/api/bitcoin/sets/' + x.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+async function deleteTx(id) {
+  const x = await setOfTx(id);
+  if (!x) return { status: 404, json: async () => ({ error: 'no such transaction' }) };
+  if (x.txIds.length === 1) return fetch('/api/bitcoin/sets/' + x.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+  return fetch('/api/bitcoin/sets/' + x.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ txIds: x.txIds.filter((t) => t !== id) }) });
+}
 // The Add popup's entries: the fields of the first (or i-th) one.
 function addEntry(i) { return (els['set-new-txs-list'] && els['set-new-txs-list'].children || [])[i || 0] || {}; }
 function addHex(i) { return addEntry(i).__hexEl || null; }
@@ -797,7 +827,7 @@ function check(name, cond, detail) {
     JSON.stringify(panelSelectValues(rulePanels('set')[0], 'set-rule-0-feemarket-dir')));
   const fmId = ((st0.bitcoin.txs || []).find((t) => t.label === 'Dom Feemarket') || {}).id;
   check('feemarket direction: the seeded feemarket tx id is known', !!fmId, 'id=' + fmId);
-  const fmFlip = fmId ? await fetch('/api/bitcoin/txs/' + fmId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trigger: { type: 'feemarket', params: { maxFeeRate: 2, direction: 'above' } }, triggerConfirmed: true }) }) : null;
+  const fmFlip = fmId ? await putTx(fmId, { trigger: { type: 'feemarket', params: { maxFeeRate: 2, direction: 'above' } }, triggerConfirmed: true }) : null;
   check('feemarket direction: flipping the rule to above via the API succeeds', !!fmFlip && fmFlip.status === 200, fmFlip ? 'status=' + fmFlip.status : 'no id');
   await rerender(appJs);
   const fmCard = cardByTitle('Dom Feemarket');
@@ -805,7 +835,7 @@ function check(name, cond, detail) {
   check('feemarket direction: the subcard condition now reads "tx fees are >= 2 sat/vB"',
     !!fmParts && fmParts.cond === 'Fires when tx fees are >= 2 sat/vB', fmParts ? fmParts.cond : 'no subcard');
   // Flip it back so later sections see the default 'below' rule.
-  const fmBack = fmId ? await fetch('/api/bitcoin/txs/' + fmId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trigger: { type: 'feemarket', params: { maxFeeRate: 0.5, direction: 'below' } }, triggerConfirmed: true }) }) : null;
+  const fmBack = fmId ? await putTx(fmId, { trigger: { type: 'feemarket', params: { maxFeeRate: 0.5, direction: 'below' } }, triggerConfirmed: true }) : null;
   check('feemarket direction: flipping the rule back to below via the API succeeds', !!fmBack && fmBack.status === 200, fmBack ? 'status=' + fmBack.status : 'no id');
   await rerender(appJs);
   selectAddTrigger('checkin');
@@ -813,7 +843,7 @@ function check(name, cond, detail) {
   // --- 6. disarm freezes a bar, re-arm resumes it ---
   // The card stays while any check-in tx is active.
   check('dynamic strip 0.8.0: the seeded check-in tx id is known', !!checkinId, 'id=' + checkinId);
-  const dis = await fetch('/api/bitcoin/txs/' + checkinId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+  const dis = await putTx(checkinId, { enabled: false });
   check('dynamic strip 0.8.0: the check-in tx disarms via the API', dis.status === 200, 'status=' + dis.status);
   await rerender(appJs);
   check('dynamic strip 0.8.0: disarming one check-in tx leaves BOTH bars (its own frozen, the 10d tx live)',
@@ -829,7 +859,7 @@ function check(name, cond, detail) {
   check('dynamic strip 0.8.0: the card stays visible while a check-in tx is disarmed',
     els['checkin-card'] && els['checkin-card'].style.display !== 'none',
     els['checkin-card'] && els['checkin-card'].style.display);
-  const dis10 = checkin10Id ? await fetch('/api/bitcoin/txs/' + checkin10Id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) }) : null;
+  const dis10 = checkin10Id ? await putTx(checkin10Id, { enabled: false }) : null;
   check('dynamic strip 0.8.0: the 10d check-in tx disarms via the API', !!dis10 && dis10.status === 200, dis10 ? 'status=' + dis10.status : 'no id');
   await rerender(appJs);
   check('dynamic strip 0.8.0: with both check-in txs disarmed, BOTH frozen bars remain',
@@ -842,9 +872,9 @@ function check(name, cond, detail) {
     ['Dom Price', 'Dom UTXO', 'Dom Manual', 'Dom Blockheight', 'Dom Setdate', 'Dom Feemarket'].every((t) => !!cardByTitle(t)), txCards().map(cardTitle).join(', '));
   check('dynamic strip 0.8.1: the readiness rows remain (eight blocks) while the strip is frozen',
     (readinessBlocks() || []).length === 8, (readinessBlocks() || []).length);
-  const rearm = await fetch('/api/bitcoin/txs/' + checkinId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
+  const rearm = await putTx(checkinId, { enabled: true });
   check('dynamic strip 0.8.0: the check-in tx re-arms via the API', rearm.status === 200, 'status=' + rearm.status);
-  const rearm10 = checkin10Id ? await fetch('/api/bitcoin/txs/' + checkin10Id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) }) : null;
+  const rearm10 = checkin10Id ? await putTx(checkin10Id, { enabled: true }) : null;
   check('dynamic strip 0.8.0: the 10d check-in tx re-arms via the API', !!rearm10 && rearm10.status === 200, rearm10 ? 'status=' + rearm10.status : 'no id');
   await rerender(appJs);
   check('dynamic strip 0.8.0: re-arming the check-in txs unfreezes both bars (no frozen class, card visible)',
@@ -1880,14 +1910,14 @@ function check(name, cond, detail) {
     healthyRb ? healthyRb.status + ' / ' + healthyRb.statusCls : 'no block');
   // Disarming it reads "unarmed" (unchanged by this change); re-arm
   // so the instance ends as it started.
-  const disH = healthyId ? await fetch('/api/bitcoin/txs/' + healthyId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) }) : null;
+  const disH = healthyId ? await putTx(healthyId, { enabled: false }) : null;
   check('pill 0.8.0: disarming the healthy tx via the API', !!disH && disH.status === 200, disH ? 'status=' + disH.status : 'no id');
   await rerender(appJs);
   const disPill = cardByTitle('Dom Pill healthy') && cardStatus(cardByTitle('Dom Pill healthy'));
   check('pill 0.8.0: the disarmed tx card pill reads "unarmed"',
     !!disPill && disPill.textContent === 'unarmed',
     disPill ? disPill.textContent + ' / ' + disPill.className : 'no pill');
-  const rearmH = healthyId ? await fetch('/api/bitcoin/txs/' + healthyId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) }) : null;
+  const rearmH = healthyId ? await putTx(healthyId, { enabled: true }) : null;
   check('pill 0.8.0: re-arming the healthy tx via the API', !!rearmH && rearmH.status === 200, rearmH ? 'status=' + rearmH.status : 'no id');
   await rerender(appJs);
   // A timelocked tx (locktime 950000) reads "Timelocked + armed" after a
@@ -2003,7 +2033,7 @@ function check(name, cond, detail) {
   const stOff = await (await fetch('/api/state')).json();
   const armedTx = (stOff.bitcoin.txs || []).filter((t) => t.enabled).map((t) => t.id);
   const armedSets = (stOff.bitcoin.sets || []).filter((s) => s.enabled).map((s) => s.id);
-  for (const id of armedTx) await fetch('/api/bitcoin/txs/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+  for (const id of armedTx) await putTx(id, { enabled: false });
   for (const id of armedSets) await fetch('/api/bitcoin/sets/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
   await rerender(appJs);
   check('check-in disarmed: with every check-in transaction disarmed the pill reads a grey "Disarmed"',
@@ -2011,7 +2041,7 @@ function check(name, cond, detail) {
     els['status-pill'].textContent + ' / ' + els['status-pill'].className);
   check('check-in disarmed: the card is marked off and says none will broadcast',
     els['checkin-card'].classList.contains('ck-off') && /none will broadcast/.test(els['status-line'].textContent), els['status-line'].textContent);
-  for (const id of armedTx) await fetch('/api/bitcoin/txs/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
+  for (const id of armedTx) await putTx(id, { enabled: true });
   for (const id of armedSets) await fetch('/api/bitcoin/sets/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
   await rerender(appJs);
   check('check-in disarmed: armed again, the pill is back to "On track"',
@@ -2240,14 +2270,14 @@ function check(name, cond, detail) {
   // A disarmed price tx still reads "unarmed" during the grace;
   // re-arming brings "Grace" back.
   const domPriceId = ((await (await fetch('/api/state')).json()).bitcoin.txs || []).find((t) => t.label === 'Dom Price') || {};
-  const disP = await fetch('/api/bitcoin/txs/' + domPriceId.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+  const disP = await putTx(domPriceId.id, { enabled: false });
   check('grace pill: disarming the Dom Price tx via the API', disP.status === 200, 'status=' + disP.status);
   await rerender(appJs);
   const graceDisPill = cardByTitle('Dom Price') && cardStatus(cardByTitle('Dom Price'));
   check('grace pill: the disarmed price tx reads "unarmed" during the grace',
     !!graceDisPill && graceDisPill.textContent === 'unarmed',
     graceDisPill ? graceDisPill.textContent + ' / ' + graceDisPill.className : 'no pill');
-  const rearmP = await fetch('/api/bitcoin/txs/' + domPriceId.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
+  const rearmP = await putTx(domPriceId.id, { enabled: true });
   check('grace pill: re-arming the Dom Price tx via the API', rearmP.status === 200, 'status=' + rearmP.status);
   await rerender(appJs);
   const rearmPill = cardByTitle('Dom Price') && cardStatus(cardByTitle('Dom Price'));
@@ -2265,7 +2295,7 @@ function check(name, cond, detail) {
     .filter((t) => graceLabels.includes(t.label))
     .map((t) => t.id);
   for (const id of allIds) {
-    await fetch('/api/bitcoin/txs/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+    await putTx(id, { enabled: false });
   }
   await rerender(appJs);
   check('grace card: still visible with nothing held (0 held)',
@@ -2273,7 +2303,7 @@ function check(name, cond, detail) {
     && elText(els['grace-held']) === '0 transactions are held by grace, 0 of them would fire now.',
     elText(els['grace-held']));
   for (const id of allIds) {
-    await fetch('/api/bitcoin/txs/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
+    await putTx(id, { enabled: true });
   }
   await rerender(appJs);
   check('grace card: the held count reads "' + heldBefore + '" again after re-arming',
@@ -2440,8 +2470,7 @@ function check(name, cond, detail) {
   check('grace counts: the standalone check-in member counts as held (10 held)',
     elText(els['grace-held']) === '10 transactions are held by grace, 0 of them would fire now.',
     elText(els['grace-held']));
-  const addF3S1 = await fetch('/api/bitcoin/sets', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label: 'Dom F3 manual set', txIds: [f3m1Id], trigger: { type: 'manual', params: {} } }) });
+  const addF3S1 = await groupTxs({ label: 'Dom F3 manual set', txIds: [f3m1Id], trigger: { type: 'manual', params: {} } });
   check('grace counts: the manual set creates with the check-in member', addF3S1.status === 201, 'status=' + addF3S1.status);
   const addF3S1Json = addF3S1.status === 201 ? await addF3S1.json() : {};
   const f3s1Id = (addF3S1Json.set || {}).id || null;
@@ -2466,8 +2495,7 @@ function check(name, cond, detail) {
   check('grace counts: the manual member tx adds', addF3M2.status === 201, 'status=' + addF3M2.status);
   const addF3M2Json = addF3M2.status === 201 ? await addF3M2.json() : {};
   const f3m2Id = (addF3M2Json.tx || {}).id || null;
-  const addF3S2 = await fetch('/api/bitcoin/sets', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label: 'Dom F3 checkin set', txIds: [f3m2Id], trigger: { type: 'checkin', params: { thresholdDays: 35 } } }) });
+  const addF3S2 = await groupTxs({ label: 'Dom F3 checkin set', txIds: [f3m2Id], trigger: { type: 'checkin', params: { thresholdDays: 35 } } });
   check('grace counts: the check-in set creates with the manual member', addF3S2.status === 201, 'status=' + addF3S2.status);
   const addF3S2Json = addF3S2.status === 201 ? await addF3S2.json() : {};
   const f3s2Id = (addF3S2Json.set || {}).id || null;
@@ -2526,7 +2554,7 @@ function check(name, cond, detail) {
   const st19 = await (await fetch('/api/state')).json();
   for (const t of (st19.bitcoin.txs || [])) {
     // DELETE needs the JSON content type for the CSRF gate.
-    const d = await fetch('/api/bitcoin/txs/' + t.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const d = await deleteTx(t.id);
     check('getting started: deleting "' + t.label + '" via the API', d.status === 200, 'status=' + d.status);
   }
   await rerender(appJs);
@@ -2574,7 +2602,7 @@ function check(name, cond, detail) {
     els['getting-started-card'] && els['getting-started-card'].style.display !== 'none',
     els['getting-started-card'] && els['getting-started-card'].style.display);
   // Delete the tx: the card shows again.
-  const del19 = await fetch('/api/bitcoin/txs/' + gsTx.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+  const del19 = await deleteTx(gsTx.id);
   check('getting started: deleting the tx via the API', del19.status === 200, 'status=' + del19.status);
   await rerender(appJs);
   check('getting started: shows again after the last tx is deleted',
@@ -2774,7 +2802,7 @@ function check(name, cond, detail) {
     JSON.stringify(stFeeBad.settings && { low: stFeeBad.settings.feeLowMultiplier, med: stFeeBad.settings.feeMediumMultiplier }));
   // Delete the fee-pill tx so the width check's row count is
   // unaffected (it expects the 8 restored txs).
-  const delFee = await fetch('/api/bitcoin/txs/' + feeTxState.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+  const delFee = await deleteTx(feeTxState.id);
   check('user controls fee pill: deleting the 4.0 sat/vB tx', delFee.status === 200, 'status=' + delFee.status);
   await rerender(appJs);
   // Save the price agreement from the UI: the setting persists,
@@ -3397,12 +3425,12 @@ function check(name, cond, detail) {
   check('live view: the check cadence drops to 10s for this section', cad10.status === 200, 'status=' + cad10.status);
   // Disarm Dom Price first, so the $160,000 crossing can never
   // broadcast it (it would fire the moment the slice updates).
-  const disP26 = await fetch('/api/bitcoin/txs/' + domPrice26.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+  const disP26 = await putTx(domPrice26.id, { enabled: false });
   check('live view: Dom Price disarms before the price move', disP26.status === 200, 'status=' + disP26.status);
   // Disarm Dom Rules OR while the stub price is $160,000 (its price rule
   // would fire); its block-height rule still provides the primary-only
   // call the stamp check needs. It is re-armed once the price is back.
-  const disOr26 = await fetch('/api/bitcoin/txs/' + domOr26.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+  const disOr26 = await putTx(domOr26.id, { enabled: false });
   check('live view: Dom Rules OR disarms (its price rule would fire at $160,000)', disOr26.status === 200, 'status=' + disOr26.status);
   await rerender(appJs);
   const priceCard26 = cardByTitle('Dom Price');
@@ -3529,7 +3557,7 @@ function check(name, cond, detail) {
 
   // (d) The check-in countdown ticks locally, and a disarmed
   // (frozen) bar is not rewritten by the local tick.
-  const disC26 = await fetch('/api/bitcoin/txs/' + domCheckin26.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) });
+  const disC26 = await putTx(domCheckin26.id, { enabled: false });
   check('live view: Dom Check-in disarms for the frozen-bar test', disC26.status === 200, 'status=' + disC26.status);
   await sleep26(11000);
   const tick26e = liveTickFn();
@@ -3543,7 +3571,7 @@ function check(name, cond, detail) {
   const frozenBar2 = checkinBar('Dom Check-in');
   check('live view: the local-only tick leaves the frozen caption unchanged',
     !!frozenBar2 && frozenBar2.caption === frozenCap, frozenBar2 ? frozenBar2.caption : 'no bar');
-  const reC26 = await fetch('/api/bitcoin/txs/' + domCheckin26.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
+  const reC26 = await putTx(domCheckin26.id, { enabled: true });
   check('live view: Dom Check-in re-arms', reC26.status === 200, 'status=' + reC26.status);
   await sleep26(11000);
   const tick26g = liveTickFn();
@@ -3560,7 +3588,7 @@ function check(name, cond, detail) {
   check('archived row: the tx adds', addArch27.status === 201, 'status=' + addArch27.status);
   const addArch27Json = addArch27.status === 201 ? await addArch27.json() : {};
   const arch27Id = (addArch27Json.tx || {}).id || null;
-  const bcArch27 = arch27Id ? await fetch('/api/bitcoin/txs/' + arch27Id + '/broadcast', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }) : null;
+  const bcArch27 = arch27Id ? await fetch('/api/bitcoin/sets/' + (addArch27Json.set || {}).id + '/broadcast', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }) : null;
   check('archived row: the manual broadcast succeeds', !!bcArch27 && bcArch27.status === 200, bcArch27 ? 'status=' + bcArch27.status : 'no id');
   const conf27 = await fetch('/api/bitcoin/confirmations');
   check('archived row: the confirmations refresh runs', conf27.status === 200, 'status=' + conf27.status);
@@ -3575,7 +3603,7 @@ function check(name, cond, detail) {
   check('archived row: it leaves the staged list',
     !activeCards27.some((c) => cardTitle(c) === 'Dom Archived'), activeCards27.map((c) => cardTitle(c)).join(','));
   if (arch27Id) {
-    const delArch27 = await fetch('/api/bitcoin/txs/' + arch27Id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const delArch27 = await deleteTx(arch27Id);
     check('archived row: the tx is removed again (fixture restored)', delArch27.status === 200, 'status=' + delArch27.status);
   }
   await rerender(appJs);
@@ -3603,8 +3631,7 @@ function check(name, cond, detail) {
   check('set card: the standalone tx adds', addSolo28.status === 201, 'status=' + addSolo28.status);
   const addSolo28Json = addSolo28.status === 201 ? await addSolo28.json() : {};
   const solo28Id = (addSolo28Json.tx || {}).id || null;
-  const addSet28 = await fetch('/api/bitcoin/sets', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label: 'Dom Set', txIds: [setM1Id, setM2Id], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } }) });
+  const addSet28 = await groupTxs({ label: 'Dom Set', txIds: [setM1Id, setM2Id], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } });
   check('set card: the set creates', addSet28.status === 201, 'status=' + addSet28.status);
   const addSet28Json = addSet28.status === 201 ? await addSet28.json() : {};
   const set28Id = (addSet28Json.set || {}).id || null;
@@ -3697,7 +3724,7 @@ function check(name, cond, detail) {
     !cardByTitle('Dom Set M1') && !cardByTitle('Dom Set M2'), '');
   for (const id of [solo28Id]) {
     if (!id) continue;
-    const del28 = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const del28 = await deleteTx(id);
     check('set card: fixture tx removed', del28.status === 200, 'status=' + del28.status);
   }
   await rerender(appJs);
@@ -3715,8 +3742,7 @@ function check(name, cond, detail) {
   check('set stale pill: the live member adds (FINNEY:2)', addStaleM2.status === 201, 'status=' + addStaleM2.status);
   const addStaleM2Json = addStaleM2.status === 201 ? await addStaleM2.json() : {};
   const staleM2Id = (addStaleM2Json.tx || {}).id || null;
-  const addStaleSet = await fetch('/api/bitcoin/sets', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label: 'Dom Stale Set', txIds: [staleM1Id, staleM2Id], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } }) });
+  const addStaleSet = await groupTxs({ label: 'Dom Stale Set', txIds: [staleM1Id, staleM2Id], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } });
   check('set stale pill: the set creates', addStaleSet.status === 201, 'status=' + addStaleSet.status);
   const addStaleSetJson = addStaleSet.status === 201 ? await addStaleSet.json() : {};
   const staleSet28Id = (addStaleSetJson.set || {}).id || null;
@@ -4047,8 +4073,7 @@ function check(name, cond, detail) {
   check('readiness set: label-less member 2 adds', addRdyM2.status === 201, 'status=' + addRdyM2.status);
   const addRdyM2Json = addRdyM2.status === 201 ? await addRdyM2.json() : {};
   const rdyM2Id = (addRdyM2Json.tx || {}).id || null;
-  const addRdySet = await fetch('/api/bitcoin/sets', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label: 'Dom Ready Set', txIds: [rdyM1Id, rdyM2Id], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } }) });
+  const addRdySet = await groupTxs({ label: 'Dom Ready Set', txIds: [rdyM1Id, rdyM2Id], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } });
   check('readiness set: the set creates', addRdySet.status === 201, 'status=' + addRdySet.status);
   const addRdySetJson = addRdySet.status === 201 ? await addRdySet.json() : {};
   const rdySetId = (addRdySetJson.set || {}).id || null;
@@ -4124,8 +4149,7 @@ function check(name, cond, detail) {
   check('readiness members: the standalone tx adds', addRdySolo.status === 201, 'status=' + addRdySolo.status);
   const addRdySoloJson = addRdySolo.status === 201 ? await addRdySolo.json() : {};
   const rdySoloId = (addRdySoloJson.tx || {}).id || null;
-  const addRdySetF = await fetch('/api/bitcoin/sets', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label: 'Dom Ready Members', txIds: [rdyM1fId, rdyM2fId], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } }) });
+  const addRdySetF = await groupTxs({ label: 'Dom Ready Members', txIds: [rdyM1fId, rdyM2fId], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } });
   check('readiness members: the set creates', addRdySetF.status === 201, 'status=' + addRdySetF.status);
   const addRdySetFJson = addRdySetF.status === 201 ? await addRdySetF.json() : {};
   const rdySetFId = (addRdySetFJson.set || {}).id || null;
@@ -4226,7 +4250,7 @@ function check(name, cond, detail) {
   }
   for (const id of [rdySoloId]) {
     if (!id) continue;
-    const delRdyF = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const delRdyF = await deleteTx(id);
     check('readiness members: fixture tx removed', delRdyF.status === 200, 'status=' + delRdyF.status);
   }
   await rerender(appJs);
@@ -4242,8 +4266,7 @@ function check(name, cond, detail) {
   check('readiness members: all-stale member 2 adds (FINNEY:0)', addStaleR2.status === 201, 'status=' + addStaleR2.status);
   const addStaleR2Json = addStaleR2.status === 201 ? await addStaleR2.json() : {};
   const staleR2Id = (addStaleR2Json.tx || {}).id || null;
-  const addStaleRSet = await fetch('/api/bitcoin/sets', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label: 'Dom Ready Stale Set', txIds: [staleR1Id, staleR2Id], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } }) });
+  const addStaleRSet = await groupTxs({ label: 'Dom Ready Stale Set', txIds: [staleR1Id, staleR2Id], trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } } });
   check('readiness members: the all-stale set creates', addStaleRSet.status === 201, 'status=' + addStaleRSet.status);
   const addStaleRSetJson = addStaleRSet.status === 201 ? await addStaleRSet.json() : {};
   const staleRSetId = (addStaleRSetJson.set || {}).id || null;
@@ -4276,8 +4299,7 @@ function check(name, cond, detail) {
   check('warnings name members: the standalone sharing the input adds', addWarnSolo.status === 201, 'status=' + addWarnSolo.status);
   const addWarnSoloJson = addWarnSolo.status === 201 ? await addWarnSolo.json() : {};
   const warnSoloId = (addWarnSoloJson.tx || {}).id || null;
-  const addWarnSet = await fetch('/api/bitcoin/sets', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ label: 'Dom Warn Set', txIds: [warnM1Id, warnM2Id], trigger: { type: 'manual', params: {} } }) });
+  const addWarnSet = await groupTxs({ label: 'Dom Warn Set', txIds: [warnM1Id, warnM2Id], trigger: { type: 'manual', params: {} } });
   check('warnings name members: the set creates', addWarnSet.status === 201, 'status=' + addWarnSet.status);
   const addWarnSetJson = addWarnSet.status === 201 ? await addWarnSet.json() : {};
   const warnSetId = (addWarnSetJson.set || {}).id || null;
@@ -4361,7 +4383,7 @@ function check(name, cond, detail) {
   }
   for (const id of [warnSoloId, warnPlainId, warnBarId]) {
     if (!id) continue;
-    const delWarn = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const delWarn = await deleteTx(id);
     check('warnings name members: fixture tx removed', delWarn.status === 200, 'status=' + delWarn.status);
   }
   await rerender(appJs);
@@ -4441,7 +4463,7 @@ function check(name, cond, detail) {
     confLine28h ? confLine28h.cls + ' | ' + confLine28h.text : 'no line');
   for (const label of ['Dom Line Stale', 'Dom Line Dropped', 'Dom Line Unconf', 'Dom Line Conf']) {
     if (!line28h[label]) continue;
-    const delL = await fetch('/api/bitcoin/txs/' + line28h[label], { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const delL = await deleteTx(line28h[label]);
     check('broadcast line: ' + label + ' removed', delL.status === 200, 'status=' + delL.status);
   }
   await rerender(appJs);
@@ -4468,7 +4490,7 @@ function check(name, cond, detail) {
     /— #4 in MARA\u2019s queue, checked 40 min ago\.$/.test(maraLine1), maraLine1 || 'no line');
   check('mara line: no mined-odds percentage on the line', maraLine1.indexOf('%') === -1, maraLine1);
   if (m28.id) {
-    const delM28 = await fetch('/api/bitcoin/txs/' + m28.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const delM28 = await deleteTx(m28.id);
     check('mara line: Dom Line MARA removed', delM28.status === 200, 'status=' + delM28.status);
   }
   await rerender(appJs);
@@ -4506,7 +4528,7 @@ function check(name, cond, detail) {
     && (derivedStored28i.broadcasted || {}).checkedAt === derivedNow28i,
     derivedStored28i ? JSON.stringify(derivedStored28i.broadcasted) : 'no tx');
   if (derivedId28i) {
-    const delD = await fetch('/api/bitcoin/txs/' + derivedId28i, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const delD = await deleteTx(derivedId28i);
     check('broadcast line: Dom Line Derived removed', delD.status === 200, 'status=' + delD.status);
   }
   await rerender(appJs);
@@ -4602,12 +4624,12 @@ function check(name, cond, detail) {
   // Restore the seeded state for the width check.
   const cad60 = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checkCadenceSeconds: 60 }) });
   check('live view: the check cadence restores to 60s', cad60.status === 200, 'status=' + cad60.status);
-  const reP26 = await fetch('/api/bitcoin/txs/' + domPrice26.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
+  const reP26 = await putTx(domPrice26.id, { enabled: true });
   check('live view: Dom Price re-arms', reP26.status === 200, 'status=' + reP26.status);
-  const reOr26 = await fetch('/api/bitcoin/txs/' + domOr26.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
+  const reOr26 = await putTx(domOr26.id, { enabled: true });
   check('live view: Dom Rules OR re-arms (stub price back to $98,200, so its price rule watches)', reOr26.status === 200, 'status=' + reOr26.status);
   if (liveNewId) {
-    const delLive = await fetch('/api/bitcoin/txs/' + liveNewId, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    const delLive = await deleteTx(liveNewId);
     check('live view: the Dom Live New tx is removed', delLive.status === 200, 'status=' + delLive.status);
   }
   await rerender(appJs);

@@ -33,7 +33,7 @@ function terminalSkipReason(tx) {
   if (tx.broadcasted) return 'already broadcast';
   const st = tx.release && tx.release.status;
   if (st === 'broadcast') return 'already broadcast';
-  if (st === 'stale') return 'transaction is stale — replace it to re-arm';
+  if (st === 'stale') return 'transaction is stale (its inputs were spent) — delete it and add a new signed transaction';
   if (st === 'submitted-slipstream') return 'submitted to Slipstream — waiting on MARA';
   return null;
 }

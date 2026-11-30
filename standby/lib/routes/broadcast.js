@@ -68,22 +68,6 @@ module.exports = async function broadcastRoutes(ctx) {
     return sendJson(res, 200, { ok: true, enabled: body.enabled, count, checkinReset, txs: serveTxs(freshTxs, fresh), sets: serveSets(fresh.bitcoin.sets || []) });
   }
 
-  // POST /api/bitcoin/txs/:id/broadcast: manual broadcast now, through the
-  // release path, ignoring clock, arm and vacation. Already broadcast is
-  // skipped.
-  const txBroadcastMatch = pathname.match(/^\/api\/bitcoin\/txs\/([^/]+)\/broadcast$/);
-  if (req.method === 'POST' && txBroadcastMatch) {
-    const tx = (state.bitcoin.txs || []).find((t) => t.id === txBroadcastMatch[1]);
-    if (!tx) return sendError(res, 404, 'no such transaction');
-    if (tx.broadcasted) {
-      return sendJson(res, 200, { ok: true, id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'already broadcast', tx: serveTx(tx, state) });
-    }
-    const r = await broadcastOne(state, tx, bitcoin.endpointsFor(state.settings), now, 'broadcast');
-    state = store.loadState(DATA_DIR);
-    const fresh = (state.bitcoin.txs || []).find((t) => t.id === tx.id);
-    return sendJson(res, 200, { ok: true, ...r, tx: serveTx(fresh, state) });
-  }
-
   // POST /api/bitcoin/txs/:id/broadcast-public: the manual escape hatch
   // for a Slipstream-pending tx, broadcasting it publicly now. On success
   // the route becomes public and it is public-pending; on failure it stays

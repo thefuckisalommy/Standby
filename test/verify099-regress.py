@@ -248,10 +248,22 @@ def tx_freeze(tx_id):
     return ((t or {}).get('checkinOffsetMs'), (t or {}).get('checkinInactiveSince'))
 
 
+def put_tx(tx_id, body, base=None):
+    return v.put_tx(base or BASE, tx_id, body)
+
+
+def delete_tx(tx_id, base=None):
+    return v.delete_tx(base or BASE, tx_id)
+
+
+def broadcast_tx(tx_id, base=None):
+    return v.broadcast_tx(base or BASE, tx_id)
+
+
 def delete_all_txs(base=BASE):
     s, st = req('GET', '/api/state', base=base)
-    for t in st.get('bitcoin', {}).get('txs', []):
-        req('DELETE', '/api/bitcoin/txs/' + t['id'], base=base)
+    for x in st.get('bitcoin', {}).get('sets', []):
+        req('DELETE', '/api/bitcoin/sets/' + x['id'], base=base)
 
 
 def release_results(base=BASE):
@@ -500,9 +512,9 @@ def main():
         check('5a the settings carry no thresholdDays after the rejected PUT',
               'thresholdDays' not in st.get('settings', {}), st.get('settings'))
         # (b) arming a price tx in the danger zone must NOT reset
-        s, r = req('PUT', '/api/bitcoin/txs/' + txp5, {'enabled': False})
+        s, r = put_tx(txp5, {'enabled': False})
         check('5b disarming the price tx (setup)', s == 200 and r.get('tx', {}).get('enabled') is False, r)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txp5, {'enabled': True})
+        s, r = put_tx(txp5, {'enabled': True})
         check('5b arming a price tx in the danger zone: no checkinReset',
               s == 200 and 'checkinReset' not in r, r)
         check('5b arming a price tx in the danger zone: the check-in clock is unchanged',
@@ -513,9 +525,9 @@ def main():
         txc5 = r['tx']['id']
         check('5c control: adding a CHECK-IN tx in the danger zone DOES reset (add-reset)',
               s == 201 and r.get('checkinReset') is True, r)
-        s, r = req('POST', '/api/bitcoin/txs/' + txp5 + '/broadcast', {})
+        s, r = broadcast_tx(txp5)
         check('5c manual broadcast of the price tx', s == 200 and r.get('action') == 'broadcast', r)
-        s, r = req('POST', '/api/bitcoin/txs/' + txc5 + '/broadcast', {})
+        s, r = broadcast_tx(txc5)
         check('5c manual broadcast of the check-in tx', s == 200 and r.get('action') == 'broadcast', r)
         s, r = req('POST', '/api/checkin', {'method': 'app'})
         check('5c check-in lands', s == 200 and r.get('ok') is True, r)
@@ -735,7 +747,7 @@ def main():
         check('7b adding the same tx WITH triggerConfirmed -> 201, with the already-spent warning',
               s == 201 and isinstance(r.get('triggerWarning'), str) and 'already spent' in r.get('triggerWarning'), r.get('triggerWarning'))
         if txu7b:
-            req('DELETE', '/api/bitcoin/txs/' + txu7b)
+            delete_tx(txu7b)
         # (c) fail-safe — both endpoints dead -> unknown, no fire
         s, r = req('PUT', '/api/settings', {'primaryApiUrl': 'http://127.0.0.1:19000',
                                             'secondaryApiUrl': 'http://127.0.0.1:19001'})
@@ -754,7 +766,7 @@ def main():
         check('7c dead endpoints -> triggerState.lastError is set',
               bool((u7c or {}).get('triggerState', {}).get('lastError')), (u7c or {}).get('triggerState'))
         check('7c dead endpoints -> the tx is not broadcast', not (u7c or {}).get('broadcasted'), (u7c or {}).get('broadcasted'))
-        req('DELETE', '/api/bitcoin/txs/' + txu7c)
+        delete_tx(txu7c)
         s, r = req('PUT', '/api/settings', {'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S})
         check('7c endpoints restored to the stubs', s == 200 and r.get('primaryApiUrl') == STUB_BASE_P, r)
         # (d) unconfirmed spend at add time is a warning only
@@ -764,22 +776,22 @@ def main():
         check('7d unconfirmed spend at add time -> 201 WITH triggerWarning (not a 400)',
               s == 201 and isinstance(r.get('triggerWarning'), str) and 'unconfirmed' in r.get('triggerWarning'), r.get('triggerWarning'))
         if txu7d:
-            req('DELETE', '/api/bitcoin/txs/' + txu7d)
+            delete_tx(txu7d)
 
         # --- 8. trigger validation at edit ------------------------------
         s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 100801), 'label': 'E8 edit test',
                                                 'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
         txe8 = r['tx']['id']
         check('8 edit test tx added', s == 201, r)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txe8, {'trigger': {'type': 'price', 'params': {'op': '>', 'value': 90000}}})
+        s, r = put_tx(txe8, {'trigger': {'type': 'price', 'params': {'op': '>', 'value': 90000}}})
         check('8 PUT with a bad trigger -> 400', s == 400 and 'invalid trigger' in (r.get('error') or ''), (s, r))
         patch_trigger_state(txe8, lastPrice=98200, lastPriceAt=iso_now(), status='watching')
         check('8 triggerState seeded on the tx', bool((state_tx(txe8) or {}).get('triggerState', {}).get('lastPrice')), state_tx(txe8))
-        s, r = req('PUT', '/api/bitcoin/txs/' + txe8, {'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1'}}})
+        s, r = put_tx(txe8, {'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1'}}})
         check('8 a valid trigger change clears triggerState',
               s == 200 and r.get('tx', {}).get('triggerState') is None
               and r.get('tx', {}).get('trigger') == {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'condition': 'spent', 'confirmations': 1}}, r)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txp6a, {'trigger': {'type': 'manual', 'params': {}}})
+        s, r = put_tx(txp6a, {'trigger': {'type': 'manual', 'params': {}}})
         check('8 a trigger change on a locked (broadcasted) tx -> 400',
               s == 400 and 'cannot be changed' in (r.get('error') or ''), (s, r))
         s, st = req('GET', '/api/state')
@@ -931,7 +943,7 @@ def main():
                                                 'triggerConfirmed': True})
         check('11d the same N=6 tx WITH triggerConfirmed -> 201', s == 201, r)
         if s == 201:
-            req('DELETE', '/api/bitcoin/txs/' + r['tx']['id'])
+            delete_tx(r['tx']['id'])
         # (e) validation: confirmations must be an integer 0..100.
         for bad, why in ((-1, 'negative'), (101, 'over 100'), (1.5, 'non-integer'), ('6', 'string'), (None, 'null')):
             s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 101109), 'label': 'U11e bad confs',
@@ -949,10 +961,10 @@ def main():
                                                 'trigger': {'type': 'checkin', 'params': {'thresholdDays': 35}}})
         txu11g = r['tx']['id'] if s == 201 else None
         check('11g a check-in tx added for the edit gate', s == 201, r)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txu11g, {'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 6}}})
+        s, r = put_tx(txu11g, {'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 6}}})
         check('11g PUT to an already-satisfied utxo rule WITHOUT triggerConfirmed -> 400',
               s == 400 and 'already spent' in (r.get('error') or ''), (s, r))
-        s, r = req('PUT', '/api/bitcoin/txs/' + txu11g, {'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 6}}, 'triggerConfirmed': True})
+        s, r = put_tx(txu11g, {'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 6}}, 'triggerConfirmed': True})
         check('11g the same PUT WITH triggerConfirmed -> 200, stored with confirmations 6',
               s == 200 and r.get('tx', {}).get('trigger') == {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'condition': 'spent', 'confirmations': 6}}, r)
 
@@ -1549,26 +1561,15 @@ def main():
                                                 'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
         check('15a the same add WITH triggerConfirmed -> 201',
               s == 201 and r.get('tx', {}).get('trigger') == {'type': 'price', 'params': {'asset': 'BTC', 'op': '>=', 'value': 90000}}, r)
-        # (b) import: the same gate, "import it anyway".
-        s, r = req('POST', '/api/bitcoin/txs/import',
-                   {'format': 'hex', 'data': craft(1, 150103), 'label': 'G15b holding import',
-                    'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}})
-        check('15b importing a holding price rule WITHOUT triggerConfirmed -> 400',
-              s == 400 and 'already' in (r.get('error') or '') and 'Import it with triggerConfirmed' in (r.get('error') or ''), (s, r))
-        s, r = req('POST', '/api/bitcoin/txs/import',
-                   {'format': 'hex', 'data': craft(1, 150103), 'label': 'G15b holding import',
-                    'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
-        check('15b the same import WITH triggerConfirmed -> 201',
-              s == 201 and r.get('tx', {}).get('txid') == txid_of(craft(1, 150103)), (s, r))
         # (c) edit: changing a trigger TO a holding price -> 400, then 200.
         s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 150105), 'label': 'G15c edit base',
                                                 'trigger': {'type': 'manual', 'params': {}}})
         txg15c = r['tx']['id'] if s == 201 else None
         check('15c a manual tx added for the edit gate', s == 201, r)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txg15c, {'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}})
+        s, r = put_tx(txg15c, {'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}})
         check('15c editing a trigger TO a holding price WITHOUT triggerConfirmed -> 400',
               s == 400 and 'already' in (r.get('error') or '') and 'Save it with triggerConfirmed' in (r.get('error') or ''), (s, r))
-        s, r = req('PUT', '/api/bitcoin/txs/' + txg15c, {'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
+        s, r = put_tx(txg15c, {'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
         check('15c the same edit WITH triggerConfirmed -> 200, stored as a price rule',
               s == 200 and r.get('tx', {}).get('trigger') == {'type': 'price', 'params': {'asset': 'BTC', 'op': '>=', 'value': 90000}}, r)
         # (d) not past the threshold -> adds normally, no block.
@@ -1643,7 +1644,7 @@ def main():
               st.get('state') == 'on-track' and st.get('label') == 'On track', st.get('state'))
         # A disarmed check-in tx keeps a frozen bar (enabled false, not
         # advancing); the top-level due comes from the armed tx.
-        s, r = req('PUT', '/api/bitcoin/txs/' + txb16b, {'enabled': False})
+        s, r = put_tx(txb16b, {'enabled': False})
         check('16 disarming the 10d tx', s == 200 and r.get('tx', {}).get('enabled') is False, r)
         s, st = req('GET', '/api/status')
         bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
@@ -1654,7 +1655,7 @@ def main():
         check('16 the top-level due still comes from the armed tx only (the 35d bar)',
               st.get('nextDue') == bars.get(txb16a, {}).get('nextDue') and st.get('windowDays') == 35,
               (st.get('nextDue'), st.get('windowDays')))
-        s, r = req('PUT', '/api/bitcoin/txs/' + txb16b, {'enabled': True})
+        s, r = put_tx(txb16b, {'enabled': True})
         check('16 re-arming the 10d tx', s == 200 and r.get('tx', {}).get('enabled') is True, r)
         # Held by the grace: each bar reads 40 of its own threshold, and
         # past due reads 'grace', never 'release-due' (the grace does not
@@ -2502,7 +2503,7 @@ def main():
         s, r = req('POST', '/api/checkin', {'method': 'app'})
         check('21c check-in lands', s == 200 and r.get('ok') is True, r)
         set_clock(13)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txv21c, {'enabled': False})
+        s, r = put_tx(txv21c, {'enabled': False})
         check('21c disarming the tx at 13/25', s == 200 and r.get('tx', {}).get('enabled') is False, r)
         set_clock_margin(27)
         set_tx_freeze(txv21c, inactive_since=iso_ago(days=14))
@@ -2515,7 +2516,7 @@ def main():
               st.get('state') == 'on-track', st.get('state'))
         check('21c disarmed +14d simulated: the top-level due is null (no armed tx drives it)',
               st.get('nextDue') is None and st.get('windowDays') is None, (st.get('nextDue'), st.get('windowDays')))
-        s, r = req('PUT', '/api/bitcoin/txs/' + txv21c, {'enabled': True})
+        s, r = put_tx(txv21c, {'enabled': True})
         check('21c re-arming the tx', s == 200 and r.get('tx', {}).get('enabled') is True, r)
         off_ms, inact = tx_freeze(txv21c)
         check('21c re-arming banks the 14-day offset (and closes the period)',
@@ -2584,7 +2585,7 @@ def main():
         txv21e = r['tx']['id'] if s == 201 else None
         check('21e setup: the 25d check-in tx added', s == 201, r)
         set_clock(30)  # 5 days past due
-        s, r = req('PUT', '/api/bitcoin/txs/' + txv21e, {'enabled': False})
+        s, r = put_tx(txv21e, {'enabled': False})
         check('21e disarming the past-due tx', s == 200 and r.get('tx', {}).get('enabled') is False, r)
         s, r, res = release_results()
         check('21e an automatic release does NOT fire a disarmed tx (evaluated, listed as skipped — 0.8.4)',
@@ -2595,7 +2596,7 @@ def main():
         s, st = req('GET', '/api/status')
         check('21e the card is on-track, not release-due, with the tx disarmed past due',
               st.get('state') == 'on-track', st.get('state'))
-        s, r = req('POST', '/api/bitcoin/txs/' + txv21e + '/broadcast', {})
+        s, r = broadcast_tx(txv21e)
         check('21e Broadcast Now on the disarmed tx SUCCEEDS (manual bypasses disarm)',
               s == 200 and r.get('action') == 'broadcast', r)
         check('21e the disarmed tx is broadcast after the manual broadcast',
@@ -2609,7 +2610,7 @@ def main():
                                                 'trigger': {'type': 'checkin', 'params': {'thresholdDays': 25}}})
         txv21e_dis = r['tx']['id'] if s == 201 else None
         check('21e setup: the to-be-disarmed tx added', s == 201, r)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txv21e_dis, {'enabled': False})
+        s, r = put_tx(txv21e_dis, {'enabled': False})
         check('21e disarming the second tx', s == 200 and r.get('tx', {}).get('enabled') is False, r)
         s, r = req('POST', '/api/broadcast/all', {'armedOnly': True, 'ids': [txv21e_armed, txv21e_dis]})
         check('21e Broadcast Armed sends the armed tx only (the disarmed one is skipped)',
@@ -2704,7 +2705,7 @@ def main():
         s, r = req('POST', '/api/checkin', {'method': 'app'})
         check('21g check-in lands', s == 200 and r.get('ok') is True, r)
         set_clock(13)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txv21g, {'enabled': False})
+        s, r = put_tx(txv21g, {'enabled': False})
         check('21g disarming the tx at 13/25', s == 200 and r.get('tx', {}).get('enabled') is False, r)
         # 5 days pass disarmed only.
         set_clock_margin(18)
@@ -2735,7 +2736,7 @@ def main():
         bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21g still disarmed after vacation off: the bar stays frozen at 13 of 25',
               bars.get(txv21g, {}).get('daysSince') == 13, bars.get(txv21g))
-        s, r = req('PUT', '/api/bitcoin/txs/' + txv21g, {'enabled': True})
+        s, r = put_tx(txv21g, {'enabled': True})
         check('21g re-arming the tx', s == 200 and r.get('tx', {}).get('enabled') is True, r)
         off_ms, inact = tx_freeze(txv21g)
         check('21g re-arming banks ONE 14-day offset (not 5 + 9 + 9, not 9)',
@@ -2762,7 +2763,7 @@ def main():
                                                 'trigger': {'type': 'checkin', 'params': {'thresholdDays': 25}}})
         txv21h = r['tx']['id'] if s == 201 else None
         check('21h setup: the 25d check-in tx added', s == 201, r)
-        s, r = req('PUT', '/api/bitcoin/txs/' + txv21h, {'enabled': False})
+        s, r = put_tx(txv21h, {'enabled': False})
         check('21h disarming the tx (so it carries an open inactive period)', s == 200, r)
         s, bak = req('POST', '/api/backup', {})
         bak_tx = [holder_of(bak.get('state', {}), txv21h)]

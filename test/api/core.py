@@ -340,7 +340,7 @@ def run():
           s == 200 and one.get('verdict') != 'blocked' and len(one.get('spent', [])) == 0, one)
     req('POST', '/__test__/txindex', {'enabled': True}, base=_rpc_base)
     # Broadcast by hand: sent once, confirmed, then recognised as ours.
-    s, r = req('POST', '/api/bitcoin/txs/' + _ready45 + '/broadcast', {}, base=_ab43)
+    s, r = broadcast_tx(_ready45, base=_ab43)
     check('45 broadcast: sent over RPC', s == 200 and (r.get('tx') or {}).get('broadcasted'), (s, r))
     s, sent = req('GET', '/__test__/sent', base=_rpc_base)
     check('45 broadcast: the node received exactly that hex', sent == [v.craft(1, 120000)], len(sent))

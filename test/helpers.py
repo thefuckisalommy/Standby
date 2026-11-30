@@ -64,6 +64,59 @@ def req(method, path, body=None, base=None, timeout=20, headers=None):
             return e.code, {}
 
 
+def set_of_tx(base, tx_id):
+    """The served set a transaction is in, or None."""
+    s, st = req('GET', '/api/state', base=base)
+    for x in (st.get('bitcoin', {}) or {}).get('sets', []) or []:
+        if tx_id in (x.get('txIds') or []):
+            return x
+    return None
+
+
+def put_tx(base, tx_id, body):
+    """Change a transaction as the page does: its notes on the transaction,
+    everything else (arm, trigger, label, route) on its set."""
+    rest = {k: val for k, val in body.items() if k != 'notes'}
+    if 'notes' in body:
+        s, r = req('PUT', '/api/bitcoin/txs/' + tx_id, {'notes': body['notes']}, base=base)
+        if s != 200 or not rest:
+            return s, r
+    x = set_of_tx(base, tx_id)
+    if not x:
+        return 404, {'error': 'no such transaction'}
+    s, r = req('PUT', '/api/bitcoin/sets/' + x['id'], rest, base=base)
+    if s == 200:
+        # The transaction as served after the change, like the old
+        # transaction route answered.
+        _, st = req('GET', '/api/state', base=base)
+        r['tx'] = next((t for t in st.get('bitcoin', {}).get('txs', []) if t.get('id') == tx_id), None)
+    return s, r
+
+
+def delete_tx(base, tx_id):
+    """Delete a transaction as the page does: through its set (a set of
+    one goes with it)."""
+    x = set_of_tx(base, tx_id)
+    if not x:
+        return 404, {'error': 'no such transaction'}
+    if len(x['txIds']) == 1:
+        return req('DELETE', '/api/bitcoin/sets/' + x['id'], base=base)
+    return req('PUT', '/api/bitcoin/sets/' + x['id'], {'txIds': [i for i in x['txIds'] if i != tx_id]}, base=base)
+
+
+def broadcast_tx(base, tx_id):
+    """Broadcast a transaction now as the page does (its set's Broadcast);
+    returns its own result with the served transaction as 'tx'."""
+    x = set_of_tx(base, tx_id)
+    if not x:
+        return 404, {'error': 'no such transaction'}
+    s, r = req('POST', '/api/bitcoin/sets/' + x['id'] + '/broadcast', {}, base=base)
+    one = next((y for y in r.get('results', []) if y.get('id') == tx_id), {}) if s == 200 else r
+    _, st = req('GET', '/api/state', base=base)
+    one = dict(one, tx=next((t for t in st.get('bitcoin', {}).get('txs', []) if t.get('id') == tx_id), None))
+    return s, one
+
+
 def craft_prev(prev_txid, vout, value=100000):
     """A one-input, one-output transaction spending prev_txid:vout (empty
     signature: the app does not verify signatures).

@@ -25,7 +25,7 @@ def run():
     check('24 cache: second watching fee tx adds', s == 201, (s, r))
     fee2 = r['tx']['id'] if s == 201 else None
     for tid in (fee1, fee2):
-        s, r = req('PUT', '/api/bitcoin/txs/' + tid, {'enabled': False})
+        s, r = put_tx(tid, {'enabled': False})
     check('24 cache: both fee txs disarm (disarmed staged txs are still evaluated)', s == 200, (s, r))
     # Pointing the secondary at a closed port busts the cache: the
     # first evaluation fetches, the second reads it.
@@ -388,7 +388,7 @@ def run():
         check('31 race: the tx is created mid-fetch (201)', s == 201, (s, r))
         race_tx_id = (r or {}).get('tx', {}).get('id')
         check('31 race: the created tx has an id', isinstance(race_tx_id, str) and bool(race_tx_id), race_tx_id)
-        s, r = req('PUT', '/api/bitcoin/txs/' + race_tx_id, {'enabled': False}, base=lp_base)
+        s, r = put_tx(race_tx_id, {'enabled': False}, base=lp_base)
         check('31 race: the tx disarms mid-fetch (200, enabled False)',
               s == 200 and r.get('tx', {}).get('enabled') is False, (s, r))
         mid = lp_bitcoin()

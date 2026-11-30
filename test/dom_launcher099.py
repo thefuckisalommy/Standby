@@ -119,7 +119,7 @@ try:
         s, r = v.req('POST', '/api/bitcoin/txs', body, base=BASE)
         assert s == 201, r
         tid = r['tx']['id']
-        s, r = v.req('PUT', '/api/bitcoin/txs/' + tid, {'enabled': True}, base=BASE)
+        s, r = v.put_tx(BASE, tid, {'enabled': True})
         assert s == 200, r
     s, r = v.req('POST', '/api/bitcoin/connection/test', {}, base=BASE)
     assert r.get('ok') is True, r

@@ -735,7 +735,7 @@ function preBroadcastCheck(tx, logKind, opts) {
   if (!ftx) return { ok: false, reason: 'transaction was deleted' };
   if (ftx.hex !== tx.hex) return { ok: false, reason: 'transaction was replaced' };
   if (ftx.broadcasted || (ftx.release && ftx.release.status === 'broadcast')) return { ok: false, reason: 'already broadcast' };
-  if (ftx.release && ftx.release.status === 'stale') return { ok: false, reason: 'transaction is stale — replace it to re-arm' };
+  if (ftx.release && ftx.release.status === 'stale') return { ok: false, reason: 'transaction is stale (its inputs were spent) — delete it and add a new signed transaction' };
   // A tx already submitted to Slipstream is not re-submitted;
   // refreshMaraWaiting moves it on. The exception is the manual "Broadcast
   // publicly" escape hatch (forcePublic).
