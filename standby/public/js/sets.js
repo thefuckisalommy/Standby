@@ -645,12 +645,13 @@ $('set-modal').addEventListener('click', function (e) {
   if (e.target === $('set-modal')) cancelSet();
 });
 
-// Save. Add: the first filled entry creates the set (label, trigger, arm,
-// route), the others join it. Edit: new entries join the set first (with
-// its route), then one PUT for the set (label, arm, trigger, route, and
-// the members, a deleted one left out), then each changed note. Deleting
-// asks first. Errors stay in the popup; a failure part way keeps what was
-// added so far.
+// Save, in an order where no step leaves the set less safe than the
+// result: Edit saves the set first (label, arm, trigger, route, and the
+// members, a deleted one left out), then the new entries join it, then
+// each changed note. Add: one entry creates the set; with several, the
+// set is created unarmed, the rest join it, and it is armed last.
+// Deleting asks first. An error before anything is saved stays in the
+// popup; one part way closes it and says what was saved.
 var setDeleteConfirmed = false;
 $('btn-set-save').addEventListener('click', async function () {
   var adding = setAdding;
@@ -681,53 +682,60 @@ $('btn-set-save').addEventListener('click', async function () {
     return (async function () {
       var created = [];
       var setId = editingSetId;
+      var saved = false; // something is stored: a later error is a partial save
       var checkinReset = false;
       var triggerWarning = null;
+      var armLast = adding && armed && newTxs.length > 1;
+      function note(r) {
+        if (r && r.checkinReset) checkinReset = true;
+        if (r && r.triggerWarning) triggerWarning = r.triggerWarning;
+      }
       try {
         if (adding) await saveBitcoinSettings();
-        // New transactions: the first one of an Add creates the set; the
-        // rest join it.
+        if (!adding) {
+          var body = setEditLocked ? { label: label } : { label: label, trigger: trig, enabled: armed };
+          if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
+          // A member left out is deleted; with no deletion txIds is omitted.
+          if (removedCount) body.txIds = keptNow;
+          if (triggerConfirmed) body.triggerConfirmed = true;
+          note(await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(editingSetId), body));
+          saved = true;
+        }
         for (var i = 0; i < newTxs.length; i++) {
           var txBody = { txHex: newTxs[i].hex, notes: newTxs[i].notes, broadcastVia: newVia, publicFallbackDays: newFb };
           if (setId) txBody.setId = setId;
           else {
             if (newTxs.length > 1) txBody.setLabel = label; else txBody.label = label;
-            txBody.trigger = trig; txBody.enabled = armed;
+            txBody.trigger = trig; txBody.enabled = armed && !armLast;
           }
           if (triggerConfirmed) txBody.triggerConfirmed = true;
           var cr = await api('POST', '/api/bitcoin/txs', txBody);
           created.push(cr.tx);
+          saved = true;
           if (!setId && cr.set) setId = cr.set.id;
-          if (cr.checkinReset) checkinReset = true;
-          if (cr.triggerWarning) triggerWarning = cr.triggerWarning;
+          note(cr);
         }
-        var doneMsg;
-        if (adding) {
-          doneMsg = (created.length === 1 ? 'Transaction added' : 'Trigger set "' + (label || 'Untitled set') + '" created with ' + created.length + ' transactions')
-            + (armed ? ' and armed. ' : ', unarmed. ') + (created.length === 1 ? 'TXID ' : 'TXIDs ')
-            + created.map(function (t) { return t.txid; }).join(', ') + (armed ? ' — use the switch to disarm it.' : ' — use the switch to arm it.');
-        } else {
-          var body = setEditLocked ? { label: label } : { label: label, trigger: trig, enabled: armed };
-          if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
-          // Kept plus new members (already in the set); one left out is
-          // deleted. With no deletion txIds is omitted. A locked set never
-          // changes members.
-          if (removedCount) body.txIds = keptNow.concat(created.map(function (t) { return t.id; }));
-          if (triggerConfirmed) body.triggerConfirmed = true;
-          var r = await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(editingSetId), body);
-          if (r && r.triggerWarning) triggerWarning = r.triggerWarning;
-          // Each kept transaction's notes, where changed.
-          for (var n = 0; n < setEditMembers.length; n++) {
-            var mt = setEditMembers[n];
-            var notesEl = setMemberNotesEls[mt.id];
-            if (notesEl && notesEl.value !== (mt.notes || '')) {
-              await api('PUT', '/api/bitcoin/txs/' + encodeURIComponent(mt.id), { notes: notesEl.value });
-            }
+        if (armLast) {
+          // The trigger rides along, so the server's already-satisfied
+          // gate checks it as it is armed.
+          var armBody = { enabled: true, trigger: trig };
+          if (triggerConfirmed) armBody.triggerConfirmed = true;
+          note(await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(setId), armBody));
+        }
+        for (var n = 0; n < setEditMembers.length; n++) {
+          var mt = setEditMembers[n];
+          var notesEl = setMemberNotesEls[mt.id];
+          if (notesEl && notesEl.value !== (mt.notes || '')) {
+            await api('PUT', '/api/bitcoin/txs/' + encodeURIComponent(mt.id), { notes: notesEl.value });
           }
-          doneMsg = 'Saved.'
+        }
+        var doneMsg = adding
+          ? (created.length === 1 ? 'Transaction added' : 'Trigger set "' + (label || 'Untitled set') + '" created with ' + created.length + ' transactions')
+            + (armed ? ' and armed. ' : ', unarmed. ') + (created.length === 1 ? 'TXID ' : 'TXIDs ')
+            + created.map(function (t) { return t.txid; }).join(', ') + (armed ? ' — use the switch to disarm it.' : ' — use the switch to arm it.')
+          : 'Saved.'
             + (created.length ? ' Added ' + created.length + (created.length === 1 ? ' transaction.' : ' transactions.') : '')
             + (removedCount ? ' Deleted ' + removedCount + (removedCount === 1 ? ' transaction.' : ' transactions.') : '');
-        }
         if (checkinReset) doneMsg += ' Your check-in was reset to today.';
         if (triggerWarning) doneMsg += ' ' + triggerWarning;
         cancelSet();
@@ -735,19 +743,23 @@ $('btn-set-save').addEventListener('click', async function () {
         await load();
       } catch (e) {
         // The server's already-satisfied gate backs up the pre-check (the
-        // price can cross in between), unless something was already
-        // created (then it is a partial save).
+        // price can cross in between). Retrying with the confirm repeats
+        // only steps that are safe to repeat.
         if (created.length === 0 && e.message && e.message.indexOf('would fire on the next evaluation') !== -1) {
           showConfirm(satisfiedTitle, 'This rule is already satisfied — it would fire on the next evaluation. ' + verb + ' it anyway?', function () { doSave(true); }, verb + ' anyway');
           return;
         }
-        if (created.length) {
-          await load();
-          setMsg($('set-msg'), 'Added ' + created.length + ' of ' + newTxs.length + ' transactions to the set before the error: ' + e.message
-            + (adding ? '' : ' Its other changes were not saved.'), false);
-          return;
-        }
-        setMsg($('set-msg'), e.message, false);
+        if (!saved) { setMsg($('set-msg'), e.message, false); return; }
+        // Part saved: close, so a retry cannot send the same transactions
+        // again, and say what is stored.
+        var partMsg = armLast && created.length === newTxs.length
+          ? 'Trigger set "' + (label || 'Untitled set') + '" was created with ' + created.length + ' transactions but left unarmed: ' + e.message + ' Use the switch to arm it.'
+          : (adding ? 'Added ' + created.length + ' of ' + newTxs.length + ' transactions'
+            : 'Saved the set' + (newTxs.length ? ' and added ' + created.length + ' of ' + newTxs.length + ' new transactions' : ''))
+            + ' before an error: ' + e.message + (created.length < newTxs.length ? ' Use Edit to add the rest.' : '');
+        cancelSet();
+        setMsg($('btc-all-msg'), partMsg, false);
+        await load();
       }
     })();
   }
@@ -759,17 +771,17 @@ $('btn-set-save').addEventListener('click', async function () {
     return;
   }
   setDeleteConfirmed = false;
-  // A check-in rule inside its danger zone could fire soon once a
-  // transaction is added, so confirm first (the server resets the
-  // check-in anyway). With several check-in rules, the soonest measures
-  // the window.
-  if (newTxs.length) {
+  // Adding to an armed set whose check-in rule is inside its danger zone
+  // resets the check-in on the server (it could fire soon), so confirm
+  // first; an unarmed set resets nothing. With several check-in rules,
+  // the soonest measures the window.
+  if (newTxs.length && armed) {
     var ckTh = minSetCheckinThreshold(trig);
     var dz = ckTh === null ? null : dangerZone(ckTh);
     if (dz) {
       showConfirm('Reset your check-in?',
         dz.overdue
-          ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago. A new transaction is armed by default, so it would broadcast on the next check. Adding it will reset your check-in to today and restart the countdown.'
+          ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago, so an armed transaction would broadcast on the next check. Adding it will reset your check-in to today and restart the countdown.'
           : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. Adding it will reset your check-in to today and restart the countdown.',
         function () { doSave(); }, 'Add and reset');
       return;

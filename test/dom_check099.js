@@ -4511,6 +4511,94 @@ function check(name, cond, detail) {
   }
   await rerender(appJs);
 
+  // --- 29. save order, partial saves, the check-in confirm (0.8.30) ---
+  // Every step of a save leaves the set no less safe than the result:
+  // Add with several transactions creates the set unarmed and arms it
+  // last; Edit saves the set before new transactions join it.
+  const log29 = [];
+  const fetch29 = global.fetch;
+  global.fetch = (path, opts) => {
+    const m = (opts && opts.method) || 'GET';
+    if (m !== 'GET' && !/\/api\/settings$/.test(path)) log29.push({ m, path, body: opts && opts.body ? JSON.parse(opts.body) : null });
+    return fetch29(path, opts);
+  };
+  const steps29 = () => log29.map((x) => x.m + ' ' + x.path.replace(/\/[a-z]+_[0-9a-f]+$/, '/:id'));
+  els['btn-btc-add-open'].click();
+  document.getElementById('set-label').value = 'Dom Order Set';
+  els['btn-set-add-tx'].click();
+  addHex(0).value = craftHex(1, 460001);
+  addHex(1).value = craftHex(2, 460002);
+  els['btn-set-save'].click();
+  await waitForRender();
+  check('save order: Add with two creates the set unarmed, adds the second, then arms it',
+    JSON.stringify(steps29()) === JSON.stringify(['POST /api/bitcoin/txs', 'POST /api/bitcoin/txs', 'PUT /api/bitcoin/sets/:id'])
+    && log29[0].body.enabled === false && log29[2].body.enabled === true && !!log29[2].body.trigger, JSON.stringify(log29));
+  const st29 = await (await fetch('/api/state')).json();
+  const set29 = (st29.bitcoin.sets || []).find((x) => x.label === 'Dom Order Set');
+  check('save order: the set ends armed with both transactions', !!set29 && set29.enabled === true && set29.txIds.length === 2, JSON.stringify(set29));
+  log29.length = 0;
+  await rerender(appJs);
+  const card29 = listCards('active').find((c) => cardTitle(c) === 'Dom Order Set');
+  if (card29) cardButton(card29, 'Edit').click();
+  els['set-enabled'].checked = false;
+  els['btn-set-add-tx'].click();
+  addHex(0).value = craftHex(3, 460003);
+  els['btn-set-save'].click();
+  await waitForRender();
+  check('save order: Edit saves the set (disarmed) before the new transaction joins',
+    JSON.stringify(steps29()) === JSON.stringify(['PUT /api/bitcoin/sets/:id', 'POST /api/bitcoin/txs'])
+    && log29[0].body.enabled === false, JSON.stringify(log29));
+  const st29b = await (await fetch('/api/state')).json();
+  const set29b = (st29b.bitcoin.sets || []).find((x) => x.label === 'Dom Order Set');
+  check('save order: the set ends unarmed with three transactions', !!set29b && set29b.enabled === false && set29b.txIds.length === 3, JSON.stringify(set29b));
+  // A failure part way closes the popup and says what was stored.
+  log29.length = 0;
+  els['btn-btc-add-open'].click();
+  document.getElementById('set-label').value = 'Dom Partial Set';
+  els['btn-set-add-tx'].click();
+  addHex(0).value = craftHex(4, 460004);
+  addHex(1).value = 'abcd';
+  els['btn-set-save'].click();
+  await waitForRender();
+  check('partial save: the popup closes', !els['set-modal'].classList.contains('open'), '');
+  check('partial save: the list message says 1 of 2 was added and to use Edit for the rest',
+    els['btc-all-msg'].textContent.indexOf('Added 1 of 2 transactions') !== -1 && els['btc-all-msg'].textContent.indexOf('Use Edit to add the rest') !== -1,
+    els['btc-all-msg'].textContent);
+  const st29c = await (await fetch('/api/state')).json();
+  const set29c = (st29c.bitcoin.sets || []).find((x) => x.label === 'Dom Partial Set');
+  check('partial save: the set holds the one that was added, unarmed (it was to be armed last)',
+    !!set29c && set29c.txIds.length === 1 && set29c.enabled === false, JSON.stringify(set29c));
+  global.fetch = fetch29;
+  // The check-in confirm shows only when the set ends up armed (the
+  // server resets nothing for an unarmed one). The page clock is moved 34
+  // days on, so a 35-day rule is in its danger zone.
+  const now29 = Date.now;
+  Date.now = () => now29() + 34 * 86400000;
+  try {
+    els['btn-btc-add-open'].click();
+    addHex(0).value = craftHex(5, 460005);
+    els['set-enabled'].checked = false;
+    els['btn-set-save'].click();
+    await waitForRender();
+    check('check-in confirm: none when adding unarmed', !els['confirm-modal'].classList.contains('open'),
+      els['confirm-title'] && els['confirm-title'].textContent);
+    els['btn-btc-add-open'].click();
+    addHex(0).value = craftHex(6, 460006);
+    els['btn-set-save'].click();
+    await waitForRender();
+    check('check-in confirm: asked when adding armed', els['confirm-modal'].classList.contains('open')
+      && els['confirm-title'].textContent === 'Reset your check-in?', els['confirm-title'] && els['confirm-title'].textContent);
+    check('check-in confirm: no "armed by default" wording', elText(els['confirm-modal']).indexOf('armed by default') === -1, elText(els['confirm-modal']));
+    els['confirm-cancel'].click();
+    els['btn-set-cancel'].click();
+  } finally { Date.now = now29; }
+  const st29d = await (await fetch('/api/state')).json();
+  for (const x of (st29d.bitcoin.sets || []).filter((y) => /^Dom (Order|Partial) Set$/.test(y.label) || (y.txIds.length === 1 && (st29d.bitcoin.txs || []).some((t) => t.id === y.txIds[0] && t.totalOutSats === '460005')))) {
+    const d29 = await fetch('/api/bitcoin/sets/' + x.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+    check('save order: fixture set removed', d29.status === 200, 'status=' + d29.status);
+  }
+  await rerender(appJs);
+
   // Restore the seeded state for the width check.
   const cad60 = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checkCadenceSeconds: 60 }) });
   check('live view: the check cadence restores to 60s', cad60.status === 200, 'status=' + cad60.status);
