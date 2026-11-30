@@ -284,9 +284,9 @@ function selectValues(html, id) {
   return [...block.matchAll(/value="([^"]+)"/g)].map((m) => m[1]);
 }
 // A 1-in/1-out tx spending FINNEY:1 (same shape as helpers.craft).
-function craftHex(vout, value) {
+function craftHex(vout, value, prevTxid) {
   const FINNEY = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
-  const prev = Buffer.from(FINNEY, 'hex').reverse();
+  const prev = Buffer.from(prevTxid || FINNEY, 'hex').reverse();
   const voutBuf = Buffer.alloc(4); voutBuf.writeUInt32LE(vout);
   const valBuf = Buffer.alloc(8); valBuf.writeBigUInt64LE(BigInt(value));
   const script = Buffer.concat([Buffer.from([0x76, 0xa9, 0x14]), Buffer.alloc(20), Buffer.from([0x88, 0xac])]);
@@ -342,6 +342,15 @@ async function groupTxs(body) {
   const served = await (await fetch('/api/state')).json();
   const set = (served.bitcoin.sets || []).find((x) => x.id === id);
   return { status: set ? 201 : 500, json: async () => ({ set }) };
+}
+// Saving transactions that spend the same coins as stored ones asks
+// first; tests not about that confirm go on.
+async function acceptSharedCoins() {
+  if (els['confirm-modal'] && els['confirm-modal'].classList.contains('open')
+      && els['confirm-title'].textContent === 'Spends the same coins as another transaction?') {
+    els['confirm-proceed'].click();
+    await waitForRender();
+  }
 }
 // Change or delete a transaction as the page does: through its set (a
 // set of one goes with its transaction). Answer like fetch.
@@ -3840,6 +3849,7 @@ function check(name, cond, detail) {
   entryField28c(entry228c, 'set-new-tx-hex').value = craftHex(2, 450002);
   els['btn-set-save'].click();
   await waitForRender();
+  await acceptSharedCoins();
   check('add trigger set: the popup closes on save',
     els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
   check('add trigger set: the confirmation names the new set and both transactions',
@@ -3979,6 +3989,7 @@ function check(name, cond, detail) {
     !!memberRemove28d(memberBox28d(0)) && memberRemove28d(memberBox28d(0)).disabled === false, '');
   els['btn-set-save'].click();
   await waitForRender();
+  await acceptSharedCoins();
   check('one construct: the popup closes on save',
     els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
   check('one construct: the confirmation says one transaction was added',
@@ -4022,6 +4033,7 @@ function check(name, cond, detail) {
     els['confirm-title'] && els['confirm-title'].textContent);
   els['confirm-proceed'].click();
   await waitForRender();
+  await acceptSharedCoins();
   check('one construct: the popup closes after the confirmed save',
     els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
   check('one construct: the confirmation names the deleted transaction',
@@ -4539,9 +4551,13 @@ function check(name, cond, detail) {
   // last; Edit saves the set before new transactions join it.
   const log29 = [];
   const fetch29 = global.fetch;
+  let failHex29 = null; // an add of this hex answers a simulated server error
   global.fetch = (path, opts) => {
     const m = (opts && opts.method) || 'GET';
-    if (m !== 'GET' && !/\/api\/settings$/.test(path)) log29.push({ m, path, body: opts && opts.body ? JSON.parse(opts.body) : null });
+    if (failHex29 && path === '/api/bitcoin/txs' && m === 'POST' && opts.body.indexOf(failHex29) !== -1) {
+      return Promise.resolve(new Response(JSON.stringify({ error: 'simulated failure' }), { status: 500, headers: { 'Content-Type': 'application/json' } }));
+    }
+    if (m !== 'GET' && !/\/api\/settings$/.test(path) && path !== '/api/bitcoin/txs/preview') log29.push({ m, path, body: opts && opts.body ? JSON.parse(opts.body) : null });
     return fetch29(path, opts);
   };
   const steps29 = () => log29.map((x) => x.m + ' ' + x.path.replace(/\/[a-z]+_[0-9a-f]+$/, '/:id'));
@@ -4552,6 +4568,7 @@ function check(name, cond, detail) {
   addHex(1).value = craftHex(2, 460002);
   els['btn-set-save'].click();
   await waitForRender();
+  await acceptSharedCoins();
   check('save order: Add with two creates the set unarmed, adds the second, then arms it',
     JSON.stringify(steps29()) === JSON.stringify(['POST /api/bitcoin/txs', 'POST /api/bitcoin/txs', 'PUT /api/bitcoin/sets/:id'])
     && log29[0].body.enabled === false && log29[2].body.enabled === true && !!log29[2].body.trigger, JSON.stringify(log29));
@@ -4567,13 +4584,14 @@ function check(name, cond, detail) {
   addHex(0).value = craftHex(3, 460003);
   els['btn-set-save'].click();
   await waitForRender();
+  await acceptSharedCoins();
   check('save order: Edit saves the set (disarmed) before the new transaction joins',
     JSON.stringify(steps29()) === JSON.stringify(['PUT /api/bitcoin/sets/:id', 'POST /api/bitcoin/txs'])
     && log29[0].body.enabled === false, JSON.stringify(log29));
   const st29b = await (await fetch('/api/state')).json();
   const set29b = (st29b.bitcoin.sets || []).find((x) => x.label === 'Dom Order Set');
   check('save order: the set ends unarmed with three transactions', !!set29b && set29b.enabled === false && set29b.txIds.length === 3, JSON.stringify(set29b));
-  // A failure part way closes the popup and says what was stored.
+  // An invalid entry is caught by the check before anything is saved.
   log29.length = 0;
   els['btn-btc-add-open'].click();
   document.getElementById('set-label').value = 'Dom Partial Set';
@@ -4582,6 +4600,17 @@ function check(name, cond, detail) {
   addHex(1).value = 'abcd';
   els['btn-set-save'].click();
   await waitForRender();
+  check('pre-save check: an invalid transaction stops the save in the popup (nothing sent)',
+    els['set-modal'].classList.contains('open') && els['set-msg'].textContent.indexOf('invalid transaction') !== -1 && log29.length === 0,
+    els['set-msg'].textContent + ' ' + JSON.stringify(steps29()));
+  // A failure part way (here the server refusing the second add) closes
+  // the popup and says what was stored.
+  addHex(1).value = craftHex(5, 460014);
+  failHex29 = addHex(1).value;
+  els['btn-set-save'].click();
+  await waitForRender();
+  await acceptSharedCoins();
+  failHex29 = null;
   check('partial save: the popup closes', !els['set-modal'].classList.contains('open'), '');
   check('partial save: the list message says 1 of 2 was added and to use Edit for the rest',
     els['btc-all-msg'].textContent.indexOf('Added 1 of 2 transactions') !== -1 && els['btc-all-msg'].textContent.indexOf('Use Edit to add the rest') !== -1,
@@ -4597,6 +4626,7 @@ function check(name, cond, detail) {
   addHex(0).value = craftHex(7, 460007);
   els['btn-set-save'].click();
   await waitForRender();
+  await acceptSharedCoins();
   const st29r = await (await fetch('/api/state')).json();
   const set29r = (st29r.bitcoin.sets || []).find((x) => x.label === 'Dom Replace Set');
   const old29r = set29r ? set29r.txIds[0] : null;
@@ -4613,6 +4643,7 @@ function check(name, cond, detail) {
     els['confirm-modal'].classList.contains('open') && els['confirm-title'].textContent === 'Delete a transaction?', els['confirm-title'].textContent);
   els['confirm-proceed'].click();
   await waitForRender();
+  await acceptSharedCoins();
   check('replace: saved unarmed, the new one joins, then the old one goes and it is armed last',
     JSON.stringify(steps29()) === JSON.stringify(['PUT /api/bitcoin/sets/:id', 'POST /api/bitcoin/txs', 'PUT /api/bitcoin/sets/:id'])
     && log29[0].body.enabled === false && !('txIds' in log29[0].body)
@@ -4623,6 +4654,39 @@ function check(name, cond, detail) {
   check('replace: the set ends armed with only the new transaction',
     !!set29r2 && set29r2.enabled === true && set29r2.txIds.length === 1 && set29r2.txIds[0] !== old29r
     && !(st29r2.bitcoin.txs || []).some((t) => t.id === old29r), JSON.stringify(set29r2));
+  // Before saving, new transactions are checked: one already stored stops
+  // the save in the popup; one spending the same coins asks first.
+  const prev29 = 'ef'.repeat(32);
+  const craftPrev29 = (vout, value) => craftHex(vout, value, prev29);
+  const addDup29 = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ txHex: craftPrev29(0, 470001), label: 'Dom Coins A', trigger: { type: 'manual', params: {} } }) });
+  check('pre-save check: a fixture tx adds', addDup29.status === 201, 'status=' + addDup29.status);
+  await rerender(appJs);
+  log29.length = 0;
+  els['btn-btc-add-open'].click();
+  addHex(0).value = craftPrev29(0, 470001);
+  els['btn-set-save'].click();
+  await waitForRender();
+  check('pre-save check: an already-stored transaction stops the save in the popup (nothing sent)',
+    els['set-modal'].classList.contains('open') && els['set-msg'].textContent.indexOf('is already stored as "Dom Coins A"') !== -1
+    && !log29.some((x) => x.path === '/api/bitcoin/txs' || x.path.indexOf('/api/bitcoin/sets/') === 0), els['set-msg'].textContent + ' ' + JSON.stringify(steps29()));
+  addHex(0).value = craftPrev29(0, 470002);
+  els['btn-set-save'].click();
+  await waitForRender();
+  check('pre-save check: one spending the same coins asks first',
+    els['confirm-modal'].classList.contains('open') && els['confirm-title'].textContent === 'Spends the same coins as another transaction?'
+    && els['confirm-body'].textContent.indexOf('"Dom Coins A"') !== -1, els['confirm-body'].textContent);
+  els['confirm-cancel'].click();
+  check('pre-save check: Cancel keeps the popup open with nothing added',
+    els['set-modal'].classList.contains('open') && !log29.some((x) => x.path === '/api/bitcoin/txs'), JSON.stringify(steps29()));
+  els['btn-set-save'].click();
+  await waitForRender();
+  els['confirm-proceed'].click();
+  await waitForRender();
+  const st29s = await (await fetch('/api/state')).json();
+  check('pre-save check: Add anyway adds it', !els['set-modal'].classList.contains('open')
+    && (st29s.bitcoin.txs || []).filter((t) => t.totalOutSats === '470001' || t.totalOutSats === '470002').length === 2, '');
+  for (const t of (st29s.bitcoin.txs || []).filter((x) => x.totalOutSats === '470001' || x.totalOutSats === '470002')) await deleteTx(t.id);
   global.fetch = fetch29;
   // The check-in confirm shows only when the set ends up armed (the
   // server resets nothing for an unarmed one). The page clock is moved 34
@@ -4635,12 +4699,14 @@ function check(name, cond, detail) {
     els['set-enabled'].checked = false;
     els['btn-set-save'].click();
     await waitForRender();
+    await acceptSharedCoins();
     check('check-in confirm: none when adding unarmed', !els['confirm-modal'].classList.contains('open'),
       els['confirm-title'] && els['confirm-title'].textContent);
     els['btn-btc-add-open'].click();
     addHex(0).value = craftHex(6, 460006);
     els['btn-set-save'].click();
     await waitForRender();
+    await acceptSharedCoins();
     check('check-in confirm: asked when adding armed', els['confirm-modal'].classList.contains('open')
       && els['confirm-title'].textContent === 'Reset your check-in?', els['confirm-title'] && els['confirm-title'].textContent);
     check('check-in confirm: no "armed by default" wording', elText(els['confirm-modal']).indexOf('armed by default') === -1, elText(els['confirm-modal']));

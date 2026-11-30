@@ -659,6 +659,30 @@ $('set-modal').addEventListener('click', function (e) {
 // Deleting asks first. An error before anything is saved stays in the
 // popup; one part way closes it and says what was saved.
 var setDeleteConfirmed = false;
+var setSharedConfirmed = false;
+// Before anything is saved, each new transaction is checked: one already
+// stored (or pasted twice) stops the save with an error in the popup; one
+// spending the same coins as another asks first (only one can confirm).
+// Returns { error } or { shared: [lines] }.
+async function checkNewTxs(newTxs, base) {
+  var seen = {};
+  var shared = [];
+  var q = function (n) { return n.charAt(0) === '"' ? n : '"' + n + '"'; };
+  for (var i = 0; i < newTxs.length; i++) {
+    var hex = newTxs[i].hex;
+    var name = 'Transaction ' + (base + newTxs[i].n);
+    var r = await api('POST', '/api/bitcoin/txs/preview', { format: /^[0-9a-fA-F]+$/.test(hex) ? 'hex' : 'psbt', data: hex });
+    if (r.duplicateOf) return { error: name + ' is already stored as ' + q(r.duplicateOf) + ', and a transaction can only be in one set. Remove it here; to have it fire on more conditions, add a rule to that set instead.' };
+    var also = (r.sharesInputWith || []).map(q);
+    for (var key in seen) {
+      if (seen[key].txid === r.txid) return { error: name + ' is the same transaction as ' + key + ' — remove one of them.' };
+      if (seen[key].inputs.some(function (x) { return r.inputs.indexOf(x) !== -1; })) also.push(key);
+    }
+    seen[name] = r;
+    if (also.length) shared.push(name + ' spends the same coins as ' + also.join(', ') + '.');
+  }
+  return { shared: shared };
+}
 $('btn-set-save').addEventListener('click', async function () {
   var adding = setAdding;
   var verb = adding ? 'Add' : 'Save';
@@ -783,7 +807,21 @@ $('btn-set-save').addEventListener('click', async function () {
       function () { setDeleteConfirmed = true; $('btn-set-save').click(); }, 'Delete and save');
     return;
   }
+  if (newTxs.length && !setSharedConfirmed) {
+    var pre;
+    try { pre = await checkNewTxs(newTxs, setEditMembers.length); }
+    catch (e) { setDeleteConfirmed = false; setMsg($('set-msg'), e.message, false); return; }
+    if (pre.error) { setDeleteConfirmed = false; setMsg($('set-msg'), pre.error, false); return; }
+    if (pre.shared.length) {
+      showConfirm('Spends the same coins as another transaction?',
+        pre.shared.join(' ') + ' Only one transaction spending the same coins can ever confirm. ' + verb + ' anyway?',
+        function () { setSharedConfirmed = true; $('btn-set-save').click(); }, verb + ' anyway',
+        function () { setDeleteConfirmed = false; });
+      return;
+    }
+  }
   setDeleteConfirmed = false;
+  setSharedConfirmed = false;
   // Adding to an armed set whose check-in rule is inside its danger zone
   // resets the check-in on the server (it could fire soon), so confirm
   // first; an unarmed set resets nothing. With several check-in rules,

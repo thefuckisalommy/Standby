@@ -35,6 +35,7 @@ module.exports = {
   getConfirmations: nodes.getConfirmations,
   getTipHeight: nodes.getTipHeight,
   findSharedInputs: tx.findSharedInputs,
+  isArchivedTx: tx.isArchivedTx,
   computeFee: dryrun.computeFee,
   txIoDetail: tx.txIoDetail,
   broadcastViaSlipstream: broadcast.broadcastViaSlipstream,

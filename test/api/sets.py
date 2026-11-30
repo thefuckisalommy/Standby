@@ -1259,6 +1259,21 @@ def run():
     check('27 join: a set that has gone out takes no new transaction (400)',
           s == 400 and 'cannot be added' in (r.get('error') or ''), (s, r))
     req('DELETE', '/api/bitcoin/sets/' + str(jset))
+    # The check before saving: preview names a stored duplicate and the
+    # active stored transactions spending any of the same inputs.
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev('cd' * 32, 0, 112767), 'label': 'Preview base',
+                                            'trigger': {'type': 'manual', 'params': {}}})
+    pv_base = r['tx']['id'] if s == 201 else None
+    s, r = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': craft_prev('cd' * 32, 0, 112767)})
+    check('27 preview: a stored transaction is named as the duplicate',
+          s == 200 and r.get('duplicateOf') == 'Preview base' and r.get('sharesInputWith') == [], (s, r))
+    s, r = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': craft_prev('cd' * 32, 0, 112768)})
+    check('27 preview: a different transaction spending the same input names it, and is no duplicate',
+          s == 200 and r.get('duplicateOf') is None and r.get('sharesInputWith') == ['Preview base']
+          and r.get('inputs') == ['cd' * 32 + ':0'], (s, r))
+    s, r = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': craft_prev('ce' * 32, 0, 112769)})
+    check('27 preview: an unrelated transaction shares nothing', s == 200 and r.get('duplicateOf') is None and r.get('sharesInputWith') == [], (s, r))
+    delete_tx(pv_base)
     # (i) One history per card (the set's): member events are
     # forwarded, tagged; the set's trail opens with its members'; a
     # member's own history survives the set's delete.

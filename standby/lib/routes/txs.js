@@ -179,8 +179,11 @@ module.exports = async function txsRoutes(ctx) {
   }
 
   // POST /api/bitcoin/txs/preview { format: 'hex'|'psbt', data }: validate
-  // or finalize a file and return the raw hex without storing anything
-  // (the UI then adds it via the paste path).
+  // or finalize a transaction and return its raw hex without storing
+  // anything (the UI then adds it via the paste path). Also, for the check
+  // before saving: its inputs, the stored transaction it duplicates
+  // (null if none), and the active stored ones spending any of the same
+  // inputs, by name.
   if (req.method === 'POST' && pathname === '/api/bitcoin/txs/preview') {
     const body = await readBody(req);
     if (body.format !== 'hex' && body.format !== 'psbt') return sendError(res, 400, 'import format must be hex or psbt');
@@ -197,7 +200,17 @@ module.exports = async function txsRoutes(ctx) {
     let parsed;
     try { parsed = bitcoin.parseTx(hex); }
     catch (e) { return sendError(res, 400, 'invalid transaction: ' + e.message); }
-    return sendJson(res, 200, { hex, txid: parsed.txid });
+    const inputs = parsed.inputs.map((i) => i.prevTxid + ':' + i.prevVout);
+    const nameOf = (t) => store.memberTag(store.setOfTxId(state, t.id), t);
+    const dup = (state.bitcoin.txs || []).find((t) => t.txid === parsed.txid);
+    const sharesInputWith = [];
+    for (const t of state.bitcoin.txs || []) {
+      if (t.txid === parsed.txid || bitcoin.isArchivedTx(t)) continue;
+      let p;
+      try { p = bitcoin.parseTx(t.hex); } catch { continue; }
+      if (p.inputs.some((i) => inputs.includes(i.prevTxid + ':' + i.prevVout))) sharesInputWith.push(nameOf(t));
+    }
+    return sendJson(res, 200, { hex, txid: parsed.txid, inputs, duplicateOf: dup ? nameOf(dup) : null, sharesInputWith });
   }
 
   // PUT /api/bitcoin/txs/:id { notes }: a transaction's own notes.
