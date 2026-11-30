@@ -4590,6 +4590,39 @@ function check(name, cond, detail) {
   const set29c = (st29c.bitcoin.sets || []).find((x) => x.label === 'Dom Partial Set');
   check('partial save: the set holds the one that was added, unarmed (it was to be armed last)',
     !!set29c && set29c.txIds.length === 1 && set29c.enabled === false, JSON.stringify(set29c));
+  // Replacing a set's only transaction: the set is saved unarmed, the new
+  // one joins, then the old one goes and the set is armed in the last step.
+  els['btn-btc-add-open'].click();
+  document.getElementById('set-label').value = 'Dom Replace Set';
+  addHex(0).value = craftHex(7, 460007);
+  els['btn-set-save'].click();
+  await waitForRender();
+  const st29r = await (await fetch('/api/state')).json();
+  const set29r = (st29r.bitcoin.sets || []).find((x) => x.label === 'Dom Replace Set');
+  const old29r = set29r ? set29r.txIds[0] : null;
+  await rerender(appJs);
+  const card29r = listCards('active').find((c) => cardTitle(c) === 'Dom Replace Set');
+  if (card29r) cardButton(card29r, 'Edit').click();
+  els['btn-set-add-tx'].click();
+  addHex(0).value = craftHex(8, 460008);
+  const box29r = els['set-members-list'].children[0];
+  box29r.children[0].children[1].click();
+  log29.length = 0;
+  els['btn-set-save'].click();
+  check('replace: deleting the only transaction asks first',
+    els['confirm-modal'].classList.contains('open') && els['confirm-title'].textContent === 'Delete a transaction?', els['confirm-title'].textContent);
+  els['confirm-proceed'].click();
+  await waitForRender();
+  check('replace: saved unarmed, the new one joins, then the old one goes and it is armed last',
+    JSON.stringify(steps29()) === JSON.stringify(['PUT /api/bitcoin/sets/:id', 'POST /api/bitcoin/txs', 'PUT /api/bitcoin/sets/:id'])
+    && log29[0].body.enabled === false && !('txIds' in log29[0].body)
+    && log29[2].body.enabled === true && Array.isArray(log29[2].body.txIds) && log29[2].body.txIds.length === 1 && log29[2].body.txIds[0] !== old29r,
+    JSON.stringify(log29));
+  const st29r2 = await (await fetch('/api/state')).json();
+  const set29r2 = (st29r2.bitcoin.sets || []).find((x) => x.label === 'Dom Replace Set');
+  check('replace: the set ends armed with only the new transaction',
+    !!set29r2 && set29r2.enabled === true && set29r2.txIds.length === 1 && set29r2.txIds[0] !== old29r
+    && !(st29r2.bitcoin.txs || []).some((t) => t.id === old29r), JSON.stringify(set29r2));
   global.fetch = fetch29;
   // The check-in confirm shows only when the set ends up armed (the
   // server resets nothing for an unarmed one). The page clock is moved 34
@@ -4615,7 +4648,7 @@ function check(name, cond, detail) {
     els['btn-set-cancel'].click();
   } finally { Date.now = now29; }
   const st29d = await (await fetch('/api/state')).json();
-  for (const x of (st29d.bitcoin.sets || []).filter((y) => /^Dom (Order|Partial) Set$/.test(y.label) || (y.txIds.length === 1 && (st29d.bitcoin.txs || []).some((t) => t.id === y.txIds[0] && t.totalOutSats === '460005')))) {
+  for (const x of (st29d.bitcoin.sets || []).filter((y) => /^Dom (Order|Partial|Replace) Set$/.test(y.label) || (y.txIds.length === 1 && (st29d.bitcoin.txs || []).some((t) => t.id === y.txIds[0] && t.totalOutSats === '460005')))) {
     const d29 = await fetch('/api/bitcoin/sets/' + x.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('save order: fixture set removed', d29.status === 200, 'status=' + d29.status);
   }

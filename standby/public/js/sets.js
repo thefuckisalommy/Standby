@@ -648,8 +648,10 @@ $('set-modal').addEventListener('click', function (e) {
 // Save, in an order where no step leaves the set less safe than the
 // result: Edit saves the set first (label, arm, trigger, route, and the
 // members, a deleted one left out), then the new entries join it, then
-// each changed note. Add: one entry creates the set; with several, the
-// set is created unarmed, the rest join it, and it is armed last.
+// each changed note. Replacing every member: the set is saved unarmed,
+// the new entries join, then the old members go and it is armed last.
+// Add: one entry creates the set; with several, the set is created
+// unarmed, the rest join it, and it is armed last.
 // Deleting asks first. An error before anything is saved stays in the
 // popup; one part way closes it and says what was saved.
 var setDeleteConfirmed = false;
@@ -686,6 +688,9 @@ $('btn-set-save').addEventListener('click', async function () {
       var checkinReset = false;
       var triggerWarning = null;
       var armLast = adding && armed && newTxs.length > 1;
+      // A set cannot be left empty, so replacing every member drops the old
+      // ones last, with the set unarmed until then.
+      var replaceAll = !adding && !setEditLocked && removedCount > 0 && keptNow.length === 0 && newTxs.length > 0;
       function note(r) {
         if (r && r.checkinReset) checkinReset = true;
         if (r && r.triggerWarning) triggerWarning = r.triggerWarning;
@@ -693,10 +698,10 @@ $('btn-set-save').addEventListener('click', async function () {
       try {
         if (adding) await saveBitcoinSettings();
         if (!adding) {
-          var body = setEditLocked ? { label: label } : { label: label, trigger: trig, enabled: armed };
+          var body = setEditLocked ? { label: label } : { label: label, trigger: trig, enabled: armed && !replaceAll };
           if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
           // A member left out is deleted; with no deletion txIds is omitted.
-          if (removedCount) body.txIds = keptNow;
+          if (removedCount && !replaceAll) body.txIds = keptNow;
           if (triggerConfirmed) body.triggerConfirmed = true;
           note(await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(editingSetId), body));
           saved = true;
@@ -715,10 +720,11 @@ $('btn-set-save').addEventListener('click', async function () {
           if (!setId && cr.set) setId = cr.set.id;
           note(cr);
         }
-        if (armLast) {
+        if (armLast || replaceAll) {
           // The trigger rides along, so the server's already-satisfied
           // gate checks it as it is armed.
-          var armBody = { enabled: true, trigger: trig };
+          var armBody = { enabled: armed, trigger: trig };
+          if (replaceAll) armBody.txIds = created.map(function (t) { return t.id; });
           if (triggerConfirmed) armBody.triggerConfirmed = true;
           note(await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(setId), armBody));
         }
@@ -752,7 +758,10 @@ $('btn-set-save').addEventListener('click', async function () {
         if (!saved) { setMsg($('set-msg'), e.message, false); return; }
         // Part saved: close, so a retry cannot send the same transactions
         // again, and say what is stored.
-        var partMsg = armLast && created.length === newTxs.length
+        var partMsg = replaceAll
+          ? 'Saved the set and added ' + created.length + ' of ' + newTxs.length + ' new transactions before an error: ' + e.message
+            + ' The set was left unarmed with its old transactions — use Edit to finish.'
+          : armLast && created.length === newTxs.length
           ? 'Trigger set "' + (label || 'Untitled set') + '" was created with ' + created.length + ' transactions but left unarmed: ' + e.message + ' Use the switch to arm it.'
           : (adding ? 'Added ' + created.length + ' of ' + newTxs.length + ' transactions'
             : 'Saved the set' + (newTxs.length ? ' and added ' + created.length + ' of ' + newTxs.length + ' new transactions' : ''))

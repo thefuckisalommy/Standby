@@ -204,7 +204,7 @@ module.exports = async function txsRoutes(ctx) {
   if (txsMatch && req.method === 'PUT') {
     if (!(state.bitcoin.txs || []).some((t) => t.id === txsMatch[1])) return sendError(res, 404, 'no such transaction');
     const body = await readBody(req);
-    if (typeof body.notes !== 'string') return sendError(res, 400, 'only notes are changed here — the rest is the set\'s (PUT /api/bitcoin/sets/:id)');
+    if (typeof body.notes !== 'string' || Object.keys(body).some((k) => k !== 'notes')) return sendError(res, 400, 'only notes are changed here — the rest is the set\'s (PUT /api/bitcoin/sets/:id)');
     const notes = asStr(body.notes, 500);
     const fresh = saveMutation((f) => {
       const ftx = (f.bitcoin.txs || []).find((t) => t.id === txsMatch[1]);

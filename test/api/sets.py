@@ -1226,6 +1226,39 @@ def run():
           state_tx(h1) is None and state_tx(h3) is None and set27h not in [x.get('id') for x in state_sets()], (state_tx(h1), state_tx(h3), state_sets()))
     delete_all_txs()
     delete_all_sets()
+    # (h2) A transaction's own route takes notes only: anything else is
+    # refused, never silently dropped. Joining an armed check-in set late
+    # in its countdown resets the check-in; a set that has gone out takes
+    # no new transaction.
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 1, 112764), 'label': 'Join base',
+                                            'trigger': {'type': 'checkin', 'params': {'thresholdDays': 35}}})
+    check('27 join: a 35-day check-in set adds armed (201)', s == 201 and (r.get('set') or {}).get('enabled') is True, (s, r))
+    jb = r['tx']['id'] if s == 201 else None
+    jset = r['set']['id'] if s == 201 else None
+    s, r = req('PUT', '/api/bitcoin/txs/' + str(jb), {'notes': 'join note', 'enabled': False})
+    check('27 notes route: notes with any other field is a 400, and nothing changes',
+          s == 400 and 'only notes' in (r.get('error') or '')
+          and (state_set(jset) or {}).get('enabled') is True and (state_tx(jb) or {}).get('notes') == '', (s, r))
+    stj = load_state_file()
+    stj['checkin']['lastCheckinAt'] = iso_ago(days=30)
+    stj['checkin']['lastOnlineAt'] = iso_ago()
+    save_state_file(stj)
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 2, 112765), 'setId': jset})
+    check('27 join: joining an armed check-in set in its danger zone resets the check-in (201, checkinReset)',
+          s == 201 and r.get('checkinReset') is True, (s, r))
+    _, stc = req('GET', '/api/state')
+    last_ck = (stc.get('checkin') or {}).get('lastCheckinAt') or ''
+    check('27 join: the check-in clock now reads today',
+          last_ck > iso_ago(minutes=5), last_ck)
+    stj = load_state_file()
+    for t in stj['bitcoin']['txs']:
+        if t['id'] == jb:
+            t['release'] = {'status': 'submitted-slipstream', 'kind': 'release', 'txid': t['txid'], 'method': 'slipstream', 'submittedAt': iso_ago()}
+    save_state_file(stj)
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 3, 112766), 'setId': jset})
+    check('27 join: a set that has gone out takes no new transaction (400)',
+          s == 400 and 'cannot be added' in (r.get('error') or ''), (s, r))
+    req('DELETE', '/api/bitcoin/sets/' + str(jset))
     # (i) One history per card (the set's): member events are
     # forwarded, tagged; the set's trail opens with its members'; a
     # member's own history survives the set's delete.
