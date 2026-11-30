@@ -86,8 +86,8 @@ function check(name, cond, detail) {
     await p.click('#btn-setup-checkin-next'); await p.waitForTimeout(150);
     check('first transaction step', await vis('#setup-tx'));
     await p.click('#btn-setup-tx-add'); await p.waitForTimeout(200);
-    check('Add opens the add form over setup', await vis('#add-modal .modal'));
-    await p.click('#btn-btc-add-cancel'); await p.waitForTimeout(300);
+    check('Add opens the add form over setup', await vis('#set-modal .modal'));
+    await p.click('#btn-set-cancel'); await p.waitForTimeout(300);
     await p.click('#btn-setup-tx-skip'); await p.waitForTimeout(200);
     check('done: the last page has the logo, the backup note and no summary rows',
       await vis('#setup-done .setup-done-logo img') && /encrypted backup/.test(await p.textContent('#setup-done'))

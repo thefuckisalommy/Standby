@@ -79,6 +79,11 @@ module.exports = async function stateRoutes(ctx) {
       // with a flat slice.
       const set = store.setOfTxId(state, t.id);
       t.setId = set ? set.id : null;
+      // The page shows these as served: its name, and its fee verdict
+      // (null without a fee peak).
+      t.name = store.memberTag(set, t);
+      t.feeVerdict = bitcoin.feeVerdict(t.feeRateSatVb, fp.peak, cf.fees && cf.fees.economyFee,
+        state.settings.feeLowMultiplier, state.settings.feeMediumMultiplier);
       if (set) {
         // A set of one is its transaction: its trail is the set's.
         if (set.txIds.length === 1) t.history = set.history || [];

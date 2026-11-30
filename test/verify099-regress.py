@@ -1707,14 +1707,17 @@ def main():
               s == 400 and 'no longer a setting' in (r.get('error') or ''), (s, r))
         check('16 the rejected PUT left the check-in clock unchanged',
               checkin_last() == before, (checkin_last(), before))
-        # A legacy state file carrying settings.thresholdDays is
-        # pruned on load (the setting no longer exists).
+        # A state file carrying settings.thresholdDays is from before
+        # 0.8.20: it is refused with the upgrade message, untouched.
         stj = load_state_file()
         stj['settings']['thresholdDays'] = 90
         save_state_file(stj)
         s, st = req('GET', '/api/state')
-        check('16 a legacy settings.thresholdDays is pruned on load',
-              'thresholdDays' not in st.get('settings', {}), st.get('settings'))
+        check('16 a pre-0.8.20 state file is refused with the upgrade message',
+              s == 500 and 'older than 0.8.20' in (st.get('error') or ''), (s, st))
+        check('16 the refused file is untouched', load_state_file().get('settings', {}).get('thresholdDays') == 90)
+        del stj['settings']['thresholdDays']
+        save_state_file(stj)
         # A pre-0.8.0 backup carrying settings.thresholdDays
         # restores without it.
         s, bak = req('POST', '/api/backup', {})

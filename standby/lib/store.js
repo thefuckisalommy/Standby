@@ -641,6 +641,20 @@ function findBackupWithKeys(dataDir) {
   return null;
 }
 
+// Fields only a version before 0.8.20 left in the file (each later
+// version pruned them on load).
+const PRE_0820_SETTINGS = ['paused', 'thresholdDays', 'checkinIntervalDays', 'warn1Days', 'warn2Days', 'graceDays',
+  'broadcastMethod', 'publicApiUrl', 'rpcHost', 'rpcPort', 'rpcUser', 'rpcPassword'];
+function tooOldState(saved) {
+  const st = saved.settings && typeof saved.settings === 'object' ? saved.settings : {};
+  return ['recipient', 'channels', 'reminders', 'release'].some((k) => k in saved)
+    || !!(saved.bitcoin && saved.bitcoin.tx)
+    || !!(saved.checkin && typeof saved.checkin === 'object' && 'heldUntil' in saved.checkin)
+    || PRE_0820_SETTINGS.some((k) => k in st)
+    || st.vacationUntil === ''
+    || (st.graceDurationDays === 0 && !('graceEnabled' in st));
+}
+
 function loadState(dataDir) {
   ensureDir(dataDir);
   const file = path.join(dataDir, STATE_FILE);
@@ -669,6 +683,11 @@ function loadState(dataDir) {
       saved = recoverStateFromBackup(dataDir, file, e);
     }
   }
+  // Data from before 0.8.20 is not upgraded here; 0.8.29 still upgrades
+  // it. The file is left untouched.
+  if (tooOldState(saved)) {
+    throw new Error('Standby: this data is from a Standby version older than 0.8.20. Install Standby 0.8.29 first (it upgrades the data), then this version. Nothing was changed.');
+  }
   const state = mergeDefaults(defaultState(), saved);
   if (!saved.setup || typeof saved.setup !== 'object') state.setup = { done: true };
   // Sanitize the fee history on load, so hand-edited or old state cannot
@@ -679,119 +698,14 @@ function loadState(dataDir) {
   // otherwise hide a real outage). Read-only: writing it back would defeat
   // the save dedupe; it rides along on the next real save.
   mergeHeartbeat(state, dataDir);
-  // paused is not a setting (Global Arm/Disarm is); prune it so a stale
-  // paused: true never resurfaces.
-  if (state.settings && typeof state.settings === 'object' && 'paused' in state.settings) {
-    delete state.settings.paused;
-  }
-  // A legacy vacationUntil of '' means indefinite now —
-  // normalize it to null so every reader sees one shape.
-  if (state.settings && typeof state.settings === 'object' && state.settings.vacationUntil === '') {
-    state.settings.vacationUntil = null;
-  }
-  // Old state with graceDurationDays 0 and no graceEnabled loads as off
-  // (the 0 meant off). A saved flag always wins.
-  if (state.settings && typeof state.settings === 'object'
-    && saved && saved.settings && typeof saved.settings === 'object'
-    && !('graceEnabled' in saved.settings) && saved.settings.graceDurationDays === 0) {
-    state.settings.graceEnabled = false;
-  }
-  // An old heldUntil becomes an active grace ending then if unexpired
-  // (dropping it could let a due check-in broadcast after an upgrade);
-  // expired ones are dropped, and an active grace is never overwritten.
-  if (state.checkin && typeof state.checkin === 'object' && 'heldUntil' in state.checkin) {
-    const heldRaw = state.checkin.heldUntil;
-    const heldMs = (typeof heldRaw === 'string' && heldRaw) ? new Date(heldRaw).getTime() : NaN;
-    const nowMs = Date.now();
-    const g = state.grace;
-    const graceActive = g && typeof g === 'object' && g.triggeredAt
-      && (!g.graceUntil || new Date(g.graceUntil).getTime() > nowMs);
-    if (Number.isFinite(heldMs) && heldMs > nowMs && !graceActive) {
-      const onlineRaw = state.checkin.lastOnlineAt;
-      const onlineMs = (typeof onlineRaw === 'string' && onlineRaw) ? new Date(onlineRaw).getTime() : NaN;
-      state.grace = {
-        graceUntil: new Date(heldMs).toISOString(),
-        triggeredAt: new Date(nowMs).toISOString(),
-        offlineGapDays: Number.isFinite(onlineMs) ? Math.max(0, Math.floor((nowMs - onlineMs) / 86400000)) : null,
-      };
-    }
-    delete state.checkin.heldUntil;
-  }
-  // 0.3.0 migration: the message release is gone; prune what it left
-  // (including any stored ciphertext). delivery.jsonl stays on disk but is
-  // not read.
-  let pruned = false;
-  for (const k of ['recipient', 'channels', 'reminders']) {
-    if (k in state) { delete state[k]; pruned = true; }
-  }
-  if (state.release && typeof state.release === 'object' && !('status' in state.release)) {
-    state.release = null;
-    pruned = true;
-  }
-  // 0.4.0 migration: a single stored tx becomes txs[0] with its own arm
-  // and release record.
-  let migrated = false;
-  if (state.bitcoin && state.bitcoin.tx && typeof state.bitcoin.tx === 'object') {
-    const old = state.bitcoin.tx;
-    const oldRelease = (state.release && typeof state.release === 'object' && state.release.txid === old.txid) ? state.release : null;
-    state.bitcoin.txs = [{
-      id: newTxId(),
-      txid: old.txid,
-      hex: old.hex,
-      label: old.label || '',
-      notes: '',
-      createdAt: old.createdAt || state.updatedAt,
-      inputs: old.inputs || 0,
-      outputs: old.outputs || 0,
-      totalOutSats: old.totalOutSats || '0',
-      locktime: old.locktime || 0,
-      segwit: !!old.segwit,
-      enabled: !!state.bitcoin.enabled,
-      release: oldRelease,
-    }];
-    delete state.bitcoin.tx;
-    delete state.bitcoin.enabled;
-    migrated = true;
-  }
-  if ('release' in state) { delete state.release; pruned = true; }
-  // 0.8.0 migration: prune the global broadcast threshold (each check-in
-  // rule has its own).
-  if (state.settings && 'thresholdDays' in state.settings) { delete state.settings.thresholdDays; pruned = true; }
-  // 0.5.2 migration: prune the check-in interval, warning levels and old
-  // grace period (one threshold now).
-  for (const k of ['checkinIntervalDays', 'warn1Days', 'warn2Days', 'graceDays']) {
-    if (state.settings && k in state.settings) { delete state.settings[k]; pruned = true; }
-  }
-  // 0.5.4 migration: the RPC path is gone, with its config and stored
-  // password; a custom endpoint from 0.5.3 becomes the primary.
-  if (state.settings && typeof state.settings.publicApiUrl === 'string'
-      && state.settings.publicApiUrl && state.settings.publicApiUrl !== 'https://mempool.space') {
-    state.settings.primaryApiUrl = state.settings.publicApiUrl;
-  }
-  for (const k of ['broadcastMethod', 'publicApiUrl', 'rpcHost', 'rpcPort', 'rpcUser', 'rpcPassword']) {
-    if (state.settings && k in state.settings) { delete state.settings[k]; pruned = true; }
-  }
   if (state.version !== 7) state.version = 7;
-  // Every tx has a history. A missing one is seeded from the facts in
-  // state (added, broadcast, confirmed, stale); a malformed one is
-  // sanitized like a restore. Idempotent.
+  // Every tx has a history: a missing one (a restored backup without
+  // it) starts with a bare 'added' event; a malformed one is sanitized
+  // like a restore. Idempotent.
   let historySeeded = false;
   for (const t of (state.bitcoin.txs || [])) {
     if (!Array.isArray(t.history)) {
-      const seeded = [{ ts: (typeof t.createdAt === 'string' && t.createdAt) ? t.createdAt : state.updatedAt, type: 'added', detail: '' }];
-      const b = (t.broadcasted && typeof t.broadcasted === 'object') ? t.broadcasted : null;
-      if (b && typeof b.broadcastedAt === 'string' && b.broadcastedAt) {
-        const btx = String(b.txid || t.txid || '');
-        seeded.push({ ts: b.broadcastedAt, type: 'broadcast', detail: 'txid ' + btx.slice(0, 8) + '…' + btx.slice(-4) });
-      }
-      if (b && ((typeof b.confirmations === 'number' && b.confirmations >= 1) || (typeof b.blockHeight === 'number'))) {
-        seeded.push({ ts: (typeof b.checkedAt === 'string' && b.checkedAt) ? b.checkedAt : b.broadcastedAt, type: 'confirmed', detail: (typeof b.blockHeight === 'number') ? 'Block ' + b.blockHeight.toLocaleString('en-US') : 'Confirmed' });
-      }
-      if (t.release && t.release.status === 'stale') {
-        seeded.push({ ts: (typeof t.release.lastAttemptAt === 'string' && t.release.lastAttemptAt) ? t.release.lastAttemptAt : seeded[0].ts, type: 'stale', detail: (typeof t.release.error === 'string' ? t.release.error : '') });
-      }
-      seeded.sort((a, b2) => new Date(a.ts).getTime() - new Date(b2.ts).getTime());
-      t.history = seeded.slice(-HISTORY_MAX);
+      t.history = [{ ts: (typeof t.createdAt === 'string' && t.createdAt) ? t.createdAt : state.updatedAt, type: 'added', detail: '' }];
       historySeeded = true;
     } else {
       const clean = t.history.filter((e) => e && typeof e === 'object' && HISTORY_TYPES.has(e.type)
@@ -886,11 +800,9 @@ function loadState(dataDir) {
       }
     }
   }
-  if (pruned || migrated || wrappedTxs || historySeeded || setsNormalized) {
-    if (migrated) console.log('Standby 0.4.0: migrated single transaction to the transactions list');
-    if (pruned) console.log('Standby: pruned legacy state (recipient/channels/reminders/release)');
+  if (wrappedTxs || historySeeded || setsNormalized) {
     if (wrappedTxs) console.log('Standby 0.8.30: moved ' + wrappedTxs + ' transaction(s) into sets of their own');
-    if (historySeeded) console.log('Standby 0.8.1: seeded per-transaction history');
+    if (historySeeded) console.log('Standby: seeded or cleaned transaction history');
     if (setsNormalized) console.log('Standby 0.8.7: normalized trigger sets');
     // Snapshot the pre-migration file before the
     // migrating save rewrites it.
@@ -1132,7 +1044,7 @@ module.exports = {
   serveTrigger, serveTriggerState, normalizeTriggerState, defaultTrigger, defaultTriggerSet,
   HISTORY_TYPES, HISTORY_MAX,
   sanitizeFeeHistory, FEE_HISTORY_WINDOW_DAYS, FEE_HISTORY_MIN_OBSERVATIONS, FEE_HISTORY_MAX_ENTRIES,
-  memberHistoryDetail, backfillSetHistory,
+  memberTag, memberHistoryDetail, backfillSetHistory,
   // Persistence hardening: backup rotation, recovery warnings, the backup-
   // with-keys lookup.
   getStateWarnings, clearStateWarnings, resetStateFiles, findBackupWithKeys,

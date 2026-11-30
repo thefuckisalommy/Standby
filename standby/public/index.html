@@ -762,9 +762,11 @@
   </div>
 </div>
 
-<!-- Edit popup (no scrolling to a form on a phone): one set's label, arm,
-     transactions (each with its notes; one can be deleted, on save),
-     "+ Add transaction", triggers and route. Rule form prefix 'set'. -->
+<!-- The one transaction popup (no scrolling to a form on a phone): Add
+     opens it empty, Edit with a set's label, arm, transactions (each with
+     its notes; one can be deleted, on save), triggers and route. Add is
+     opened by Getting Started, the Transactions tab and the top-bar +;
+     it never switches tabs. Rule form prefix 'set'. -->
 <div id="set-modal" class="modal-overlay">
   <div class="modal" role="dialog" aria-modal="true">
     <button id="set-modal-x" class="modal-x" aria-label="Close">×</button>
@@ -820,77 +822,15 @@
           <option value="60">60 days</option>
           <option value="90">90 days</option>
         </select>
+        <p id="set-fallback-note" class="muted"></p>
       </div>
     </div>
     <p>
       <button id="btn-set-save" class="primary">Save changes</button>
       <button id="btn-set-cancel">Cancel</button>
-    </p>
-    <p id="set-msg" class="muted"></p>
-  </div>
-</div>
-
-
-<!-- Add popup, opened by Getting Started, the bottom-of-tab button and "+
-     Add Tx"; never switches tabs. -->
-<div id="add-modal" class="modal-overlay">
-  <div class="modal" role="dialog" aria-modal="true">
-    <button id="add-modal-x" class="modal-x" aria-label="Close">×</button>
-    <h3 id="btc-form-title">Add a transaction</h3>
-    <!-- "+ Add Tx" creates one new trigger set: one label, repeatable
-         entries in #btc-tx-list, shared triggers and route below. The first
-         entry keeps the static ids btc-notes / btc-hex (used by file
-         import); extra entries are built in JS with the same classes. -->
-    <label for="btc-set-label">Label (optional)</label>
-    <input id="btc-set-label" type="text" placeholder="e.g. Move everything to the heir's wallet">
-    <div id="btc-tx-list">
-      <div class="btc-tx-entry">
-        <div class="rule-head"><b>Transaction 1</b><button type="button" class="rule-remove btc-tx-remove" style="display:none">× Remove</button></div>
-        <label for="btc-notes">Notes (optional)</label>
-        <textarea id="btc-notes" class="plain add-tx-notes" style="min-height:56px" placeholder="What is this one for? e.g. Pays the mortgage from the joint wallet; signed Oct 2026, RBF on."></textarea>
-        <label for="btc-hex">Signed transaction (hex or PSBT)</label>
-        <textarea id="btc-hex" class="plain add-tx-hex" style="min-height:120px" placeholder="02000000…" spellcheck="false"></textarea>
-        <button type="button" id="btn-btc-import-file" class="btc-tx-import">Import from file…</button>
-      </div>
-    </div>
-    <p><button type="button" id="btn-btc-add-entry" class="rule-add">+ Add another transaction</button></p>
-    <div class="op-section" id="btc-op-section">
-      <label>How the rules combine</label>
-      <button type="button" id="btc-op-any" class="op-card selected"><span class="op-radio"></span><span class="op-card-text"><b>Any rule fires</b><span>Broadcasts when any one rule is met</span></span></button>
-      <button type="button" id="btc-op-all" class="op-card"><span class="op-radio"></span><span class="op-card-text"><b>All rules hold</b><span>Broadcasts when all rules are simultaneously met</span></span></button>
-      <p id="btc-op-note" class="op-note" style="display:none">With one rule this doesn’t change anything — it matters once you add a second rule.</p>
-    </div>
-    <div class="rules-label-row">
-      <label>Rules</label>
-    </div>
-    <div id="btc-rules-list"></div>
-    <p><button type="button" id="btc-add-rule" class="rule-add">+ Add rule</button></p>
-    <p id="btc-rules-cap-note" class="muted" style="display:none">Maximum 5 rules per transaction.</p>
-    <label for="btc-route">Broadcast via</label>
-    <select id="btc-route">
-      <option value="public" selected>Public mempool</option>
-      <option value="slipstream">Slipstream (MARA)</option>
-    </select>
-    <div id="btc-fallback-row" style="display:none">
-      <label for="btc-fallback">Public Fallback</label>
-      <select id="btc-fallback">
-        <option value="" selected>Never</option>
-        <option value="1">1 day</option>
-        <option value="3">3 days</option>
-        <option value="7">7 days</option>
-        <option value="14">14 days</option>
-        <option value="30">30 days</option>
-        <option value="60">60 days</option>
-        <option value="90">90 days</option>
-      </select>
-      <p id="btc-fallback-note" class="muted"></p>
-    </div>
-    <p>
-      <button id="btn-btc-add" class="primary">+ Add transaction</button>
-      <button id="btn-btc-add-cancel">Cancel</button>
       <input type="file" id="btc-file" accept=".txt,.hex,.psbt,text/plain" style="display:none">
     </p>
-    <p id="btc-msg" class="muted"></p>
+    <p id="set-msg" class="muted"></p>
   </div>
 </div>
 

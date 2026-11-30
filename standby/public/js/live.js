@@ -449,7 +449,7 @@ function liveSignature(state, status, keys) {
 }
 // A full re-render is safe only with no popup open and no field focused.
 function anyModalOpen() {
-  return ['add-modal', 'set-modal', 'confirm-modal'].some(function (id) {
+  return ['set-modal', 'confirm-modal'].some(function (id) {
     var m = $(id);
     return m && m.classList && m.classList.contains('open');
   });

@@ -456,16 +456,6 @@ def run():
     check('6b grace toggle: set-date tx broadcasts with the toggle off',
           s == 200 and res.get(g1_sd, {}).get('action') == 'broadcast', res.get(g1_sd))
     delete_all_txs()
-    # Migration: old state with duration 0 and no graceEnabled
-    # flag loads as grace off, not on.
-    stj = load_state_file()
-    stj['settings'].pop('graceEnabled', None)
-    stj['settings']['graceDurationDays'] = 0
-    save_state_file(stj)
-    check('6b grace toggle: app restarted with pre-toggle state', restart())
-    s, st = req('GET', '/api/state')
-    check('6b grace toggle: pre-toggle duration 0 loads as graceEnabled false',
-          st.get('settings', {}).get('graceEnabled') is False, st.get('settings'))
     # Toggle back on: a 10-day gap sets a grace again. Then restore
     # the defaults.
     s, r = req('PUT', '/api/settings', {'graceDurationDays': 7, 'graceEnabled': True})
@@ -487,8 +477,8 @@ def run():
     # --- 6c. the check-in hold is the grace ---
     # A past-due check-in rule is held by the grace like any rule and
     # fires when it ends; with the toggle off it fires on schedule. A
-    # stored heldUntil is dropped, and a backup carrying one still
-    # restores.
+    # stored heldUntil is refused (pre-0.8.20), and a backup carrying one
+    # still restores.
     s, r = req('POST', '/api/checkin', {'method': 'app'})
     check('6c unify: check-in lands so the clock is fresh for the add', s == 200 and r.get('ok') is True, r)
     s, r = add_tx('U checkin', {'type': 'checkin', 'params': {'thresholdDays': 35}}, 110710)
@@ -555,15 +545,16 @@ def run():
     delete_all_txs()
     s, r = req('PUT', '/api/settings', {'graceEnabled': True})
     check('6c unify: toggle restored to on', s == 200, (s, r))
-    # Migration: a stored heldUntil loads dropped — the loaded
-    # state carries no heldUntil key at all.
+    # A stored heldUntil is from before 0.8.20: refused with the upgrade
+    # message, then put back.
     stj = load_state_file()
     stj['checkin']['heldUntil'] = iso_in(days=12)
     save_state_file(stj)
-    check('6c unify: app restarted with a stored heldUntil', restart())
     s, st = req('GET', '/api/state')
-    check('6c unify: a stored heldUntil loads dropped (no heldUntil key)',
-          'heldUntil' not in st.get('checkin', {}), st.get('checkin'))
+    check('6c unify: a stored heldUntil is refused as pre-0.8.20 data',
+          s == 500 and 'older than 0.8.20' in (st.get('error') or ''), (s, st))
+    del stj['checkin']['heldUntil']
+    save_state_file(stj)
     # A backup carrying a heldUntil (even garbage) restores, without
     # it.
     s, bak = req('POST', '/api/backup', {})
@@ -608,58 +599,7 @@ def run():
           ((state_tx(e1) or {}).get('release') or {}).get('status') == 'broadcast'
           or res.get(e1, {}).get('action') == 'broadcast', (res.get(e1), (state_tx(e1) or {}).get('release')))
     delete_all_txs()
-    # Leg 5: an unexpired stored heldUntil becomes an active grace
-    # (the fresh lastOnlineAt rules out a new one); the past-due tx is
-    # held.
-    s, r = req('POST', '/api/checkin', {'method': 'app'})
-    check('6e mig: check-in lands so the clock is fresh for the add', s == 200 and r.get('ok') is True, r)
-    s, r = add_tx('E mig checkin', {'type': 'checkin', 'params': {'thresholdDays': 35}}, 111208)
-    e5 = r['tx']['id'] if s == 201 else None
-    check('6e mig: the 35-day check-in tx adds', s == 201, (s, r))
-    held_e5 = iso_in(hours=12)
-    def seed_e5():
-        stj = load_state_file()
-        stj['checkin']['lastOnlineAt'] = iso_ago()
-        stj['checkin']['lastCheckinAt'] = iso_ago(days=40)
-        stj['checkin']['heldUntil'] = held_e5
-        save_state_file(stj)
-    check('6e mig: app restarted with an unexpired heldUntil (+12h) and a 40-day-old clock', restart(before_start=seed_e5))
-    s, st = req('GET', '/api/state')
-    check('6e mig: a stored heldUntil still loads dropped (no heldUntil key)',
-          'heldUntil' not in st.get('checkin', {}), st.get('checkin'))
-    gu5 = st.get('grace', {}).get('graceUntil')
-    check('6e mig: the unexpired hold translated into an active grace ending at the heldUntil',
-          st.get('grace', {}).get('active') is True and gu5 is not None
-          and abs((datetime.fromisoformat(gu5.replace('Z', '+00:00')) - datetime.fromisoformat(held_e5.replace('Z', '+00:00'))).total_seconds()) < 1,
-          st.get('grace'))
-    s, r, res = release_results()
-    check('6e mig: the past-due check-in tx is held by the translated grace (skipped, status grace)',
-          s == 200 and res.get(e5, {}).get('action') == 'skipped' and res.get(e5, {}).get('triggerStatus') == 'grace', res.get(e5))
-    check('6e mig: nothing broadcasted during the translated grace',
-          (state_tx(e5) or {}).get('broadcasted') is None, (state_tx(e5) or {}).get('broadcasted'))
-    delete_all_txs()
-    s, r = req('POST', '/api/grace/resume', {})
-    check('6e mig: resumed', s == 200, (s, r))
-    # Leg 6: an expired heldUntil is dropped and the past-due tx
-    # broadcasts on the startup tick.
-    s, r = req('POST', '/api/checkin', {'method': 'app'})
-    check('6e mig-exp: check-in lands so the clock is fresh for the add', s == 200 and r.get('ok') is True, r)
-    s, r = add_tx('E mig-exp checkin', {'type': 'checkin', 'params': {'thresholdDays': 35}}, 111210)
-    e6 = r['tx']['id'] if s == 201 else None
-    check('6e mig-exp: the 35-day check-in tx adds', s == 201, (s, r))
-    def seed_e6():
-        stj = load_state_file()
-        stj['checkin']['lastOnlineAt'] = iso_ago()
-        stj['checkin']['lastCheckinAt'] = iso_ago(days=40)
-        stj['checkin']['heldUntil'] = iso_ago(hours=1)
-        save_state_file(stj)
-    check('6e mig-exp: app restarted with an expired heldUntil and a 40-day-old clock', restart(before_start=seed_e6))
-    s, st = req('GET', '/api/state')
-    check('6e mig-exp: no grace (the expired hold is dropped, the gap is fresh)',
-          st.get('grace') is None, st.get('grace'))
-    check('6e mig-exp: the startup tick fired the past-due check-in tx after the expired hold was dropped',
-          ((state_tx(e6) or {}).get('release') or {}).get('status') == 'broadcast', (state_tx(e6) or {}).get('release'))
-    delete_all_txs()
+    # (Legs 5 and 6, a stored heldUntil, are pre-0.8.20 data: refused.)
     delete_all_sets_e()
     # Restore a fresh clock for the remaining sections.
     stj = load_state_file()

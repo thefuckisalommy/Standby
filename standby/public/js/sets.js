@@ -3,34 +3,50 @@
 // importing transactions.
 
 // ---------- trigger sets ----------
-// Every transaction is in exactly one set (a set may hold one); the set
-// popup is the one editor. editingSetId says a set edit is open.
+// Every transaction is in exactly one set (a set may hold one); one popup
+// adds a set (setAdding) or edits one (editingSetId).
 var editingSetId = null;
-// The set popup's working member list; deletions are applied on save and
+var setAdding = false;
+// The popup's working member list; deletions are applied on save and
 // discarded on cancel.
 var setEditMembers = [];
 // A pending or archived set is label-only while its editor is open.
 var setEditLocked = false;
+var onAddModalClosed = null; // setup's first-transaction step
 
-// The set popup's arm switch; its text follows the switch.
+// The arm switch; its text follows the switch.
 function syncSetEnabledText() {
   var on = $('set-enabled').checked;
   $('set-enabled-text').textContent = on ? 'Armed' : 'Unarmed';
   $('set-enabled-wrap').title = on ? 'Armed — will broadcast at release' : 'Unarmed — will not broadcast at release';
 }
+function openSetModal(title, saveText) {
+  $('set-form-title').textContent = title;
+  $('btn-set-save').textContent = saveText;
+  $('set-msg').textContent = '';
+  $('set-modal').classList.add('open');
+}
+
+// Add opens the popup empty: one blank transaction, the default check-in
+// rule, the public route, armed.
+function openAddModal() {
+  resetSetForm();
+  setAdding = true;
+  var entry = appendSetNewTxEntry();
+  openSetModal('Add a transaction', 'Add');
+  if (entry.__hexEl.focus) entry.__hexEl.focus();
+}
 
 function startEditSet(set) {
+  resetSetForm();
   editingSetId = set.id;
-  $('set-form-title').textContent = 'Edit trigger set';
   $('set-label').value = set.label || '';
   $('set-enabled').checked = set.enabled !== false;
   syncSetEnabledText();
-  // The set popup lists the current members (each can be deleted, on
-  // save) and can append new entries.
+  // The current members (each can be deleted, on save); new entries can
+  // be appended.
   setEditMembers = setMembersOf(set).slice();
   renderSetMembers();
-  var newList = $('set-new-txs-list');
-  if (newList) newList.innerHTML = '';
   resetRuleList('set', triggerSetOf(set));
   // One route for the whole set; "Mixed" until one is picked if the
   // members differ. A stale member keeps its own and is not counted.
@@ -41,54 +57,90 @@ function startEditSet(set) {
   $('set-fallback').value = (m0.publicFallbackDays === null || m0.publicFallbackDays === undefined) ? '' : String(m0.publicFallbackDays);
   syncSetFallbackRow();
   // A pending or archived set is label-only: once a member is out the
-  // door its trigger, arm and members cannot change, so the editor shows
-  // only the label — the arm switch and the transactions and triggers
-  // sections are hidden, not just disabled.
+  // door its trigger, arm and members cannot change, so only the label
+  // shows.
   var st = setStatus(set);
   setEditLocked = st.settled || st.pending;
-  $('set-enabled-wrap').style.display = setEditLocked ? 'none' : '';
-  $('set-new-txs-section').style.display = setEditLocked ? 'none' : '';
-  $('set-triggers-section').style.display = setEditLocked ? 'none' : '';
-  $('set-route-section').style.display = setEditLocked ? 'none' : '';
+  ['set-enabled-wrap', 'set-new-txs-section', 'set-triggers-section', 'set-route-section'].forEach(function (id) {
+    $(id).style.display = setEditLocked ? 'none' : '';
+  });
   $('set-enabled').disabled = setEditLocked;
   setRuleListLocked('set', setEditLocked);
-  if (btnSetAddTx) btnSetAddTx.disabled = setEditLocked;
+  $('btn-set-add-tx').disabled = setEditLocked;
   syncSetRemoveButtons();
-  $('set-msg').textContent = '';
-  $('set-modal').classList.add('open');
+  openSetModal('Edit trigger set', 'Save changes');
   $('set-label').focus();
 }
 
-// New entries in the set popup, numbered after the members, held by
-// reference like addTxEntrySets.
-function setNewTxEntryFields(entry) {
-  return txEntryFields(entry, 'set-new-tx-notes', 'set-new-tx-hex');
+// New transaction entries (notes, hex, import, remove), numbered after
+// the members. Each entry holds its fields by reference; the class names
+// are for the page tests' DOM shim.
+function appendSetNewTxEntry() {
+  var entry = mkEl('div', 'set-new-tx-entry');
+  var head = mkEl('div', 'rule-head');
+  entry.__titleEl = mkEl('b', null, 'Transaction');
+  head.appendChild(entry.__titleEl);
+  entry.__removeBtn = mkEl('button', 'rule-remove set-new-tx-remove', '× Remove');
+  entry.__removeBtn.type = 'button';
+  entry.__removeBtn.addEventListener('click', function () { removeSetNewTxEntry(entry); });
+  head.appendChild(entry.__removeBtn);
+  entry.appendChild(head);
+  entry.appendChild(mkEl('label', null, 'Notes (optional)'));
+  entry.__notesEl = mkEl('textarea', 'plain set-new-tx-notes');
+  entry.__notesEl.style.minHeight = '56px';
+  entry.__notesEl.placeholder = 'What is this one for? e.g. Pays the mortgage from the joint wallet; signed Oct 2026, RBF on.';
+  entry.appendChild(entry.__notesEl);
+  entry.appendChild(mkEl('label', null, 'Signed transaction (hex or PSBT)'));
+  entry.__hexEl = mkEl('textarea', 'plain set-new-tx-hex');
+  entry.__hexEl.style.minHeight = '120px';
+  entry.__hexEl.placeholder = '02000000…';
+  entry.__hexEl.spellcheck = false;
+  entry.__hexEl.addEventListener('input', syncSetRemoveButtons);
+  entry.appendChild(entry.__hexEl);
+  var imp = mkEl('button', 'set-new-tx-import', 'Import from file…');
+  imp.type = 'button';
+  imp.addEventListener('click', function () {
+    pendingImportTarget = { hex: entry.__hexEl, msg: $('set-msg') };
+    $('btc-file').click();
+  });
+  entry.appendChild(imp);
+  $('set-new-txs-list').appendChild(entry);
+  syncSetNewTxEntries();
+  return entry;
 }
 function setNewTxEntrySets() {
-  return txEntrySets($('set-new-txs-list'), 'set-new-tx-entry', 'set-new-tx-notes', 'set-new-tx-hex');
+  return Array.prototype.filter.call($('set-new-txs-list').children || [], function (e) { return !!e.__hexEl; })
+    .map(function (e) { return { root: e, fields: { notes: e.__notesEl, hex: e.__hexEl }, titleEl: e.__titleEl, removeBtn: e.__removeBtn }; });
+}
+// Blank entries are ignored; notes without hex blocks the save (n is the
+// entry's position, for the message).
+function collectNewTxEntries(sets) {
+  var snap = sets.map(function (x, i) {
+    return { notes: x.fields.notes.value.trim(), hex: x.fields.hex.value.trim(), n: i + 1 };
+  });
+  return {
+    filled: snap.filter(function (e) { return !!e.hex; }),
+    noteless: snap.filter(function (e) { return !e.hex && e.notes !== ''; })[0] || null,
+  };
 }
 function syncSetNewTxEntries() {
   var base = setEditMembers.length;
-  setNewTxEntrySets().forEach(function (s, i) {
-    if (s.titleEl) s.titleEl.textContent = 'Transaction ' + (base + i + 1);
+  var entries = setNewTxEntrySets();
+  entries.forEach(function (x, i) {
+    x.titleEl.textContent = 'Transaction ' + (base + i + 1);
+    // Add always keeps one entry.
+    x.removeBtn.style.display = setAdding && entries.length <= 1 ? 'none' : '';
   });
   syncSetRemoveButtons();
 }
-function buildSetNewTxEntry() {
-  return buildTxEntry({
-    entryCls: 'set-new-tx-entry', notesCls: 'set-new-tx-notes', hexCls: 'set-new-tx-hex',
-    importCls: 'set-new-tx-import', removeCls: 'set-new-tx-remove',
-    msgId: 'set-msg', onRemove: removeSetNewTxEntry, onHexInput: syncSetRemoveButtons
-  });
-}
 function removeSetNewTxEntry(entry) {
-  var f = setNewTxEntryFields(entry);
-  if (f.hex && f.hex.value.trim() && setEditMembers.length + collectNewTxEntries(setNewTxEntrySets()).filled.length <= 1) {
+  if (setAdding) {
+    if (setNewTxEntrySets().length <= 1) return;
+  } else if (entry.__hexEl.value.trim() && setEditMembers.length + collectNewTxEntries(setNewTxEntrySets()).filled.length <= 1) {
     setMsg($('set-msg'), 'This is the last transaction in the set — use Delete to remove the whole set.', false);
     return;
   }
-  var list = $('set-new-txs-list');
-  if (list) list.removeChild(entry);
+  $('set-new-txs-list').removeChild(entry);
   syncSetNewTxEntries();
 }
 
@@ -98,30 +150,22 @@ function removeSetNewTxEntry(entry) {
 var setMemberNotesEls = {}; // tx id -> its notes box
 function renderSetMembers() {
   var membersEl = $('set-members-list');
-  if (!membersEl) return;
   var typed = {};
   Object.keys(setMemberNotesEls).forEach(function (id) { typed[id] = setMemberNotesEls[id].value; });
   membersEl.innerHTML = '';
   setMemberNotesEls = {};
   setEditMembers.forEach(function (t, i) {
-    var box = document.createElement('div');
-    box.className = 'set-member';
-    var line = document.createElement('p');
-    line.className = 'muted';
+    var box = mkEl('div', 'set-member');
+    var line = mkEl('p', 'muted');
     line.style.margin = '6px 0 0';
-    var span = document.createElement('span');
-    span.textContent = 'Tx ' + (i + 1) + ' — ' + t.txid.slice(0, 16) + '… · ' + fmtBtc(t.totalOutSats) + ' BTC';
-    line.appendChild(span);
-    var rm = document.createElement('button');
+    line.appendChild(mkEl('span', null, 'Tx ' + (i + 1) + ' — ' + t.txid.slice(0, 16) + '… · ' + fmtBtc(t.totalOutSats) + ' BTC'));
+    var rm = mkEl('button', 'rule-remove set-member-remove', '× Delete');
     rm.type = 'button';
-    rm.className = 'rule-remove set-member-remove';
-    rm.textContent = '\u00d7 Delete';
     rm.addEventListener('click', function () { removeSetMember(t.id); });
     line.appendChild(rm);
     box.appendChild(line);
-    var notes = document.createElement('input');
+    var notes = mkEl('input', 'set-member-notes');
     notes.type = 'text';
-    notes.className = 'set-member-notes';
     notes.placeholder = 'Notes (optional)';
     notes.value = Object.prototype.hasOwnProperty.call(typed, t.id) ? typed[t.id] : (t.notes || '');
     setMemberNotesEls[t.id] = notes;
@@ -146,27 +190,26 @@ function removeSetMember(id) {
 // remain); the handlers re-check.
 function syncSetRemoveButtons() {
   var filled = collectNewTxEntries(setNewTxEntrySets()).filled.length;
-  var membersEl = $('set-members-list');
-  if (membersEl) {
-    Array.prototype.forEach.call(membersEl.children || [], function (box) {
-      Array.prototype.forEach.call(box.children || [], function (line) {
-        Array.prototype.forEach.call(line.children || [], function (c) {
-          if ((c.className || '').split(' ').indexOf('set-member-remove') !== -1) {
-            c.disabled = setEditLocked || (setEditMembers.length <= 1 && filled === 0);
-          }
-        });
+  Array.prototype.forEach.call($('set-members-list').children || [], function (box) {
+    Array.prototype.forEach.call(box.children || [], function (line) {
+      Array.prototype.forEach.call(line.children || [], function (c) {
+        if ((c.className || '').split(' ').indexOf('set-member-remove') !== -1) {
+          c.disabled = setEditLocked || (setEditMembers.length <= 1 && filled === 0);
+        }
       });
     });
-  }
+  });
   var remaining = setEditMembers.length + filled;
-  setNewTxEntrySets().forEach(function (s) {
-    var isFilled = !!(s.fields.hex && s.fields.hex.value.trim());
-    if (s.removeBtn) s.removeBtn.disabled = setEditLocked || (isFilled && remaining <= 1);
+  setNewTxEntrySets().forEach(function (x) {
+    var isFilled = !!x.fields.hex.value.trim();
+    x.removeBtn.disabled = setEditLocked || (!setAdding && isFilled && remaining <= 1);
   });
 }
 
-function cancelSet() {
+// Back to empty (closed or not).
+function resetSetForm() {
   editingSetId = null;
+  setAdding = false;
   setEditMembers = [];
   setMemberNotesEls = {};
   setEditLocked = false;
@@ -174,47 +217,45 @@ function cancelSet() {
   $('set-enabled').checked = true;
   $('set-enabled').disabled = false;
   syncSetEnabledText();
-  $('set-enabled-wrap').style.display = '';
-  $('set-new-txs-section').style.display = '';
-  $('set-triggers-section').style.display = '';
-  $('set-route-section').style.display = '';
+  ['set-enabled-wrap', 'set-new-txs-section', 'set-triggers-section', 'set-route-section'].forEach(function (id) {
+    $(id).style.display = '';
+  });
   $('set-route').value = 'public';
   $('set-fallback').value = '';
   syncSetFallbackRow();
-  if (btnSetAddTx) btnSetAddTx.disabled = false;
-  var membersEl = $('set-members-list');
-  if (membersEl) membersEl.innerHTML = '';
-  var newList = $('set-new-txs-list');
-  if (newList) newList.innerHTML = '';
+  $('btn-set-add-tx').disabled = false;
+  $('set-members-list').innerHTML = '';
+  $('set-new-txs-list').innerHTML = '';
   resetRuleList('set');
   setRuleListLocked('set', false);
   $('set-msg').textContent = '';
+}
+function cancelSet() {
+  var wasAdding = setAdding;
+  resetSetForm();
   $('set-modal').classList.remove('open');
+  if (wasAdding && onAddModalClosed) { var cb = onAddModalClosed; onAddModalClosed = null; cb(); }
 }
 
-// The set popup closes with Cancel, the X or the backdrop (guarded).
-var btnSetCancel = $('btn-set-cancel');
-if (btnSetCancel) btnSetCancel.addEventListener('click', function () { cancelSet(); });
-var setEnabledCb = $('set-enabled');
-if (setEnabledCb) setEnabledCb.addEventListener('change', function () { syncSetEnabledText(); });
-// "+ Add transaction" in the set popup (guarded).
-var btnSetAddTx = $('btn-set-add-tx');
-if (btnSetAddTx) btnSetAddTx.addEventListener('click', function () {
-  var list = $('set-new-txs-list');
-  if (!list) return;
-  var entry = buildSetNewTxEntry();
-  list.appendChild(entry);
-  syncSetNewTxEntries();
-  var f = setNewTxEntryFields(entry);
-  if (f.hex && f.hex.focus) f.hex.focus();
+// The popup closes with Cancel, the X or the backdrop.
+$('btn-set-cancel').addEventListener('click', function () { cancelSet(); });
+$('set-enabled').addEventListener('change', function () { syncSetEnabledText(); });
+$('btn-set-add-tx').addEventListener('click', function () {
+  var entry = appendSetNewTxEntry();
+  if (entry.__hexEl.focus) entry.__hexEl.focus();
 });
-// The set popup's fallback row shows only while the route is Slipstream.
+// The fallback row shows only while the route is Slipstream, with a note
+// on what the duration means.
 function syncSetFallbackRow() {
-  $('set-fallback-row').style.display = $('set-route').value === 'slipstream' ? '' : 'none';
+  var slip = $('set-route').value === 'slipstream';
+  $('set-fallback-row').style.display = slip ? '' : 'none';
+  var v = $('set-fallback').value;
+  $('set-fallback-note').textContent = slip ? fallbackAddNote(v === '' ? null : parseInt(v, 10)) : '';
 }
 $('set-route').addEventListener('change', syncSetFallbackRow);
-// Rule lists: the Add and Edit forms carry a list of rule panels plus
-// how they combine. Panels are built in JS and held by reference, never
+$('set-fallback').addEventListener('change', syncSetFallbackRow);
+// The rule list: the popup carries a list of rule panels plus how they
+// combine. Panels are built in JS and held by reference, never
 // re-queried by id.
 var MAX_RULES_PER_TX = 5;
 var TRIGGER_TYPE_OPTIONS = [
@@ -226,7 +267,7 @@ var TRIGGER_TYPE_OPTIONS = [
   { value: 'feemarket', label: 'Fee market' },
   { value: 'manual', label: 'Manual only — no trigger' },
 ];
-var ruleLists = { btc: { op: 'OR', panels: [], nextIdx: 0 }, set: { op: 'OR', panels: [], nextIdx: 0 } };
+var ruleLists = { set: { op: 'OR', panels: [], nextIdx: 0 } };
 function mkEl(tag, cls, text) {
   var e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -252,7 +293,7 @@ function inlineUnit(children) {
   return d;
 }
 // One rule panel: the trigger picker and every type's param rows (ids
-// like btc-rule-0-trigger so labels resolve; the code uses the returned
+// like set-rule-0-trigger so labels resolve; the code uses the returned
 // references).
 function buildRulePanel(prefix, idx, rule) {
   var pfx = prefix + '-rule-' + idx;
@@ -593,46 +634,39 @@ function setRuleListLocked(prefix, locked) {
     p.removeBtn.disabled = locked;
   });
 }
-// The toggle and "+ Add rule" wiring, then the boot state:
-// one default check-in rule in each form.
-$('btc-op-any').addEventListener('click', function () { ruleLists.btc.op = 'OR'; syncRuleListChrome('btc'); });
-$('btc-op-all').addEventListener('click', function () { ruleLists.btc.op = 'AND'; syncRuleListChrome('btc'); });
-$('btc-add-rule').addEventListener('click', function () { addRulePanel('btc'); });
-// The set popup's rule form uses the same machinery with prefix 'set'
-// (skipped on an old page).
-if ($('set-rules-list')) {
-  $('set-op-any').addEventListener('click', function () { ruleLists.set.op = 'OR'; syncRuleListChrome('set'); });
-  $('set-op-all').addEventListener('click', function () { ruleLists.set.op = 'AND'; syncRuleListChrome('set'); });
-  $('set-add-rule').addEventListener('click', function () { addRulePanel('set'); });
-  resetRuleList('set');
-}
-resetRuleList('btc');
-var setModalX = $('set-modal-x');
-if (setModalX) setModalX.addEventListener('click', function () { cancelSet(); });
-var setModalEl = $('set-modal');
-if (setModalEl) setModalEl.addEventListener('click', function (e) {
-  if (e.target === setModalEl) cancelSet();
+// The toggle and "+ Add rule" wiring, then the boot state: one default
+// check-in rule.
+$('set-op-any').addEventListener('click', function () { ruleLists.set.op = 'OR'; syncRuleListChrome('set'); });
+$('set-op-all').addEventListener('click', function () { ruleLists.set.op = 'AND'; syncRuleListChrome('set'); });
+$('set-add-rule').addEventListener('click', function () { addRulePanel('set'); });
+resetRuleList('set');
+$('set-modal-x').addEventListener('click', function () { cancelSet(); });
+$('set-modal').addEventListener('click', function (e) {
+  if (e.target === $('set-modal')) cancelSet();
 });
 
-// Save the edit: new entries join the set first (with its route), then
-// one PUT for the set (label, arm, trigger, route, and the members, a
-// deleted one left out), then each changed note. Deleting asks first.
-// Errors stay in the popup.
-var btnSetSave = $('btn-set-save');
+// Save. Add: the first filled entry creates the set (label, trigger, arm,
+// route), the others join it. Edit: new entries join the set first (with
+// its route), then one PUT for the set (label, arm, trigger, route, and
+// the members, a deleted one left out), then each changed note. Deleting
+// asks first. Errors stay in the popup; a failure part way keeps what was
+// added so far.
 var setDeleteConfirmed = false;
-if (btnSetSave) btnSetSave.addEventListener('click', async function () {
+$('btn-set-save').addEventListener('click', async function () {
+  var adding = setAdding;
+  var verb = adding ? 'Add' : 'Save';
   var sres = ruleSetFromForm('set');
   var trig = sres.set;
   if (!trig) { setMsg($('set-msg'), sres.error, false); return; }
-  var saveTitle = trig.rules.length > 1 ? 'Save a rule set that is already satisfied?' : 'Save a rule that is already satisfied?';
-  var oldSet = (S.bitcoin.sets || []).find(function (s) { return s.id === editingSetId; }) || null;
+  var satisfiedTitle = verb + (trig.rules.length > 1 ? ' a rule set that is already satisfied?' : ' a rule that is already satisfied?');
+  var oldSet = adding ? null : (S.bitcoin.sets || []).find(function (s) { return s.id === editingSetId; }) || null;
   var triggerChanged = !oldSet || (JSON.stringify(triggerSetOf(oldSet)) !== JSON.stringify(trig));
   var keptNow = setEditMembers.map(function (t) { return t.id; });
   var removedCount = oldSet ? (oldSet.txIds || []).filter(function (id) { return keptNow.indexOf(id) === -1; }).length : 0;
-  // New entries: blank ignored, notes without hex blocks the save.
   var collected = collectNewTxEntries(setNewTxEntrySets());
-  if (collected.noteless) { setMsg($('set-msg'), 'Transaction ' + collected.noteless.n + ' has notes but no signed transaction — paste its hex or remove the entry.', false); return; }
+  if (collected.noteless) { setMsg($('set-msg'), 'Transaction ' + (setEditMembers.length + collected.noteless.n) + ' has notes but no signed transaction — paste its hex or remove the entry.', false); return; }
   var newTxs = collected.filled;
+  if (adding && !newTxs.length) { setMsg($('set-msg'), 'Paste the signed transaction hex first.', false); return; }
   // The route chosen applies to every member, new ones included; while it
   // reads "Mixed", new txs take the first member's.
   var members0 = oldSet ? setMembersOf(oldSet) : [];
@@ -641,56 +675,76 @@ if (btnSetSave) btnSetSave.addEventListener('click', async function () {
   var setFbVal = $('set-fallback').value;
   var newFb = pickedVia ? (setFbVal === '' ? null : parseInt(setFbVal, 10))
     : ((members0[0] && members0[0].publicFallbackDays !== undefined && members0[0].publicFallbackDays !== null) ? members0[0].publicFallbackDays : null);
+  var label = $('set-label').value;
+  var armed = $('set-enabled').checked;
   function doSave(triggerConfirmed) {
     return (async function () {
-      var createdIds = [];
+      var created = [];
+      var setId = editingSetId;
       var checkinReset = false;
+      var triggerWarning = null;
       try {
-        // New transactions join the set (its current trigger and arm).
+        if (adding) await saveBitcoinSettings();
+        // New transactions: the first one of an Add creates the set; the
+        // rest join it.
         for (var i = 0; i < newTxs.length; i++) {
-          var txBody = { txHex: newTxs[i].hex, notes: newTxs[i].notes, broadcastVia: newVia, publicFallbackDays: newFb, setId: editingSetId };
+          var txBody = { txHex: newTxs[i].hex, notes: newTxs[i].notes, broadcastVia: newVia, publicFallbackDays: newFb };
+          if (setId) txBody.setId = setId;
+          else {
+            if (newTxs.length > 1) txBody.setLabel = label; else txBody.label = label;
+            txBody.trigger = trig; txBody.enabled = armed;
+          }
           if (triggerConfirmed) txBody.triggerConfirmed = true;
           var cr = await api('POST', '/api/bitcoin/txs', txBody);
-          createdIds.push(cr.tx.id);
+          created.push(cr.tx);
+          if (!setId && cr.set) setId = cr.set.id;
           if (cr.checkinReset) checkinReset = true;
+          if (cr.triggerWarning) triggerWarning = cr.triggerWarning;
         }
-        var body = setEditLocked ? { label: $('set-label').value }
-          : { label: $('set-label').value, trigger: trig, enabled: $('set-enabled').checked };
-        if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
-        // Kept plus new members (already in the set); one left out is
-        // deleted. With no deletion txIds is omitted. A locked set never
-        // changes members.
-        var keptIds = setEditMembers.map(function (t) { return t.id; });
-        if (removedCount) body.txIds = keptIds.concat(createdIds);
-        if (triggerConfirmed) body.triggerConfirmed = true;
-        var r = await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(editingSetId), body);
-        // Each kept transaction's notes, where changed.
-        for (var n = 0; n < setEditMembers.length; n++) {
-          var mt = setEditMembers[n];
-          var notesEl = setMemberNotesEls[mt.id];
-          if (notesEl && notesEl.value !== (mt.notes || '')) {
-            await api('PUT', '/api/bitcoin/txs/' + encodeURIComponent(mt.id), { notes: notesEl.value });
+        var doneMsg;
+        if (adding) {
+          doneMsg = (created.length === 1 ? 'Transaction added' : 'Trigger set "' + (label || 'Untitled set') + '" created with ' + created.length + ' transactions')
+            + (armed ? ' and armed. ' : ', unarmed. ') + (created.length === 1 ? 'TXID ' : 'TXIDs ')
+            + created.map(function (t) { return t.txid; }).join(', ') + (armed ? ' — use the switch to disarm it.' : ' — use the switch to arm it.');
+        } else {
+          var body = setEditLocked ? { label: label } : { label: label, trigger: trig, enabled: armed };
+          if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
+          // Kept plus new members (already in the set); one left out is
+          // deleted. With no deletion txIds is omitted. A locked set never
+          // changes members.
+          if (removedCount) body.txIds = keptNow.concat(created.map(function (t) { return t.id; }));
+          if (triggerConfirmed) body.triggerConfirmed = true;
+          var r = await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(editingSetId), body);
+          if (r && r.triggerWarning) triggerWarning = r.triggerWarning;
+          // Each kept transaction's notes, where changed.
+          for (var n = 0; n < setEditMembers.length; n++) {
+            var mt = setEditMembers[n];
+            var notesEl = setMemberNotesEls[mt.id];
+            if (notesEl && notesEl.value !== (mt.notes || '')) {
+              await api('PUT', '/api/bitcoin/txs/' + encodeURIComponent(mt.id), { notes: notesEl.value });
+            }
           }
+          doneMsg = 'Saved.'
+            + (created.length ? ' Added ' + created.length + (created.length === 1 ? ' transaction.' : ' transactions.') : '')
+            + (removedCount ? ' Deleted ' + removedCount + (removedCount === 1 ? ' transaction.' : ' transactions.') : '');
         }
-        var doneMsg = 'Saved.'
-          + (createdIds.length ? ' Added ' + createdIds.length + (createdIds.length === 1 ? ' transaction.' : ' transactions.') : '')
-          + (removedCount ? ' Deleted ' + removedCount + (removedCount === 1 ? ' transaction.' : ' transactions.') : '')
-          + (checkinReset ? ' Your check-in was reset to today.' : '')
-          + (r && r.triggerWarning ? ' ' + r.triggerWarning : '');
-        setMsg($('btc-msg'), doneMsg, true);
+        if (checkinReset) doneMsg += ' Your check-in was reset to today.';
+        if (triggerWarning) doneMsg += ' ' + triggerWarning;
         cancelSet();
+        setMsg($('btc-all-msg'), doneMsg, true);
         await load();
       } catch (e) {
-        // The server's gate backs up the pre-check, unless something was
-        // already created (then it is a partial save).
-        if (createdIds.length === 0 && e.message && e.message.indexOf('would fire on the next evaluation') !== -1) {
-          showConfirm(saveTitle, 'This rule is already satisfied — it would fire on the next evaluation. Save it anyway?', function () { doSave(true); }, 'Save anyway');
+        // The server's already-satisfied gate backs up the pre-check (the
+        // price can cross in between), unless something was already
+        // created (then it is a partial save).
+        if (created.length === 0 && e.message && e.message.indexOf('would fire on the next evaluation') !== -1) {
+          showConfirm(satisfiedTitle, 'This rule is already satisfied — it would fire on the next evaluation. ' + verb + ' it anyway?', function () { doSave(true); }, verb + ' anyway');
           return;
         }
-        if (createdIds.length) {
+        if (created.length) {
           await load();
-          setMsg($('set-msg'), 'Added ' + createdIds.length + ' of ' + newTxs.length + ' transactions to the set before the error: ' + e.message
-            + ' Its other changes were not saved.', false);
+          setMsg($('set-msg'), 'Added ' + created.length + ' of ' + newTxs.length + ' transactions to the set before the error: ' + e.message
+            + (adding ? '' : ' Its other changes were not saved.'), false);
           return;
         }
         setMsg($('set-msg'), e.message, false);
@@ -701,31 +755,34 @@ if (btnSetSave) btnSetSave.addEventListener('click', async function () {
   if (removedCount && !setDeleteConfirmed) {
     showConfirm(removedCount === 1 ? 'Delete a transaction?' : 'Delete ' + removedCount + ' transactions?',
       'Removing a transaction from its set deletes it from Standby. It will not be broadcast, and its signed transaction is gone from Standby (keep a copy if you may need it).',
-      function () { setDeleteConfirmed = true; btnSetSave.click(); }, 'Delete and save');
+      function () { setDeleteConfirmed = true; $('btn-set-save').click(); }, 'Delete and save');
     return;
   }
   setDeleteConfirmed = false;
-  // Same check-in confirm as the Add form, only when a tx is actually
-  // added.
+  // A check-in rule inside its danger zone could fire soon once a
+  // transaction is added, so confirm first (the server resets the
+  // check-in anyway). With several check-in rules, the soonest measures
+  // the window.
   if (newTxs.length) {
-    var setCkTh = minSetCheckinThreshold(trig);
-    if (setCkTh !== null) {
-      var dz = dangerZone(setCkTh);
-      if (dz) {
-        showConfirm('Reset your check-in?',
-          dz.overdue
-            ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago. A new transaction is armed by default, so it would broadcast on the next check. Adding it will reset your check-in to today and restart the countdown.'
-            : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. Adding it will reset your check-in to today and restart the countdown.',
-          function () { doSave(); }, 'Add and reset');
-        return;
-      }
+    var ckTh = minSetCheckinThreshold(trig);
+    var dz = ckTh === null ? null : dangerZone(ckTh);
+    if (dz) {
+      showConfirm('Reset your check-in?',
+        dz.overdue
+          ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago. A new transaction is armed by default, so it would broadcast on the next check. Adding it will reset your check-in to today and restart the countdown.'
+          : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. Adding it will reset your check-in to today and restart the countdown.',
+        function () { doSave(); }, 'Add and reset');
+      return;
     }
   }
+  // A price, UTXO, height, date or fee rule that is already satisfied
+  // would fire on the next evaluation: ask the server once and confirm
+  // first. Confirming sends triggerConfirmed.
   if (triggerChanged && trig.rules.some(function (r) { return r.type === 'price' || r.type === 'utxo' || r.type === 'blockheight' || r.type === 'setdate' || r.type === 'feemarket'; })) {
     try {
       var chk = await api('POST', '/api/triggers/check', { trigger: trig });
       if (chk && chk.warning) {
-        showConfirm(saveTitle, chk.warning + ' Save it anyway?', function () { doSave(true); }, 'Save anyway');
+        showConfirm(satisfiedTitle, chk.warning + ' ' + verb + ' it anyway?', function () { doSave(true); }, verb + ' anyway');
         return;
       }
     } catch (e) { /* the save proceeds — the server gates the price, UTXO, block-height, set-date, and fee-market cases */ }
@@ -775,9 +832,9 @@ async function deleteSet(id) {
   try {
     await api('DELETE', '/api/bitcoin/sets/' + encodeURIComponent(id));
     if (editingSetId === id) cancelSet();
-    setMsg($('btc-msg'), 'Deleted.', true);
+    setMsg($('btc-all-msg'), 'Deleted.', true);
     await load();
-  } catch (e) { setMsg($('btc-msg'), e.message, false); }
+  } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
 }
 
 async function saveBitcoinSettings() {
@@ -832,137 +889,10 @@ $('btc-secondary-enabled').addEventListener('change', syncSecondaryEnabled);
 $('btc-primary-rpc').addEventListener('change', function () { syncRpc('primary'); });
 $('btc-secondary-rpc').addEventListener('change', function () { syncRpc('secondary'); });
 
-// The Add form's fallback row shows only while the route is Slipstream,
-// with a note on what the duration means.
-function syncAddFallbackRow() {
-  var slip = $('btc-route').value === 'slipstream';
-  $('btc-fallback-row').style.display = slip ? '' : 'none';
-  if (slip) {
-    var v = $('btc-fallback').value;
-    $('btc-fallback-note').textContent = fallbackAddNote(v === '' ? null : parseInt(v, 10));
-  }
-}
-$('btc-route').addEventListener('change', syncAddFallbackRow);
-$('btc-fallback').addEventListener('change', syncAddFallbackRow);
-// Add: one set with the label, the shared rules and route, created with
-// the first filled entry; the others join it. Blank entries are skipped;
-// notes without hex is an error. A failure part way keeps the set with
-// the entries added so far.
-$('btn-btc-add').addEventListener('click', async function () {
-  var sets = addTxEntrySets();
-  var snap = sets.map(function (s, i) {
-    return {
-      n: i + 1,
-      notes: s.fields.notes ? s.fields.notes.value : '',
-      hex: s.fields.hex ? s.fields.hex.value.trim() : '',
-    };
-  });
-  var filled = snap.filter(function (e) { return !!e.hex; });
-  if (!filled.length) { setMsg($('btc-msg'), 'Paste the signed transaction hex first.', false); return; }
-  var noteless = snap.filter(function (e) { return !e.hex && e.notes.trim() !== ''; })[0];
-  if (noteless) { setMsg($('btc-msg'), 'Transaction ' + noteless.n + ' has notes but no signed transaction — paste its hex or remove the entry.', false); return; }
-  var setLabel = $('btc-set-label') ? $('btc-set-label').value : '';
-  var res = ruleSetFromForm('btc');
-  var trig = res.set;
-  if (!trig) { setMsg($('btc-msg'), res.error, false); return; }
-  // A multi-rule set that is already satisfied reads "rule
-  // set" in the confirm title; a single rule keeps "rule".
-  var addTitle = trig.rules.length > 1 ? 'Add a rule set that is already satisfied?' : 'Add a rule that is already satisfied?';
-  function doAdd(triggerConfirmed) {
-    return (async function () {
-      var created = [];
-      try {
-        await saveBitcoinSettings();
-        var fbVal = $('btc-fallback').value;
-        var checkinReset = false;
-        var triggerWarning = null;
-        // The first transaction creates the set (label, trigger, armed);
-        // the rest join it, so none is ever on its own.
-        var setId = null;
-        for (var i = 0; i < filled.length; i++) {
-          var body = { txHex: filled[i].hex, notes: filled[i].notes, broadcastVia: $('btc-route').value, publicFallbackDays: fbVal === '' ? null : parseInt(fbVal, 10) };
-          if (setId) body.setId = setId;
-          else {
-            if (filled.length > 1) body.setLabel = setLabel; else body.label = setLabel;
-            body.trigger = trig; body.enabled = true;
-          }
-          if (triggerConfirmed) body.triggerConfirmed = true;
-          var r = await api('POST', '/api/bitcoin/txs', body);
-          created.push(r.tx);
-          if (!setId && r.set) setId = r.set.id;
-          if (r.checkinReset) checkinReset = true;
-          if (r.triggerWarning) triggerWarning = r.triggerWarning;
-        }
-        // On success the popup closes and the message lands in the
-        // Staged card; errors stay in the popup.
-        closeAddModal();
-        var doneMsg = (created.length === 1 ? 'Transaction added' : 'Trigger set "' + (setLabel || 'Untitled set') + '" created with ' + created.length + ' transactions')
-          + ' and armed. ' + (created.length === 1 ? 'TXID ' : 'TXIDs ')
-          + created.map(function (t) { return t.txid; }).join(', ') + ' — use the switch to disarm it.';
-        if (checkinReset) doneMsg += ' Your check-in was reset to today.';
-        if (triggerWarning) doneMsg += ' ' + triggerWarning;
-        setMsg($('btc-all-msg'), doneMsg, true);
-        resetAddTxEntries();
-        $('btc-route').value = 'public';
-        $('btc-fallback').value = '';
-        resetRuleList('btc');
-        syncAddFallbackRow();
-        await load();
-      } catch (e) {
-        // The server's already-satisfied gate backs up the pre-check
-        // (the price can cross in between); a gate 400 offers the same
-        // confirm unless something was already created.
-        if (created.length === 0 && e.message && e.message.indexOf('would fire on the next evaluation') !== -1) {
-          showConfirm(addTitle, 'This rule is already satisfied — it would fire on the next evaluation. Add it anyway?', function () { doAdd(true); }, 'Add anyway');
-          return;
-        }
-        if (created.length) {
-          await load();
-          setMsg($('btc-msg'), 'Added ' + created.length + ' of ' + filled.length + ' transactions to the set before the error: ' + e.message, false);
-          return;
-        }
-        setMsg($('btc-msg'), e.message, false);
-      }
-    })();
-  }
-  // A new check-in rule inside its danger zone could fire soon, so
-  // confirm first (the server resets the check-in anyway). With several
-  // check-in rules, the soonest measures the window.
-  var addCkTh = minSetCheckinThreshold(trig);
-  if (addCkTh !== null) {
-    var dz = dangerZone(addCkTh);
-    if (dz) {
-      showConfirm('Reset your check-in?',
-        dz.overdue
-          ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago. A new transaction is armed by default, so it would broadcast on the next check. Adding it will reset your check-in to today and restart the countdown.'
-          : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. Adding it will reset your check-in to today and restart the countdown.',
-        doAdd, 'Add and reset');
-      return;
-    }
-    doAdd();
-    return;
-  }
-  // A price, UTXO, height, date or fee rule that is already satisfied
-  // would fire on the next evaluation: ask the server once and confirm
-  // first. Confirming sends triggerConfirmed.
-  var addHasLive = trig.rules.some(function (r) { return r.type === 'price' || r.type === 'utxo' || r.type === 'blockheight' || r.type === 'setdate' || r.type === 'feemarket'; });
-  if (addHasLive) {
-    try {
-      var chk = await api('POST', '/api/triggers/check', { trigger: trig });
-      if (chk && chk.warning) {
-        showConfirm(addTitle, chk.warning + ' Add it anyway?', function () { doAdd(true); }, 'Add anyway');
-        return;
-      }
-    } catch (e) { /* the add proceeds without the check — the server gates the price, UTXO, block-height, set-date, and fee-market cases */ }
-  }
-  doAdd();
-});
-
 // Import from a file fills the hex box only; adding stays a separate
 // step. A PSBT is finalized by the server first (a not-fully-signed one
 // is rejected with the inputs named). Each entry's import button fills
-// its own box (hexEl / msgEl); the Add form's first entry is the
-// default.
+// its own box (hexEl / msgEl).
 var pendingImportTarget = null;
 function base64OfBytes(bytes) {
   var bin = '';
@@ -1009,13 +939,8 @@ function importTxFile(file, hexEl, msgEl, fileId) {
   reader.onerror = function () { setMsg(msgEl, 'Could not read that file.', false); $(fileId).value = ''; };
   reader.readAsArrayBuffer(file);
 }
-// The static first entry's import button targets its own hex box.
-$('btn-btc-import-file').addEventListener('click', function () {
-  pendingImportTarget = { hex: $('btc-hex'), msg: $('btc-msg') };
-  $('btc-file').click();
-});
 $('btc-file').addEventListener('change', function () {
-  var t = pendingImportTarget || { hex: $('btc-hex'), msg: $('btc-msg') };
+  var t = pendingImportTarget;
   pendingImportTarget = null;
-  importTxFile($('btc-file').files && $('btc-file').files[0], t.hex, t.msg, 'btc-file');
+  if (t) importTxFile($('btc-file').files && $('btc-file').files[0], t.hex, t.msg, 'btc-file');
 });

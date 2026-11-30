@@ -323,8 +323,6 @@ a { color: var(--accent); }
 /* A switch in a card heading: margin-left auto pins it right, beside the
    "?". */
 .section-head .switch { margin-left: auto; flex-shrink: 0; }
-/* The Add form's title matches the other headers. */
-#tab-bitcoin #btc-form-title { font-size: 18px; font-weight: 700; margin: 0 0 6px; }
 
 /* A section box in the Edit pop-ups (Transactions, Triggers). */
 .tx-trigger {
@@ -336,12 +334,6 @@ a { color: var(--accent); }
 }
 /* The Transactions section: blue left border. */
 .tx-trigger.tx-item { border-left-color: #60a5fa; }
-/* A repeatable entry in the Add modal:
-   one boxed panel per transaction, like a rule panel. */
-.btc-tx-entry { background: #0d1014; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
-.btc-tx-entry:first-child { margin-top: 0; }
-/* Space between the Add modal's set label and the first entry. */
-#btc-tx-list { margin-top: 12px; }
 /* The set modal: label and arm switch in the header, blue Transactions
    and orange Triggers sections. */
 .set-head-row { display: flex; align-items: flex-end; gap: 12px; }

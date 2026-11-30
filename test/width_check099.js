@@ -108,71 +108,71 @@ function check(name, cond, detail) {
   check('width list: every row fits', rowFit.length >= 4 && rowFit.every(Boolean), JSON.stringify(rowFit));
 
   // --- Add form: every trigger type and the fallback row ---
-  // Open the #add-modal popup before measuring.
+  // Open the #set-modal popup before measuring.
   await page.click('#btn-btc-add-open');
-  await page.waitForSelector('#add-modal.open', { timeout: 5000 });
+  await page.waitForSelector('#set-modal.open', { timeout: 5000 });
   await page.waitForTimeout(200);
   for (const v of ['checkin', 'price', 'utxo', 'manual']) {
-    await page.selectOption('#btc-rule-0-trigger', v);
+    await page.selectOption('#set-rule-0-trigger', v);
     await page.waitForTimeout(100);
     await checkPage('width add: document has no horizontal overflow with trigger=' + v);
   }
   // Price row: the $ amount input itself must be fully visible.
-  await page.selectOption('#btc-rule-0-trigger', 'price');
+  await page.selectOption('#set-rule-0-trigger', 'price');
   await page.waitForTimeout(100);
-  await checkInput('width add: price $ amount input fully visible', '#btc-rule-0-value');
-  await checkEl('width add: price row (op + $ + input) fits', '#btc-rule-0-trigger-price-row .inline-unit');
-  await checkEl('width add: price guard note fits', '#btc-rule-0-trigger-price-note');
+  await checkInput('width add: price $ amount input fully visible', '#set-rule-0-value');
+  await checkEl('width add: price row (op + $ + input) fits', '#set-rule-0-trigger-price-row .inline-unit');
+  await checkEl('width add: price guard note fits', '#set-rule-0-trigger-price-note');
   // The price guard note, both directions (the text changes above/below).
-  await page.selectOption('#btc-rule-0-op', '<=');
+  await page.selectOption('#set-rule-0-op', '<=');
   await page.waitForTimeout(100);
-  await checkEl('width add: price guard note fits (below)', '#btc-rule-0-trigger-price-note');
-  await page.selectOption('#btc-rule-0-op', '>=');
+  await checkEl('width add: price guard note fits (below)', '#set-rule-0-trigger-price-note');
+  await page.selectOption('#set-rule-0-op', '>=');
   await page.waitForTimeout(100);
   // UTXO row: the outpoint input, the Fire-on select, the
   // confirmations row, and the guard note in both modes.
-  await page.selectOption('#btc-rule-0-trigger', 'utxo');
+  await page.selectOption('#set-rule-0-trigger', 'utxo');
   await page.waitForTimeout(100);
-  await checkInput('width add: UTXO outpoint input fits', '#btc-rule-0-outpoint');
-  await checkInput('width add: UTXO Fire-on select fits', '#btc-rule-0-utxo-mode');
-  await checkEl('width add: UTXO confirmations row (Fire after + input) fits', '#btc-rule-0-trigger-utxo-confs-row .inline-unit');
-  await checkEl('width add: UTXO guard note fits (confirmed, N=1)', '#btc-rule-0-trigger-utxo-note');
-  await page.selectOption('#btc-rule-0-utxo-mode', 'unconfirmed');
+  await checkInput('width add: UTXO outpoint input fits', '#set-rule-0-outpoint');
+  await checkInput('width add: UTXO Fire-on select fits', '#set-rule-0-utxo-mode');
+  await checkEl('width add: UTXO confirmations row (Fire after + input) fits', '#set-rule-0-trigger-utxo-confs-row .inline-unit');
+  await checkEl('width add: UTXO guard note fits (confirmed, N=1)', '#set-rule-0-trigger-utxo-note');
+  await page.selectOption('#set-rule-0-utxo-mode', 'unconfirmed');
   await page.waitForTimeout(100);
-  await checkEl('width add: UTXO guard note fits (unconfirmed)', '#btc-rule-0-trigger-utxo-note');
-  await page.selectOption('#btc-rule-0-utxo-mode', 'confirmed');
+  await checkEl('width add: UTXO guard note fits (unconfirmed)', '#set-rule-0-trigger-utxo-note');
+  await page.selectOption('#set-rule-0-utxo-mode', 'confirmed');
   await page.waitForTimeout(100);
-  await page.fill('#btc-rule-0-utxo-confs', '100');
+  await page.fill('#set-rule-0-utxo-confs', '100');
   await page.waitForTimeout(100);
-  await checkEl('width add: UTXO guard note fits (confirmed, N=100)', '#btc-rule-0-trigger-utxo-note');
+  await checkEl('width add: UTXO guard note fits (confirmed, N=100)', '#set-rule-0-trigger-utxo-note');
   // Check-in row: the days input + "days" unit.
-  await page.selectOption('#btc-rule-0-trigger', 'checkin');
+  await page.selectOption('#set-rule-0-trigger', 'checkin');
   await page.waitForTimeout(100);
-  await checkInput('width add: check-in days input fits', '#btc-rule-0-threshold');
-  await checkEl('width add: check-in row (input + days) fits', '#btc-rule-0-trigger-checkin-row .inline-unit');
+  await checkInput('width add: check-in days input fits', '#set-rule-0-threshold');
+  await checkEl('width add: check-in row (input + days) fits', '#set-rule-0-trigger-checkin-row .inline-unit');
   // Rule list: a second panel + the AND/OR toggle fit at 390px.
-  await page.click('#btc-add-rule');
+  await page.click('#set-add-rule');
   await page.waitForTimeout(100);
-  await checkEl('width add: second rule panel fits', '#btc-rule-1');
-  await checkEl('width add: combine section fits', '#btc-op-section');
+  await checkEl('width add: second rule panel fits', '#set-rule-1');
+  await checkEl('width add: combine section fits', '#set-op-section');
   await checkPage('width add: document has no horizontal overflow with two rule panels');
   // Fallback row: select Slipstream so the row shows, both durations.
-  await page.selectOption('#btc-route', 'slipstream');
+  await page.selectOption('#set-route', 'slipstream');
   await page.waitForTimeout(100);
-  await checkInput('width add: fallback select fits', '#btc-fallback');
-  await checkEl('width add: fallback note fits (Never)', '#btc-fallback-note');
-  await page.selectOption('#btc-fallback', '90');
+  await checkInput('width add: fallback select fits', '#set-fallback');
+  await checkEl('width add: fallback note fits (Never)', '#set-fallback-note');
+  await page.selectOption('#set-fallback', '90');
   await page.waitForTimeout(100);
-  await checkEl('width add: fallback note fits (90 days)', '#btc-fallback-note');
-  await page.selectOption('#btc-route', 'public');
+  await checkEl('width add: fallback note fits (90 days)', '#set-fallback-note');
+  await page.selectOption('#set-route', 'public');
   await page.waitForTimeout(100);
   // The Add message with a 64-hex txid, the longest unbreakable string it
   // can hold.
   await page.evaluate(() => {
-    const el = document.querySelector('#btc-msg');
+    const el = document.querySelector('#set-msg');
     if (el) el.textContent = 'Transaction added and armed. TXID ' + 'a'.repeat(64) + ' — use the toggle to unarm it.';
   });
-  await checkEl('width add: message line with a 64-hex txid fits', '#btc-msg');
+  await checkEl('width add: message line with a 64-hex txid fits', '#set-msg');
 
   // --- Edit popup: every trigger type + the fallback row + notes ---
   // Open Edit on the selected transaction.

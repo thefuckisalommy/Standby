@@ -165,46 +165,12 @@ var PILL_CLASS = {
   'vacation': 'warn', 'not-started': 'muted', 'grace': 'warn',
 };
 
-// Normalize one rule; an unknown shape falls back to a 35-day check-in
-// rule (so pre-trigger txs read as check-in). Mirrors lib/store.js
-// normalizeRule.
-function normalizeRule(t) {
-  if (!t || typeof t !== 'object') return { type: 'checkin', params: { thresholdDays: 35 } };
-  var p = (t.params && typeof t.params === 'object') ? t.params : {};
-  if (t.type === 'checkin') {
-    var th = (typeof p.thresholdDays === 'number' && isFinite(p.thresholdDays)) ? Math.max(1, Math.min(3650, Math.floor(p.thresholdDays))) : 35;
-    return { type: 'checkin', params: { thresholdDays: th } };
-  }
-  if (t.type === 'price' && (p.op === '>=' || p.op === '<=') && typeof p.value === 'number' && isFinite(p.value)) {
-    return { type: 'price', params: { asset: 'BTC', op: p.op, value: p.value } };
-  }
-  if (t.type === 'utxo' && typeof p.outpoint === 'string' && /^[0-9a-fA-F]{64}:[0-9]+$/.test(p.outpoint.trim())) {
-    var cf = (p.confirmations === 0) ? 0 : ((typeof p.confirmations === 'number' && isFinite(p.confirmations)) ? Math.max(0, Math.min(100, Math.floor(p.confirmations))) : 1);
-    return { type: 'utxo', params: { outpoint: p.outpoint.trim().toLowerCase(), condition: 'spent', confirmations: cf } };
-  }
-  if (t.type === 'manual') return { type: 'manual', params: {} };
-  if (t.type === 'blockheight' && typeof p.targetHeight === 'number' && isFinite(p.targetHeight) && Math.floor(p.targetHeight) === p.targetHeight && p.targetHeight >= 1) {
-    return { type: 'blockheight', params: { targetHeight: p.targetHeight } };
-  }
-  if (t.type === 'setdate' && typeof p.fireAt === 'string' && isFinite(Date.parse(p.fireAt))) {
-    return { type: 'setdate', params: { fireAt: new Date(Date.parse(p.fireAt)).toISOString() } };
-  }
-  if (t.type === 'feemarket' && typeof p.maxFeeRate === 'number' && isFinite(p.maxFeeRate) && p.maxFeeRate > 0) {
-    return { type: 'feemarket', params: { maxFeeRate: p.maxFeeRate, direction: p.direction === 'above' ? 'above' : 'below' } };
-  }
-  return { type: 'checkin', params: { thresholdDays: 35 } };
-}
-// A rule set { op, rules }. The server serves a one-rule set as its
-// single rule, so both shapes are accepted and the set shape is
-// returned.
+// A rule set { op, rules }. The server serves triggers normalized, a
+// one-rule set as its single rule; the set shape is returned.
 function triggerSetOf(tx) {
   var t = tx && tx.trigger;
-  if (t && typeof t === 'object' && Array.isArray(t.rules)) {
-    var rs = t.rules.map(function (r) { return normalizeRule(r); });
-    if (!rs.length) rs = [{ type: 'checkin', params: { thresholdDays: 35 } }];
-    return { op: t.op === 'AND' ? 'AND' : 'OR', rules: rs };
-  }
-  return { op: 'OR', rules: [normalizeRule(t)] };
+  if (t && Array.isArray(t.rules)) return t;
+  return { op: 'OR', rules: [t || { type: 'checkin', params: { thresholdDays: 35 } }] };
 }
 // Per-rule slices: a flat slice for one rule, or .rules for a multi-rule
 // set (lib/rules.js triggerStatusFor). Missing slices read as {}.
@@ -518,26 +484,15 @@ function shortTxid16(txid) {
   var s = String(txid || '');
   return s ? s.slice(0, 16) + (s.length > 16 ? '\u2026' : '') : '';
 }
+// A transaction's name, as served (lib/store.js memberTag); txRefName
+// quotes a lone one.
 function txDisplayName(tx) {
-  if (!tx) return 'Untitled transaction';
-  var set = setOfTxId(tx.id);
-  if (set && (set.txIds || []).length > 1) {
-    var idx = (set.txIds || []).indexOf(tx.id);
-    return '"' + (set.label || 'Untitled set') + '" - Tx ' + (idx + 1);
-  }
-  return (set && set.label) || tx.label || shortTxid16(tx.txid) || 'Untitled transaction';
+  return (tx && tx.name) || 'Untitled transaction';
 }
 function txRefName(tx) {
-  if (!tx) return 'Untitled transaction';
-  var set = setOfTxId(tx.id);
-  if (set && (set.txIds || []).length > 1) {
-    var idx = (set.txIds || []).indexOf(tx.id);
-    return '"' + (set.label || 'Untitled set') + '" - Tx ' + (idx + 1);
-  }
-  return '"' + ((set && set.label) || tx.label || shortTxid16(tx.txid) || 'Untitled transaction') + '"';
+  var set = tx && setOfTxId(tx.id);
+  return set && set.txIds.length > 1 ? txDisplayName(tx) : '"' + txDisplayName(tx) + '"';
 }
-// A bar names a standalone tx (via txDisplayName) or a set; members
-// never get their own.
 // A bar is a set's: a set of one is named as its transaction.
 function barLabel(b) {
   var set = (S.bitcoin.sets || []).find(function (x) { return x.id === b.id; });
@@ -745,196 +700,5 @@ $('btn-resume-grace').addEventListener('click', async function () {
   } catch (e) { setMsg($('grace-msg'), e.message, false); }
 });
 
-// The Add popup opens from Getting Started, the Transactions tab and the
-// "+ Add Tx" button; it never switches tabs and focuses the hex field.
-function openAddModal() {
-  var m = $('add-modal');
-  if (!m) return;
-  setMsg($('btc-msg'), '', true);
-  syncAddFallbackRow();
-  m.classList.add('open');
-  var hex = $('btc-hex');
-  if (hex && hex.focus) hex.focus();
-}
-var onAddModalClosed = null; // setup's first-transaction step
-function closeAddModal() {
-  var m = $('add-modal');
-  if (m) m.classList.remove('open');
-  if (onAddModalClosed) { var cb = onAddModalClosed; onAddModalClosed = null; cb(); }
-}
-
-// "+ Add Tx" creates one new trigger set: one label, one or more entries
-// (notes + hex), shared rules and route. The first entry is static HTML
-// (btc-notes / btc-hex); extra entries are built here. Entries are found
-// by walking children (the test DOM shim supports no general
-// querySelectorAll), and the static entry is prepended when the shim
-// omits it.
-function isAddTxEntryEl(c) {
-  return (c.className || '').split(' ').indexOf('btc-tx-entry') !== -1;
-}
-function addTxEntryFields(entry) {
-  return txEntryFields(entry, 'add-tx-notes', 'add-tx-hex');
-}
-function staticAddTxEntrySet() {
-  return { root: null, fields: { notes: $('btc-notes'), hex: $('btc-hex') }, titleEl: null, removeBtn: null };
-}
-function addTxEntrySets() {
-  var list = $('btc-tx-list');
-  var kids = list ? Array.prototype.filter.call(list.children || [], isAddTxEntryEl) : [];
-  if (!kids.length) return [staticAddTxEntrySet()];
-  var sets = [];
-  if (addTxEntryFields(kids[0]).hex !== $('btc-hex')) sets.push(staticAddTxEntrySet());
-  kids.forEach(function (e) {
-    sets.push({ root: e, fields: addTxEntryFields(e), titleEl: e.__titleEl || null, removeBtn: e.__removeBtn || null });
-  });
-  return sets;
-}
-function syncAddTxEntries() {
-  var sets = addTxEntrySets();
-  sets.forEach(function (s, i) {
-    if (s.titleEl) s.titleEl.textContent = 'Transaction ' + (i + 1);
-    if (s.removeBtn) s.removeBtn.style.display = sets.length > 1 ? '' : 'none';
-  });
-}
-// One builder for a new-transaction entry (notes, hex, import and remove
-// buttons), shared by the Add, set and edit popups; cfg carries each
-// popup's class names and callbacks. The one hidden #btc-file input does
-// the reading.
-function buildTxEntry(cfg) {
-  var entry = mkEl('div', cfg.entryCls);
-  var head = mkEl('div', 'rule-head');
-  var title = mkEl('b', null, 'Transaction');
-  entry.__titleEl = title;
-  head.appendChild(title);
-  var rm = mkEl('button', 'rule-remove' + (cfg.removeCls ? ' ' + cfg.removeCls : ''), '\u00d7 Remove');
-  rm.type = 'button';
-  entry.__removeBtn = rm;
-  rm.addEventListener('click', function () { if (cfg.onRemove) cfg.onRemove(entry); });
-  head.appendChild(rm);
-  entry.appendChild(head);
-  entry.appendChild(mkEl('label', null, 'Notes (optional)'));
-  var notes = document.createElement('textarea');
-  notes.className = 'plain ' + cfg.notesCls;
-  notes.style.minHeight = '56px';
-  notes.placeholder = cfg.notesPlaceholder || 'What is this one for?';
-  entry.appendChild(notes);
-  entry.appendChild(mkEl('label', null, 'Signed transaction (hex or PSBT)'));
-  var hex = document.createElement('textarea');
-  hex.className = 'plain ' + cfg.hexCls;
-  hex.style.minHeight = '120px';
-  hex.placeholder = '02000000\u2026';
-  hex.spellcheck = false;
-  if (cfg.onHexInput) hex.addEventListener('input', cfg.onHexInput);
-  entry.appendChild(hex);
-  var imp = mkEl('button', cfg.importCls, 'Import from file\u2026');
-  imp.type = 'button';
-  imp.addEventListener('click', function () {
-    pendingImportTarget = { hex: hex, msg: $(cfg.msgId) };
-    $('btc-file').click();
-  });
-  entry.appendChild(imp);
-  return entry;
-}
-// Walk a list of such entries into the same shape addTxEntrySets
-// returns.
-function txEntryFields(entry, notesCls, hexCls) {
-  var out = { notes: null, hex: null };
-  function walk(el) {
-    Array.prototype.forEach.call(el.children || [], function (c) {
-      var cls = (c.className || '').split(' ');
-      if (cls.indexOf(notesCls) !== -1) out.notes = c;
-      else if (cls.indexOf(hexCls) !== -1) out.hex = c;
-      walk(c);
-    });
-  }
-  walk(entry);
-  return out;
-}
-function txEntrySets(listEl, entryCls, notesCls, hexCls) {
-  var kids = listEl ? Array.prototype.filter.call(listEl.children || [], function (c) {
-    return (c.className || '').split(' ').indexOf(entryCls) !== -1;
-  }) : [];
-  return kids.map(function (e) {
-    return { root: e, fields: txEntryFields(e, notesCls, hexCls), titleEl: e.__titleEl || null, removeBtn: e.__removeBtn || null };
-  });
-}
-// New entries from either edit popup: blank ones ignored, notes without
-// hex blocks the save. n is the position for the message.
-function collectNewTxEntries(sets) {
-  var snap = sets.map(function (s, i) {
-    return {
-      notes: s.fields.notes ? s.fields.notes.value.trim() : '',
-      hex: s.fields.hex ? s.fields.hex.value.trim() : '',
-      n: i + 1
-    };
-  });
-  var filled = snap.filter(function (e) { return !!e.hex; });
-  var noteless = snap.filter(function (e) { return !e.hex && e.notes !== ''; })[0];
-  return { filled: filled, noteless: noteless || null };
-}
-function buildAddTxEntry() {
-  return buildTxEntry({
-    entryCls: 'btc-tx-entry', notesCls: 'add-tx-notes', hexCls: 'add-tx-hex',
-    importCls: 'btc-tx-import', removeCls: 'btc-tx-remove',
-    notesPlaceholder: 'What is this one for? e.g. Pays the mortgage from the joint wallet; signed Oct 2026, RBF on.',
-    msgId: 'btc-msg', onRemove: removeAddTxEntry
-  });
-}
-function removeAddTxEntry(entry) {
-  if (addTxEntrySets().length <= 1) return;
-  var list = $('btc-tx-list');
-  if (list) list.removeChild(entry);
-  syncAddTxEntries();
-}
-// After an add the form resets to one blank entry and an empty label.
-function resetAddTxEntries() {
-  var list = $('btc-tx-list');
-  if (list) {
-    var kids = Array.prototype.filter.call(list.children || [], isAddTxEntryEl);
-    var keepFirst = kids.length && addTxEntryFields(kids[0]).hex === $('btc-hex');
-    kids.forEach(function (e, i) { if (!keepFirst || i > 0) list.removeChild(e); });
-  }
-  var lab = $('btc-set-label');
-  if (lab) lab.value = '';
-  var f = staticAddTxEntrySet().fields;
-  if (f.notes) f.notes.value = '';
-  if (f.hex) f.hex.value = '';
-  syncAddTxEntries();
-}
-// Wire the static first entry (renumbering) and the add button. A no-op
-// in the DOM shim, where addTxEntrySets covers it.
-(function () {
-  var list = $('btc-tx-list');
-  var kids = list ? Array.prototype.filter.call(list.children || [], isAddTxEntryEl) : [];
-  if (kids.length && addTxEntryFields(kids[0]).hex === $('btc-hex')) {
-    var first = kids[0];
-    Array.prototype.forEach.call(first.children || [], function (c) {
-      if ((c.className || '').split(' ').indexOf('rule-head') !== -1) {
-        Array.prototype.forEach.call(c.children || [], function (h) {
-          if (h.tagName === 'B') first.__titleEl = h;
-          if ((h.className || '').split(' ').indexOf('btc-tx-remove') !== -1) first.__removeBtn = h;
-        });
-      }
-    });
-    if (first.__removeBtn) first.__removeBtn.addEventListener('click', function () { removeAddTxEntry(first); });
-  }
-  var addEntryBtn = $('btn-btc-add-entry');
-  if (addEntryBtn) addEntryBtn.addEventListener('click', function () {
-    var entry = buildAddTxEntry();
-    if (list) list.appendChild(entry);
-    syncAddTxEntries();
-    var f = addTxEntryFields(entry);
-    if (f.hex && f.hex.focus) f.hex.focus();
-  });
-  syncAddTxEntries();
-})();
 $('btn-getting-started-add').addEventListener('click', function () { openAddModal(); });
 $('btn-btc-add-open').addEventListener('click', function () { openAddModal(); });
-// The popup closes with Cancel, the X or the backdrop (guarded, so an
-// old page just lacks the X).
-$('btn-btc-add-cancel').addEventListener('click', function () { closeAddModal(); });
-var addModalX = $('add-modal-x');
-if (addModalX) addModalX.addEventListener('click', function () { closeAddModal(); });
-$('add-modal').addEventListener('click', function (e) {
-  if (e.target === $('add-modal')) closeAddModal();
-});

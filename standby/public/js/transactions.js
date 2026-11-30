@@ -1,10 +1,10 @@
 'use strict';
-// The Transactions tab: node status, transactions and sets, arming,
-// dry runs and editing a transaction.
+// The Transactions tab: node status, transactions and sets, arming and
+// dry runs.
 
 // ---------- bitcoin ----------
-// Pre-signed transactions, each with its own arm toggle, label, notes
-// and release record. Dry runs never broadcast.
+// Pre-signed transactions, each in a set (which holds the trigger and
+// arm), with its own notes and release record. Dry runs never broadcast.
 var dryRunResults = {}; // tx id -> { text, ok, verdict, spent, unknown, error }: the last dry-run result per transaction, shown in its detail. The *line* is page memory only — but a spent verdict is also recorded on the transaction server-side (a stale release record), a conflict verdict the same way (a conflict release record — a warning, not a verdict), and an own-txid verdict as a broadcast record, so the Stale / Conflict / Broadcasted status itself survives a refresh.
 // The note under the fallback select: what the duration means (Never:
 // MARA holds it until mined or dropped).
@@ -545,9 +545,9 @@ async function toggleSet(id, enabled) {
     return (async function () {
       try {
         var r = await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(id), { enabled: enabled });
-        setMsg($('btc-msg'), (enabled ? 'Armed.' : 'Unarmed.') + (enabled && r && r.checkinReset ? ' Your check-in was reset to today.' : ''), true);
+        setMsg($('btc-all-msg'), (enabled ? 'Armed.' : 'Unarmed.') + (enabled && r && r.checkinReset ? ' Your check-in was reset to today.' : ''), true);
         await load();
-      } catch (e) { setMsg($('btc-msg'), e.message, false); await load(); }
+      } catch (e) { setMsg($('btc-all-msg'), e.message, false); await load(); }
     })();
   }
   var armSet = (S.bitcoin.sets || []).find(function (s) { return s.id === id; });

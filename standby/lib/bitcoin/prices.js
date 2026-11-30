@@ -33,12 +33,6 @@ function priceProviderById(id) {
   return PRICE_PROVIDERS.find((p) => p.id === id) || null;
 }
 
-function priceProviderLabel(id) {
-  if (id === 'custom') return 'Custom';
-  const p = priceProviderById(id);
-  return p ? p.label : String(id);
-}
-
 // A custom price source is { id: 'custom', url, path }: the full URL and a
 // dot-path to the price in the JSON answer (e.g. data.amount,
 // result.XXBTZUSD.c[0]). parseJsonPath and priceFromPath are pure, so the
@@ -263,4 +257,4 @@ function priceConsensus(readings, agreementPct) {
   return primary.price;
 }
 
-module.exports = { PRICE_PROVIDERS, priceProviderById, priceProviderLabel, parseJsonPath, priceFromPath, customPriceProvider, normalizePriceSourceValue, priceSourceKey, resolvePriceSource, PRICE_USER_AGENT, DEFAULT_PRICE_API_URL, priceApiBase, fetchPriceFromProvider, fetchPriceReadings, combinePriceReadings, priceConsensus };
+module.exports = { PRICE_PROVIDERS, priceProviderById, parseJsonPath, priceFromPath, customPriceProvider, normalizePriceSourceValue, priceSourceKey, resolvePriceSource, PRICE_USER_AGENT, DEFAULT_PRICE_API_URL, priceApiBase, fetchPriceFromProvider, fetchPriceReadings, combinePriceReadings, priceConsensus };
