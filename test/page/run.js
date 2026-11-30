@@ -31,7 +31,10 @@ function appFrameSetup() {
   window.__inflight = 0;
   window.fetch = (...a) => {
     window.__inflight++;
-    const p = f(...a);
+    // A check may stand in for the server (kept on the test page, so it
+    // lasts across reloads): hook(path, opts, realFetch).
+    const hook = window.top.__appFetchHook;
+    const p = hook ? hook(a[0], a[1], f) : f(...a);
     const done = () => { window.__inflight--; };
     p.then(done, done);
     return p;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Launch Standby and the stub nodes with seeded trigger data, run
-dom_check099.js against it, then stop everything.
+the page checks (test/page/) against it in Chromium, then stop everything.
 
 Ports: app 3478, receiver 3479, stubs 18275 (primary) and 18276 (secondary).
 Stub price $98,200, tip 900,000, economy fee 1 sat/vB, so the seeded price
@@ -36,7 +36,11 @@ CHECKIN_DIR = TMP + '/standby-test099-dom-checkin'
 BASE = 'http://127.0.0.1:3478'
 RBASE = 'http://127.0.0.1:3479'
 LOG = TMP + '/standby-test099-dom-proc.log'
-PAGE_CHECKS = [os.path.join(TESTDIR, 'page', 'checks.js')]
+# The page check files, run in this order on the one seeded app (each
+# feature builds on the state the ones before it leave).
+PAGE_CHECKS = [os.path.join(TESTDIR, 'page', f + '.js') for f in (
+    'lib', 'dashboard', 'add_form', 'checkin_freeze', 'edit_form', 'nodes_prices', 'layout', 'status',
+    'grace', 'settings', 'history_rules', 'live_view', 'trigger_sets', 'save_order')]
 FINNEY_OUTPOINT = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16:1'
 
 # STANDBY_TEST_PROFILE=umbrel runs the app and receiver with

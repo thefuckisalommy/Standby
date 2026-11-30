@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Every Standby test, one after another (the API groups and the page
-# tests share ports, so they never run side by side on one machine).
+# Every Standby test, one after another (the API groups all use the same
+# ports, so two runs never go side by side on one machine).
 #   bash test/run_all.sh            everything
 #   bash test/run_all.sh fast       the quick node checks only
 # The page tests need Playwright: npm install --prefix test --no-save playwright

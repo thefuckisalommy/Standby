@@ -4,9 +4,9 @@
 #   - API suite:        python3 test/verify099.py            (~11 min; CI runs
 #     one job per group with --only, about 1-2 min each)
 #   - DOM suite:        python3 test/dom_launcher099.py      (~4 min, TZ set)
-#     (boots the app + stubs, runs dom_check099.js, the 390px
-#     width check, the error-screen script dom_check099_error.js, and
-#     the first-open setup check setup_check099.js)
+#     (boots the app + stubs, runs the page checks in test/page/ in
+#     Chromium, the 390px width check, the error-screen checks and the
+#     first-open setup check setup_check099.js)
 #   Each of the two runs twice, in a matrix: the default profile
 #   (code defaults, loopback bind) and STANDBY_TEST_PROFILE=umbrel
 #   (STANDBY_BIND=0.0.0.0 and STANDBY_ALLOWED_HOSTS, as on Umbrel).
@@ -38,10 +38,10 @@
 #     installs and the Playwright browser download.
 #   - Timeouts: the suites take ~4-6 minutes each; the job gives
 #     each 15 minutes so a slow runner does not flake the run.
-#   - Ports: API 3438/3439 + stubs 18235/18236, DOM shares the API
-#     ports plus an error phase on 3468/3469 + stubs 18265/18266 and a
-#     setup phase on 3458 + stub 18255. On one machine, run the API
-#     groups and the DOM suite one after another (test/run_all.sh).
+#   - Ports: API 3438/3439 + stubs 18235/18236 (the groups take turns on
+#     them, so run them one after another: test/run_all.sh); DOM 3478/3479
+#     + stubs 18275/18276, an error phase on 3468/3469 + stubs
+#     18265/18266 and a setup phase on 3458 + stub 18255.
 #
 # What it does NOT do: build or push the Docker image.
 # The image workflow (.github/workflows/build-standby-image.yml)

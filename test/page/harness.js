@@ -95,7 +95,6 @@ async function toggleDetails(el, open) {
 }
 async function readState() { return JSON.parse(await readStateText()); }
 async function writeState(st) { await writeStateText(JSON.stringify(st, null, 2) + '\n'); }
-function randomHex(n) { return Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join(''); }
 // Transactions shaped like helpers.craft: 1 input, 1 P2PKH output.
 const FINNEY = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
 function hexLE(n, bytes) {
