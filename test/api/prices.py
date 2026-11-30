@@ -121,7 +121,6 @@ def run():
     set_clock(0)
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 100605), 'label': 'P6d holding add',
                                             'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
-    txp6d = r['tx']['id']
     check('6d adding a holding price tx returns triggerWarning that it would fire on the next evaluation',
           s == 201 and isinstance(r.get('triggerWarning'), str) and 'would fire on the next evaluation' in r.get('triggerWarning'), r.get('triggerWarning'))
     # (e) A large jump both sources agree on fires ($1,000,000); a

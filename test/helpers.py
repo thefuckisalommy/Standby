@@ -106,7 +106,7 @@ procs = []
 
 def start(cmd, env=None, cwd=None, log=None, signal_group=False):
     """Start a process the suite stops at the end (see procs)."""
-    log = log or os.path.join(TMP, 'standby-test-proc.log')
+    log = log or os.path.join(TMP, 'standby-test-other-proc.log')
     e = dict(os.environ)
     if env:
         e.update(env)

@@ -66,17 +66,6 @@ function selectCard(title) {
   }
   return null;
 }
-// Which section a card's row is in, or null.
-function cardSection(title) {
-  const v = txvView();
-  let found = null;
-  for (const x of TXV_SECS) {
-    els['txv-seg-' + x].click();
-    if (txvListRows().some((y) => txvRowName(y) === title)) { found = x; break; }
-  }
-  txvRestore(v);
-  return found;
-}
 function cardHead(card) { return card ? kidWith(card, 'txv-dhead') : null; }
 function cardTitle(card) {
   const h = kidWith(cardHead(card), 'txv-dt');

@@ -31,11 +31,11 @@ GOAL = os.path.dirname(_TESTDIR)
 TMP = v.TMP
 BRANCH = v.app_dir(GOAL)
 TESTDIR = _TESTDIR
-DATA = TMP + '/standby-test099-dom'
-CHECKIN_DIR = TMP + '/standby-test099-dom-checkin'
+DATA = TMP + '/standby-test-dom'
+CHECKIN_DIR = TMP + '/standby-test-dom-checkin'
 BASE = 'http://127.0.0.1:3478'
 RBASE = 'http://127.0.0.1:3479'
-LOG = TMP + '/standby-test099-dom-proc.log'
+LOG = TMP + '/standby-test-dom-proc.log'
 # The page check files, run in this order on the one seeded app (each
 # feature builds on the state the ones before it leave).
 PAGE_CHECKS = [os.path.join(TESTDIR, 'page', f + '.js') for f in (
@@ -152,8 +152,8 @@ try:
     # Error-screen phase: its own instance on ports 3468/3469 (stubs
     # 18265/18266). The script respawns the app itself by PID; the
     # launcher stops the receiver and stubs here.
-    err_data = TMP + '/standby-test099-dom-err'
-    err_checkin = TMP + '/standby-test099-dom-err-checkin'
+    err_data = TMP + '/standby-test-dom-err'
+    err_checkin = TMP + '/standby-test-dom-err-checkin'
     shutil.rmtree(err_data, ignore_errors=True)
     shutil.rmtree(err_checkin, ignore_errors=True)
     e1 = v.start(['node', v.STUB, '18265'], log=LOG)
@@ -206,8 +206,8 @@ try:
     # fresh) on its own instance, port 3458 with a stub on 18255. The
     # nodes are pointed at the stub first, so setup opens on "Choose own
     # nodes" and nothing reaches a real service.
-    setup_data = TMP + '/standby-test099-dom-setup'
-    setup_checkin = TMP + '/standby-test099-dom-setup-checkin'
+    setup_data = TMP + '/standby-test-dom-setup'
+    setup_checkin = TMP + '/standby-test-dom-setup-checkin'
     shutil.rmtree(setup_data, ignore_errors=True)
     shutil.rmtree(setup_checkin, ignore_errors=True)
     os.makedirs(setup_checkin, exist_ok=True)

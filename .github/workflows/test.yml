@@ -18,8 +18,9 @@
 #   - Bundle job:       test/make_bundled_app.sh, then the API suite
 #     with STANDBY_TEST_APP_DIR on the bundled copy
 #     (~12 min), then test/bundle_nolib_check.sh
-#   - Lint job:         npx eslint@9.17.0                     (~30 s)
-#     (eslint.config.js at the repo root; nothing is added to the app)
+#   - Lint job:         npx eslint@9.17.0, and ruff 0.8.4 for unused
+#     names in the Python tests and tools (~30 s; eslint.config.js at
+#     the repo root; nothing is added to the app)
 #
 # Runner needs:
 #   - ubuntu-latest, Node 26 (the version the image ships and
@@ -81,6 +82,8 @@ jobs:
           node-version: '26'
       - name: ESLint
         run: npx --yes eslint@9.17.0 .
+      - name: Python tests and tools have no unused imports or variables
+        run: pipx run --spec ruff==0.8.4 ruff check --no-cache --select F401,F811,F841 test tools
       - name: The page's files share one scope (names declared once, all used)
         run: node test/page_names_check.js
       - name: The page's copies of server rules agree with the server

@@ -51,21 +51,18 @@ def run():
                                             'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
     check('2 valid price trigger stored normalized (asset BTC)',
           s == 201 and r.get('tx', {}).get('trigger') == {'type': 'price', 'params': {'asset': 'BTC', 'op': '>=', 'value': 90000}}, r)
-    txp = r['tx']['id']
     check('2 valid price add: holding price rides a triggerWarning on the response',
           isinstance(r.get('triggerWarning'), str) and 'would fire on the next evaluation' in r.get('triggerWarning'), r.get('triggerWarning'))
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 100005), 'label': 'U valid utxo',
                                             'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1'}}})
     check('2 valid utxo trigger stored normalized (condition spent, confirmations default 1)',
           s == 201 and r.get('tx', {}).get('trigger') == {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'condition': 'spent', 'confirmations': 1}}, r)
-    txu = r['tx']['id']
     check('2 valid utxo add: unspent outpoint rides no triggerWarning',
           'triggerWarning' not in r, r)
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 100007), 'label': 'M valid manual',
                                             'trigger': {'type': 'manual', 'params': {}}})
     check('2 valid manual trigger stored normalized',
           s == 201 and r.get('tx', {}).get('trigger') == {'type': 'manual', 'params': {}}, r)
-    txm = r['tx']['id']
 
     # --- 3. migration ----------------------------------------------
     stj = load_state_file()
@@ -144,7 +141,6 @@ def run():
     s, bak = req('POST', '/api/backup', {})
     check('10 backup taken (5 txs)', s == 200 and len(bak.get('state', {}).get('bitcoin', {}).get('txs', [])) == 5, len(bak.get('state', {}).get('bitcoin', {}).get('txs', [])))
     bak_triggers = {t['id']: t.get('trigger') for t in bak['state']['bitcoin']['txs']}
-    bak_states = {t['id']: t.get('triggerState') for t in bak['state']['bitcoin']['txs']}
     s, r = req('POST', '/api/restore', bak)
     check('10 restore lands', s == 200 and r.get('restoredTxs') == 5, r)
     s, st = req('GET', '/api/state')

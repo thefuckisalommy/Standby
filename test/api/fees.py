@@ -1,6 +1,5 @@
 """API suite: Fee trigger and the accumulated fee peak (sections 24, 31)."""
 from api.common import *  # noqa: F401,F403 (the suite's helpers and constants)
-from api.common import _bind_checkin, _bind_data, _bind_log  # noqa: F401
 
 
 def run():
@@ -56,11 +55,11 @@ def run():
     # over a full day. Esplora is exact-target-or-nothing and floored
     # at 1 sat/vB. A second app on port 3440 gives controlled counts;
     # unit checks cover the pure helpers.
-    lp_dir = TMP + '/standby-test099-accumpeak'
+    lp_dir = TMP + '/standby-test-accumpeak'
     lp_checkin = lp_dir + '-checkin'
     lp_port = 3440
     lp_base = 'http://127.0.0.1:%d' % lp_port
-    lp_log = TMP + '/standby-test099-accumpeak-proc.log'
+    lp_log = TMP + '/standby-test-accumpeak-proc.log'
     app_lp = None
 
     def lp_state():

@@ -75,7 +75,6 @@ def run():
           checkin_last() == before, (checkin_last(), before))
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 100503), 'label': 'U5 utxo',
                                             'trigger': {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1'}}})
-    txu5 = r['tx']['id']
     check('5a adding a utxo tx in the danger zone: 201, no checkinReset',
           s == 201 and 'checkinReset' not in r, r)
     check('5a adding a utxo tx in the danger zone: the check-in clock is unchanged',
@@ -496,7 +495,6 @@ def run():
     check('21d setup: the 35d check-in tx added', s == 201, r)
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 210405), 'label': 'V21d price',
                                             'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 90000}}, 'triggerConfirmed': True})
-    txv21d_pr = r['tx']['id'] if s == 201 else None
     check('21d setup: the price tx added', s == 201, r)
     s, r = req('POST', '/api/checkin', {'method': 'app'})
     check('21d check-in lands', s == 200 and r.get('ok') is True, r)

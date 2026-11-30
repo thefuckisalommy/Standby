@@ -20,7 +20,6 @@ section('live view', async () => {
   const st26a = await (await fetch('/api/state')).json();
   domPrice26 = (st26a.bitcoin.txs || []).find((t) => t.label === 'Dom Price');
   const domCheckin26 = (st26a.bitcoin.txs || []).find((t) => t.label === 'Dom Check-in');
-  const domUtxo26 = (st26a.bitcoin.txs || []).find((t) => t.label === 'Dom UTXO');
   domOr26 = (st26a.bitcoin.txs || []).find((t) => t.label === 'Dom Rules OR');
   const cad10 = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checkCadenceSeconds: 10 }) });
   check('live view: the check cadence drops to 10s for this section', cad10.status === 200, 'status=' + cad10.status);

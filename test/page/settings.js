@@ -228,8 +228,6 @@ section('settings', async () => {
     idx.indexOf('Releases are paused') === -1 && appJs.indexOf('Releases are paused') === -1, '');
   check('redesign static: no /api/pause or /api/resume call in the served script',
     appJs.indexOf('/api/pause') === -1 && appJs.indexOf('/api/resume') === -1, '');
-  const vacIdx = idx.indexOf('<h2>Vacation mode</h2>');
-  const vacBlock = vacIdx === -1 ? '' : idx.slice(vacIdx, vacIdx + 900);
   // The "Applies to" label is built at runtime, so this checks the pop-out
   // body text (§22 checks the label). ASCII substrings only (the source
   // has \u2019 escapes).

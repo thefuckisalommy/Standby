@@ -13,7 +13,6 @@ const SECOND = 'aa'.repeat(32);
 // Tip height, settable per stub via POST /__test__/tip { height } (default
 // 900000).
 let tipHeight = 900000;
-const TIP = 900000;
 const CONFIRMED_HEIGHT = 899995;
 const SENTINEL_TXID = process.env.SENTINEL_TXID || '';
 // Env hooks:

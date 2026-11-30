@@ -44,7 +44,6 @@ section('trigger sets', async () => {
     body: JSON.stringify({ setId: await setOf(setM1Id), txHex: craftHex(2, 420002), label: 'Dom Set M2', notes: 'M2 note', trigger: { type: 'setdate', params: { fireAt: '2020-01-01T00:00:00.000Z' } }, triggerConfirmed: true }) });
   check('set card: member 2 adds (own past setdate trigger)', addSetM2.status === 201, 'status=' + addSetM2.status);
   const addSetM2Json = addSetM2.status === 201 ? await addSetM2.json() : {};
-  const setM2Id = (addSetM2Json.tx || {}).id || null;
   const setM2Txid = (addSetM2Json.tx || {}).txid || '';
   const addSolo28 = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ txHex: craftHex(3, 430003), label: 'Dom Solo', trigger: { type: 'manual', params: {} } }) });
@@ -160,8 +159,6 @@ section('trigger sets', async () => {
   const addStaleM2 = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ setId: await setOf(staleM1Id), txHex: craftHex(2, 440005), label: 'Dom Stale M2' }) });
   check('set stale pill: the live member adds (FINNEY:2)', addStaleM2.status === 201, 'status=' + addStaleM2.status);
-  const addStaleM2Json = addStaleM2.status === 201 ? await addStaleM2.json() : {};
-  const staleM2Id = (addStaleM2Json.tx || {}).id || null;
   const addStaleSet = await putSet(await setOf(staleM1Id), { label: 'Dom Stale Set', trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } }, enabled: true });
   check('set stale pill: the set creates', addStaleSet.status === 200, 'status=' + addStaleSet.status);
   const addStaleSetJson = addStaleSet.status === 200 ? await addStaleSet.json() : {};
@@ -487,8 +484,6 @@ section('trigger sets', async () => {
   const addRdyM2 = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ setId: await setOf(rdyM1Id), txHex: craftHex(5, 440007) }) });
   check('readiness set: label-less member 2 adds', addRdyM2.status === 201, 'status=' + addRdyM2.status);
-  const addRdyM2Json = addRdyM2.status === 201 ? await addRdyM2.json() : {};
-  const rdyM2Id = (addRdyM2Json.tx || {}).id || null;
   const addRdySet = await putSet(await setOf(rdyM1Id), { label: 'Dom Ready Set', trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } }, enabled: true });
   check('readiness set: the set creates', addRdySet.status === 200, 'status=' + addRdySet.status);
   const addRdySetJson = addRdySet.status === 200 ? await addRdySet.json() : {};
@@ -680,8 +675,6 @@ section('trigger sets', async () => {
   const addStaleR2 = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ setId: await setOf(staleR1Id), txHex: craftHex(0, 440009) }) });
   check('readiness members: all-stale member 2 adds (FINNEY:0)', addStaleR2.status === 201, 'status=' + addStaleR2.status);
-  const addStaleR2Json = addStaleR2.status === 201 ? await addStaleR2.json() : {};
-  const staleR2Id = (addStaleR2Json.tx || {}).id || null;
   const addStaleRSet = await putSet(await setOf(staleR1Id), { label: 'Dom Ready Stale Set', trigger: { type: 'setdate', params: { fireAt: '2999-01-01T00:00:00.000Z' } }, enabled: true });
   check('readiness members: the all-stale set creates', addStaleRSet.status === 200, 'status=' + addStaleRSet.status);
   const addStaleRSetJson = addStaleRSet.status === 200 ? await addStaleRSet.json() : {};
@@ -708,8 +701,6 @@ section('trigger sets', async () => {
   const addWarnM2 = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ setId: await setOf(warnM1Id), txHex: craftHex(9, 250000) }) });
   check('warnings name members: label-less member 2 adds', addWarnM2.status === 201, 'status=' + addWarnM2.status);
-  const addWarnM2Json = addWarnM2.status === 201 ? await addWarnM2.json() : {};
-  const warnM2Id = (addWarnM2Json.tx || {}).id || null;
   const addWarnSolo = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ txHex: craftHex(9, 50000), label: 'Dom Warn Solo', trigger: { type: 'manual', params: {} } }) });
   check('warnings name members: the standalone sharing the input adds', addWarnSolo.status === 201, 'status=' + addWarnSolo.status);

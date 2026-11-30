@@ -54,12 +54,11 @@ module.exports = [
     languageOptions: { ecmaVersion: 2020, sourceType: 'script', globals: { ...browser, ...pageGlobals(f) } },
     rules: pageRules,
   })),
-  // Test drivers run code in the page too (browser globals), and share
-  // helper blocks that not every driver uses.
-  { files: ['test/**/*.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'commonjs', globals: { ...browser, ...node } }, rules: { ...rules, 'no-unused-vars': 'off' } },
+  // Test drivers run code in the page too (browser globals).
+  { files: ['test/**/*.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'commonjs', globals: { ...browser, ...node } }, rules },
   ...checkFiles.map((f) => ({
     files: ['test/page/' + f],
     languageOptions: { ecmaVersion: 2024, sourceType: 'script', globals: { ...browser, ...checkGlobals(f) } },
-    rules: { ...rules, 'no-unused-vars': 'off', 'no-redeclare': 'off' },
+    rules: { ...pageRules, 'no-redeclare': 'off' },
   })),
 ];

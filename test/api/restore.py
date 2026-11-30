@@ -1,16 +1,12 @@
 """API suite: Restore carries the trigger types (section 9)."""
 from api.common import *  # noqa: F401,F403 (the suite's helpers and constants)
-from api.common import _bind_checkin, _bind_data, _bind_log  # noqa: F401
 
 
 def run():
     # --- 9. restore carries the new triggers -------------------------
     s, r = add_tx('R blockheight', {'type': 'blockheight', 'params': {'targetHeight': STUB_TIP + 50000}}, 111000)
-    r_bh = r['tx']['id'] if s == 201 else None
     s, r = add_tx('R setdate', {'type': 'setdate', 'params': {'fireAt': iso_in(days=30)}}, 111002)
-    r_sd = r['tx']['id'] if s == 201 else None
     s, r = add_tx('R feemarket', {'type': 'feemarket', 'params': {'maxFeeRate': 0.5}}, 111004)
-    r_fm = r['tx']['id'] if s == 201 else None
     s, bak = req('POST', '/api/backup', {})
     check('9 restore: backup fetched', s == 200, (s, r))
     delete_all_txs()
