@@ -13,10 +13,8 @@ module.exports = async function checkinRoutes(ctx) {
 
   // POST /api/checkin: starts a new cycle for check-in rules by clearing
   // their cycle records. Price and UTXO records belong to their own
-  // triggers and stay; stale records stay (spent inputs are a fact). A
-  // 'submitted-slipstream' record is cleared too, but the tx is still with
-  // MARA: if mined it is recognised as broadcast, if dropped the next
-  // release re-submits it.
+  // triggers and stay; stale records stay (spent inputs are a fact); a
+  // record with MARA stays (a check-in cannot recall it).
   if (req.method === 'POST' && pathname === '/api/checkin') {
     const body = await readBody(req).catch(() => ({}));
     const method = body.method === 'telegram' ? 'telegram' : 'app';

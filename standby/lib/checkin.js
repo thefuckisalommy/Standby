@@ -320,16 +320,21 @@ function resetCheckin(state, now, method) {
 // A new check-in cycle for every set with a check-in rule: frozen time is
 // wiped (it would push the effective check-in into the future) and a
 // still-inactive set is re-marked from now. With clearRecords (a real
-// check-in), its transactions' cycle records are cleared too; stale ones
-// stay (spent inputs are a fact), and price or UTXO sets keep theirs.
+// check-in), its transactions' check-in records are cleared too. Kept:
+// stale (spent inputs are a fact), with MARA (a check-in cannot recall
+// it), and records of other rules (a failed price release keeps its
+// retry wait).
+function checkinClears(release) {
+  if (!release) return false;
+  if (release.status === 'stale' || release.status === 'submitted-slipstream') return false;
+  return typeof release.trigger !== 'string' || release.trigger.split('+').includes('checkin');
+}
 function startCheckinCycle(state, now, clearRecords) {
   for (const s of (state.bitcoin.sets || [])) {
     if (!store.hasTriggerType(s, 'checkin')) continue;
     if (clearRecords) {
       for (const t of (state.bitcoin.txs || [])) {
-        if (!(s.txIds || []).includes(t.id)) continue;
-        if (t.release && t.release.status === 'stale') continue;
-        t.release = null;
+        if ((s.txIds || []).includes(t.id) && checkinClears(t.release)) t.release = null;
       }
     }
     s.checkinOffsetMs = 0;

@@ -158,6 +158,31 @@ let receiver;
   assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'stale'), undefined, 'a member dropped from the set is deleted');
   console.log('PASS a stale member does not lock its set');
 
+  // A check-in clears only check-in records: one with MARA stays (pending),
+  // a failed price release keeps its retry wait.
+  s = seed();
+  const ago = new Date(Date.now() - 3600000).toISOString();
+  s.bitcoin.txs = [
+    { ...tx, id: 'mara', broadcastVia: 'slipstream', publicFallbackDays: 1, slipstreamFirstAttemptAt: ago,
+      release: { status: 'submitted-slipstream', kind: 'release', trigger: 'checkin', txid: parsed.txid, method: 'slipstream', submittedAt: ago } },
+    { ...tx, id: 'pricefail', release: { status: 'failed', kind: 'release', trigger: 'price', txid: parsed.txid, method: 'primary', lastAttemptAt: ago, error: 'x' } },
+    { ...tx, id: 'ckfail', release: { status: 'failed', kind: 'release', trigger: 'checkin', txid: parsed.txid, method: 'primary', lastAttemptAt: ago, error: 'x' } },
+  ];
+  s.bitcoin.sets = [
+    { id: 'ck-mara', enabled: true, txIds: ['mara'], trigger: checkinTrig },
+    { id: 'ck-price', enabled: true, txIds: ['pricefail', 'ckfail'],
+      trigger: { op: 'OR', rules: [{ type: 'price', params: { op: '>=', value: 150000 } }, { type: 'checkin', params: { thresholdDays: 35 } }] } },
+  ];
+  store.saveState(data, s);
+  assert.equal((await call(mod('routes/checkin'), '/api/checkin', '{"method":"app"}', store.loadState(data))).status, 200);
+  fresh = store.loadState(data);
+  const rel = (id) => fresh.bitcoin.txs.find((x) => x.id === id).release;
+  assert.equal(rel('mara') && rel('mara').status, 'submitted-slipstream', 'a check-in keeps the record with MARA');
+  assert.equal(rel('pricefail') && rel('pricefail').lastAttemptAt, ago, 'a check-in keeps a failed price release');
+  assert.equal(rel('ckfail'), null, 'a check-in clears a failed check-in release');
+  assert.equal(mod('routes/shared').setOutTheDoor(fresh, fresh.bitcoin.sets.find((x) => x.id === 'ck-mara')), true, 'the set stays pending');
+  console.log('PASS a check-in keeps MARA and other-rule records');
+
   for (const missing of [false, true]) {
     s = seed(); s.settings.graceEnabled = false;
     store.saveState(data, s); store.saveState(data, s);
