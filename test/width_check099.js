@@ -181,54 +181,46 @@ function check(name, cond, detail) {
     const btn = acts && [...acts.querySelectorAll('button')].find((b) => b.textContent === 'Edit');
     if (btn) btn.click();
   });
-  await page.waitForSelector('#edit-modal.open', { timeout: 5000 });
+  await page.waitForSelector('#set-modal.open', { timeout: 5000 });
   await page.waitForTimeout(200);
   for (const v of ['checkin', 'price', 'utxo', 'manual']) {
-    await page.selectOption('#edit-rule-0-trigger', v);
+    await page.selectOption('#set-rule-0-trigger', v);
     await page.waitForTimeout(100);
     await checkPage('width edit: document has no horizontal overflow with trigger=' + v);
   }
-  await page.selectOption('#edit-rule-0-trigger', 'price');
+  await page.selectOption('#set-rule-0-trigger', 'price');
   await page.waitForTimeout(100);
-  await checkInput('width edit: price $ amount input fully visible', '#edit-rule-0-value');
-  await checkEl('width edit: price row (op + $ + input) fits', '#edit-rule-0-trigger-price-row .inline-unit');
-  await checkEl('width edit: price guard note fits', '#edit-rule-0-trigger-price-note');
-  await page.selectOption('#edit-rule-0-trigger', 'utxo');
+  await checkInput('width edit: price $ amount input fully visible', '#set-rule-0-value');
+  await checkEl('width edit: price row (op + $ + input) fits', '#set-rule-0-trigger-price-row .inline-unit');
+  await checkEl('width edit: price guard note fits', '#set-rule-0-trigger-price-note');
+  await page.selectOption('#set-rule-0-trigger', 'utxo');
   await page.waitForTimeout(100);
-  await checkInput('width edit: UTXO outpoint input fits', '#edit-rule-0-outpoint');
-  await checkInput('width edit: UTXO Fire-on select fits', '#edit-rule-0-utxo-mode');
-  await checkEl('width edit: UTXO confirmations row fits', '#edit-rule-0-trigger-utxo-confs-row .inline-unit');
-  await checkEl('width edit: UTXO guard note fits (confirmed, N=1)', '#edit-rule-0-trigger-utxo-note');
-  await page.selectOption('#edit-rule-0-utxo-mode', 'unconfirmed');
+  await checkInput('width edit: UTXO outpoint input fits', '#set-rule-0-outpoint');
+  await checkInput('width edit: UTXO Fire-on select fits', '#set-rule-0-utxo-mode');
+  await checkEl('width edit: UTXO confirmations row fits', '#set-rule-0-trigger-utxo-confs-row .inline-unit');
+  await checkEl('width edit: UTXO guard note fits (confirmed, N=1)', '#set-rule-0-trigger-utxo-note');
+  await page.selectOption('#set-rule-0-utxo-mode', 'unconfirmed');
   await page.waitForTimeout(100);
-  await checkEl('width edit: UTXO guard note fits (unconfirmed)', '#edit-rule-0-trigger-utxo-note');
-  await page.selectOption('#edit-rule-0-trigger', 'checkin');
+  await checkEl('width edit: UTXO guard note fits (unconfirmed)', '#set-rule-0-trigger-utxo-note');
+  await page.selectOption('#set-rule-0-trigger', 'checkin');
   await page.waitForTimeout(100);
-  await checkInput('width edit: check-in days input fits', '#edit-rule-0-threshold');
-  await checkEl('width edit: check-in row fits', '#edit-rule-0-trigger-checkin-row .inline-unit');
-  // The Edit fallback note shows only for Pending + Slipstream; reveal it
-  // and its row, then check it wraps.
+  await checkInput('width edit: check-in days input fits', '#set-rule-0-threshold');
+  await checkEl('width edit: check-in row fits', '#set-rule-0-trigger-checkin-row .inline-unit');
+  // The fallback row shows only for Slipstream; reveal it and check it
+  // fits.
   await page.evaluate(() => {
-    const row = document.querySelector('#edit-fallback-row');
+    const row = document.querySelector('#set-fallback-row');
     if (row) row.style.display = '';
-    const el = document.querySelector('#edit-fallback-note');
-    if (el) el.style.display = '';
   });
-  await checkEl('width edit: fallback deadline note fits', '#edit-fallback-note');
-  // Locked note (shown for a broadcasted tx — reveal it directly).
-  await page.evaluate(() => {
-    const el = document.querySelector('#edit-locked-note');
-    if (el) el.style.display = '';
-  });
-  await checkEl('width edit: locked note fits', '#edit-locked-note');
+  await checkEl('width edit: public fallback row fits', '#set-fallback-row');
   // The Edit message line, with a long txid in it.
   await page.evaluate(() => {
-    const el = document.querySelector('#edit-msg');
+    const el = document.querySelector('#set-msg');
     if (el) el.textContent = 'Transaction updated. TXID ' + 'b'.repeat(64) + '.';
   });
-  await checkEl('width edit: message line with a 64-hex txid fits', '#edit-msg');
+  await checkEl('width edit: message line with a 64-hex txid fits', '#set-msg');
   await page.evaluate(() => {
-    const x = document.querySelector('#edit-modal-x');
+    const x = document.querySelector('#set-modal-x');
     if (x) x.click();
   });
   await page.waitForTimeout(200);

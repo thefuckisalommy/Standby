@@ -40,15 +40,11 @@ var setvQuery = '';
 // The state shown beside each section: { text, dot: 'ok' | 'bad' | ''}.
 function setvState(key) {
   var st = S && S.settings ? S.settings : {};
-  var txs = (S && S.bitcoin && S.bitcoin.txs) || [];
   var sets = (S && S.bitcoin && S.bitcoin.sets) || [];
   if (key === 'vacation') return { text: st.vacationMode ? 'On' : 'Off' };
   if (key === 'grace') return { text: st.graceEnabled === false ? 'Off' : 'After ' + (st.graceOfflineDays || 7) + (st.graceOfflineDays === 1 ? ' day' : ' days') };
   if (key === 'arm') {
-    var memberIds = {};
-    sets.forEach(function (s) { (s.txIds || []).forEach(function (id) { memberIds[id] = true; }); });
-    var holders = txs.filter(function (t) { return !memberIds[t.id] && !txStatus(t).settled && !txStatus(t).pending; })
-      .concat(sets.filter(function (s) { return !setStatus(s).settled && !setStatus(s).pending; }));
+    var holders = sets.filter(function (s) { return !setStatus(s).settled && !setStatus(s).pending; });
     var on = holders.filter(function (h) { return h.enabled !== false; }).length;
     return { text: on + ' of ' + holders.length + ' armed' };
   }

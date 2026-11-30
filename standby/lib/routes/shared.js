@@ -39,4 +39,12 @@ function alreadySatisfiedMessage(trgSet, verb) {
   return 'This rule set is already satisfied — it would fire on the next evaluation. ' + tail;
 }
 
-module.exports = { NEXT, setGateCheck };
+// Whether a set has gone out the door: one of its transactions was
+// broadcast or is with MARA. Such a set is label-only (a stale one does not
+// count: it will never go out).
+function setOutTheDoor(state, set) {
+  return (state.bitcoin.txs || []).some((t) => (set.txIds || []).includes(t.id)
+    && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'))));
+}
+
+module.exports = { NEXT, setGateCheck, setOutTheDoor };

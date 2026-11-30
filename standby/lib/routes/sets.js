@@ -7,7 +7,7 @@ const { saveMutation } = require('../http');
 const { broadcastOne } = require('../rules');
 const { serveSet, setMembers, triggerConditionText } = require('../triggers');
 const { asStr, readBody, sendError, sendJson, validBroadcastVia, validPublicFallbackDays } = require('../util');
-const { NEXT, setGateCheck } = require('./shared');
+const { NEXT, setGateCheck, setOutTheDoor } = require('./shared');
 
 module.exports = async function setsRoutes(ctx) {
   const { req, res, pathname, now } = ctx;
@@ -18,12 +18,13 @@ module.exports = async function setsRoutes(ctx) {
   // POST /api/bitcoin/sets { label, txIds, trigger, enabled?,
   // triggerConfirmed? }
   // PUT /api/bitcoin/sets/:id (same fields, optional; broadcastVia and
-  // publicFallbackDays apply to every member)
-  // DELETE /api/bitcoin/sets/:id (members return to standalone)
+  // publicFallbackDays apply to every member; a transaction left out of
+  // txIds is deleted)
+  // DELETE /api/bitcoin/sets/:id (its transactions are deleted too)
   // POST /api/bitcoin/sets/:id/broadcast (manual, now)
-  // Members keep their own trigger for when they leave; while attached
-  // only the set's is evaluated. The gate, danger-zone reset and freeze
-  // mirror the tx paths.
+  // Every transaction is in exactly one set. One may join another set only
+  // from a set of its own, which it then replaces (its trail comes along).
+  // The gate, danger-zone reset and freeze are the same as adding one.
   function setAttachErrors(freshState, txIds, exceptSetId) {
     const errs = [];
     const seen = new Set();
@@ -34,12 +35,26 @@ module.exports = async function setsRoutes(ctx) {
       const t = (freshState.bitcoin.txs || []).find((x) => x.id === id);
       if (!t) { errs.push('unknown transaction id: ' + id); continue; }
       const other = (freshState.bitcoin.sets || []).find((s) => s.id !== exceptSetId && (s.txIds || []).includes(id));
-      if (other) { errs.push("'" + (t.label || t.id) + "' is already in '" + (other.label || other.id) + "'"); continue; }
+      if (other && other.txIds.length > 1) { errs.push("'" + (t.label || t.id) + "' is already in '" + (other.label || other.id) + "'"); continue; }
       if (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'stale' || t.release.status === 'submitted-slipstream'))) {
         errs.push("'" + (t.label || t.id) + "' is already broadcast, stale, or waiting on MARA and cannot join a set");
       }
     }
     return errs;
+  }
+  // Fold the sets of one that these transactions come from into setId:
+  // the old sets go, and each transaction's trail (its set's, which holds
+  // its history) is returned for the backfill.
+  function absorbSingletons(f, setId, txIds) {
+    const trails = [];
+    for (const id of txIds) {
+      const t = (f.bitcoin.txs || []).find((x) => x.id === id);
+      if (!t) continue;
+      const own = (f.bitcoin.sets || []).find((x) => x.id !== setId && (x.txIds || []).length === 1 && x.txIds[0] === id);
+      trails.push({ ...t, history: own ? (own.history || []) : (t.history || []) });
+      if (own) f.bitcoin.sets = f.bitcoin.sets.filter((x) => x !== own);
+    }
+    return trails;
   }
   function newSetRecord(label, txIds, trigger) {
     return {
@@ -82,7 +97,7 @@ module.exports = async function setsRoutes(ctx) {
       if ((f.bitcoin.sets || []).some((s) => s.id === set.id)) return false;
       // The set's trail opens with each member's existing history
       // (tagged), then the creation event.
-      const memberTxs = body.txIds.map((id) => (f.bitcoin.txs || []).find((t) => t.id === id)).filter(Boolean);
+      const memberTxs = absorbSingletons(f, set.id, body.txIds);
       set.history = [];
       store.backfillSetHistory(set, memberTxs);
       pushHistory(set, 'added', 'Set created with ' + body.txIds.length + (body.txIds.length === 1 ? ' transaction' : ' transactions'), now.toISOString());
@@ -105,11 +120,15 @@ module.exports = async function setsRoutes(ctx) {
     const set = (state.bitcoin.sets || []).find((s) => s.id === setMatch[1]);
     if (!set) return sendError(res, 404, 'no such trigger set');
     if (req.method === 'DELETE') {
-      // Deleting a set never deletes its transactions — they
-      // return to standalone, each with its own trigger again.
+      // Deleting a set deletes its transactions (a transaction lives only
+      // in its set). One already broadcast cannot be recalled: only
+      // Standby's record goes.
       const fresh = saveMutation((f) => {
-        if (!(f.bitcoin.sets || []).some((s) => s.id === set.id)) return false;
+        const fset = (f.bitcoin.sets || []).find((s) => s.id === set.id);
+        if (!fset) return false;
+        const gone = new Set(fset.txIds || []);
         f.bitcoin.sets = (f.bitcoin.sets || []).filter((s) => s.id !== set.id);
+        f.bitcoin.txs = (f.bitcoin.txs || []).filter((t) => !gone.has(t.id));
       });
       if (!fresh) return sendError(res, 404, 'no such trigger set');
       return sendJson(res, 200, { ok: true, removed: set.id });
@@ -120,8 +139,7 @@ module.exports = async function setsRoutes(ctx) {
     // set is label-only: its trigger, arm, members and route cannot
     // change. A stale member does not lock it (it will never go out). The
     // UI hides those controls; this is the server backstop.
-    const outTheDoor = (state.bitcoin.txs || []).some((t) => (set.txIds || []).includes(t.id)
-      && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'))));
+    const outTheDoor = setOutTheDoor(state, set);
     // Route and fallback: one choice for every member that can still be
     // sent, like the Add form; a stale member keeps its own.
     const wantVia = typeof body.broadcastVia === 'string' ? validBroadcastVia(body.broadcastVia) : null;
@@ -151,18 +169,18 @@ module.exports = async function setsRoutes(ctx) {
       }
     }
     if (typeof body.label === 'string') set.label = asStr(body.label, 80);
+    // Members: one left out of txIds is deleted; a new one must come from a
+    // set of its own (see setAttachErrors), which it replaces.
+    let freshIds = [];
+    let removedIds = [];
     if (body.txIds !== undefined) {
       if (!Array.isArray(body.txIds)) return sendError(res, 400, 'txIds must be a list of transaction ids');
-      // Only newly attached ids are checked against the settled and other-
-      // set rules.
-      const freshIds = body.txIds.filter((id) => !orig.txIds.includes(id));
+      if (!body.txIds.length) return sendError(res, 400, 'a set needs at least one transaction — delete the set instead');
+      freshIds = body.txIds.filter((id) => !orig.txIds.includes(id));
+      removedIds = orig.txIds.filter((id) => !body.txIds.includes(id));
       const errs = setAttachErrors(state, freshIds, set.id);
       if (errs.length) return sendError(res, 400, errs[0]);
       set.txIds = [...new Set(body.txIds)];
-      // A newly attached member brings its history into the set's trail;
-      // 'Members changed' stays the newest entry.
-      const addedTxs = freshIds.map((id) => (state.bitcoin.txs || []).find((t) => t.id === id)).filter(Boolean);
-      if (addedTxs.length) store.backfillSetHistory(set, addedTxs);
     }
     let triggerWarning = null;
     if (body.trigger !== undefined) {
@@ -205,6 +223,10 @@ module.exports = async function setsRoutes(ctx) {
       for (const k of ['label', 'txIds', 'trigger', 'triggerState', 'enabled', 'history']) {
         if (JSON.stringify(set[k]) !== JSON.stringify(orig[k])) fset[k] = set[k];
       }
+      // A newly attached member brings its trail into the set's; a removed
+      // one is deleted.
+      if (freshIds.length) store.backfillSetHistory(fset, absorbSingletons(f, fset.id, freshIds));
+      if (removedIds.length) f.bitcoin.txs = (f.bitcoin.txs || []).filter((t) => !removedIds.includes(t.id));
       if (viaChanged || fbChanged) {
         for (const t of (f.bitcoin.txs || []).filter((x) => (fset.txIds || []).includes(x.id) && !isStale(x))) {
           if (viaChanged) t.broadcastVia = wantVia;

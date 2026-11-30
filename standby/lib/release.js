@@ -101,8 +101,8 @@ async function evaluateReleaseInner(automatic) {
   const state = store.loadState(DATA_DIR);
   const now = new Date();
   const s = state.settings;
-  // Every tx is evaluated, armed or not, so a disarmed tx's status stays
-  // live; only armed txs can fire.
+  // Every set is evaluated, armed or not, so a disarmed set's status stays
+  // live; only armed sets can fire.
   const all = state.bitcoin.txs || [];
   if (!all.length) return { action: 'skipped', reason: 'no transactions', results: [] };
 
@@ -114,19 +114,7 @@ async function evaluateReleaseInner(automatic) {
   // watched outputs share one lazy /outspends fetch (none if no rule for
   // it is evaluated).
   const utxoPlan = new Map(); // txid -> Set<vout>
-  for (const tx of all) {
-    const set = store.triggerOf(tx);
-    for (const rule of (set.rules || [])) {
-      if (rule.type !== 'utxo' || !rule.params || typeof rule.params.outpoint !== 'string') continue;
-      const parts = rule.params.outpoint.split(':');
-      const vout = parseInt(parts[1], 10);
-      if (!parts[0] || !Number.isFinite(vout) || vout < 0) continue;
-      if (!utxoPlan.has(parts[0])) utxoPlan.set(parts[0], new Set());
-      utxoPlan.get(parts[0]).add(vout);
-    }
-  }
-  // A set's UTXO rules ride the same batch plan as a tx's —
-  // the set is evaluated once, so its outpoints are planned once.
+  // Each set is evaluated once, so its outpoints are planned once.
   for (const set of (state.bitcoin.sets || [])) {
     const sset = store.triggerOf(set);
     for (const rule of (sset.rules || [])) {
@@ -140,63 +128,17 @@ async function evaluateReleaseInner(automatic) {
   }
   const utxoBatch = bitcoin.createOutspendBatch(utxoPlan, endpoints, checkCadenceSecondsOf(s) * 1000);
 
-  // Each tx's own trigger decides; there is no global clock. Triggers are
-  // evaluated once, in list order, and the firing set (armed only) is
+  // Each set's trigger decides; there is no global clock. Triggers are
+  // evaluated once, in list order, and the firing sets (armed only) are
   // fixed before any broadcast starts. An unreadable trigger is unknown
   // and does not fire. Evaluations are saved even when nothing fires
-  // (later evaluations build on them).
-  const firing = [];
-  // Whether a disarmed tx's conditions held, so the reason says so.
-  // 'fired' is logged once, on the transition into due ('release-due'
-  // counts), judged from the stored slices.
+  // (later evaluations build on them). Whether a disarmed set's conditions
+  // held, so the reason says so. 'fired' is logged once, on the transition
+  // into due ('release-due' counts), judged from the stored slices.
   let disarmedFired = false;
-  const wasDueById = new Map();
-  const evById = new Map();
-  // Set members are evaluated through their set, once for all members; a
-  // member's own slice freezes while attached.
-  const setByTxId = new Map();
-  for (const set of (state.bitcoin.sets || [])) {
-    for (const id of (set.txIds || [])) setByTxId.set(id, set);
-  }
   const wasDueBySetId = new Map();
   const evBySetId = new Map();
   const firingSets = [];
-  for (const tx of all) {
-    if (setByTxId.has(tx.id)) continue;
-    // A tx that can no longer broadcast is not evaluated at all (no
-    // requests); its card reads its settled state from the broadcast and
-    // release records.
-    const terminalReason = terminalSkipReason(tx);
-    if (terminalReason) {
-      results.push({ id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: terminalReason, trigger: triggerTypesLabel(tx) });
-      continue;
-    }
-    wasDueById.set(tx.id, storedCombinedDue(tx));
-    let ev;
-    try { ev = await rules.evaluateTrigger(state, tx, now, utxoBatch); }
-    catch (e) {
-      // An evaluator that throws counts as unknown: do not fire, and say
-      // so.
-      console.error('trigger evaluation failed for ' + (tx.label || tx.id) + ':', e);
-      const set = store.triggerOf(tx);
-      set.rules.forEach((rule, i) => {
-        rules.setRuleTriggerState(tx, i, { ...rules.freshTriggerState(now, 'unknown', 'evaluation failed — will retry'), lastError: e.message });
-      });
-      ev = { fire: false, status: 'unknown', reason: 'evaluation failed — will retry', ruleResults: [], firedIndexes: [], firedRuleTypes: [] };
-    }
-    evById.set(tx.id, ev);
-    if (!tx.enabled) {
-      // Disarmed: evaluated for display only (slice written, no 'fired').
-      if (ev.fire) disarmedFired = true;
-      results.push({ id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'disarmed — ' + ev.reason, trigger: triggerTypesLabel(tx), triggerStatus: ev.status });
-      continue;
-    }
-    if (!ev.fire) {
-      results.push({ id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: ev.reason, trigger: triggerTypesLabel(tx), triggerStatus: ev.status });
-      continue;
-    }
-    firing.push(tx);
-  }
   // Each set's rules are evaluated once per tick for all members; a firing
   // set broadcasts every live member, a disarmed one is display only.
   for (const set of (state.bitcoin.sets || [])) {
@@ -206,7 +148,10 @@ async function evaluateReleaseInner(automatic) {
     // every member terminal the set is settled; all stale reads archived.
     if (members.every((m) => terminalSkipReason(m))) {
       const allStale = members.every((m) => m.release && m.release.status === 'stale');
-      results.push({ id: set.id, kind: 'set', txid: '', label: set.label || '', action: 'skipped', reason: allStale ? 'all members are stale — the set is archived' : 'all members are broadcast or submitted', trigger: triggerTypesLabel(set) });
+      // A set of one gives its transaction's own reason.
+      const reason = members.length === 1 ? terminalSkipReason(members[0])
+        : allStale ? 'all members are stale — the set is archived' : 'all members are broadcast or submitted';
+      results.push({ id: set.id, kind: 'set', txIds: [...set.txIds], txid: '', label: set.label || '', action: 'skipped', reason, trigger: triggerTypesLabel(set) });
       continue;
     }
     wasDueBySetId.set(set.id, storedCombinedDue(set));
@@ -226,16 +171,15 @@ async function evaluateReleaseInner(automatic) {
       // Evaluated for display only — never broadcast, and no
       // 'fired' history event (nothing fired in the release sense).
       if (sev.fire) disarmedFired = true;
-      results.push({ id: set.id, kind: 'set', txid: '', label: set.label || '', action: 'skipped', reason: 'disarmed — ' + sev.reason, trigger: triggerTypesLabel(set), triggerStatus: sev.status });
+      results.push({ id: set.id, kind: 'set', txIds: [...set.txIds], txid: '', label: set.label || '', action: 'skipped', reason: 'disarmed — ' + sev.reason, trigger: triggerTypesLabel(set), triggerStatus: sev.status });
       continue;
     }
     if (!sev.fire) {
-      results.push({ id: set.id, kind: 'set', txid: '', label: set.label || '', action: 'skipped', reason: sev.reason, trigger: triggerTypesLabel(set), triggerStatus: sev.status });
+      results.push({ id: set.id, kind: 'set', txIds: [...set.txIds], txid: '', label: set.label || '', action: 'skipped', reason: sev.reason, trigger: triggerTypesLabel(set), triggerStatus: sev.status });
       continue;
     }
     firingSets.push({ set, ev: sev });
   }
-  const firingIds = new Set(firing.map((f) => f.id));
   // Whether the backoff held a firing tx back, so the reason says so.
   let backedOff = false;
   // Merge the slices into fresh state: the evaluations waited on the
@@ -244,20 +188,7 @@ async function evaluateReleaseInner(automatic) {
   // every evaluated tx; 'fired' stays armed-only.
   try {
     const fresh = store.loadState(DATA_DIR);
-    for (const tx of all) {
-      const ftx = (fresh.bitcoin.txs || []).find((t) => t.id === tx.id);
-      if (ftx && tx.triggerState) ftx.triggerState = tx.triggerState;
-      // 'fired' rides on the same save as the slice that caused it. A tx
-      // that became due while disarmed gets its 'fired' on the first armed
-      // tick that fires it.
-      if (ftx && firingIds.has(tx.id)
-        && (!wasDueById.get(tx.id) || !(ftx.history || []).some((e) => e.type === 'fired'))) {
-        const ev = evById.get(tx.id);
-        pushHistory(ftx, 'fired', firedDetail(store.triggerOf(tx), ev.ruleResults, ev.firedIndexes));
-      }
-    }
-    // The same merge for sets; 'fired' only on the transition into due,
-    // armed sets only.
+    // 'fired' only on the transition into due, armed sets only.
     const firingSetIds = new Set(firingSets.map((fs) => fs.set.id));
     for (const set of (state.bitcoin.sets || [])) {
       const fset = (fresh.bitcoin.sets || []).find((s) => s.id === set.id);
@@ -272,47 +203,8 @@ async function evaluateReleaseInner(automatic) {
     store.saveState(DATA_DIR, fresh);
   } catch (e) { console.error('trigger state save failed:', e); }
 
-  for (const tx of firing) {
-    if (tx.broadcasted) {
-      results.push({ id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'already broadcast' });
-      continue;
-    }
-    if (tx.release && tx.release.status === 'broadcast') {
-      results.push({ id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'already broadcast' });
-      continue;
-    }
-    if (tx.release && tx.release.status === 'stale') {
-      results.push({ id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'transaction is stale — replace it to re-arm' });
-      continue;
-    }
-    // Already submitted to Slipstream: not re-submitted;
-    // refreshMaraWaiting moves it on.
-    if (tx.release && tx.release.status === 'submitted-slipstream') {
-      results.push({ id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'submitted to Slipstream — waiting on MARA' });
-      continue;
-    }
-    // Broadcast backoff (automatic only): a tx whose last attempt failed
-    // waits an hour from release.lastAttemptAt (written on every failed
-    // attempt, either route). It stays due and 'fired' is not re-logged.
-    // Manual broadcasts bypass this. An unreadable timestamp means no
-    // backoff.
-    if (automatic && tx.release && tx.release.status === 'failed'
-        && typeof tx.release.lastAttemptAt === 'string') {
-      const last = Date.parse(tx.release.lastAttemptAt);
-      if (Number.isFinite(last) && (now - last) < BROADCAST_BACKOFF_MS) {
-        backedOff = true;
-        results.push({ id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'broadcast backoff — last failed attempt was less than an hour ago' });
-        continue;
-      }
-    }
-    // The decision was made above (all-or-none). The fired rules ride
-    // along so vacation only blocks a firing check-in rule.
-    const firedRuleTypes = (evById.get(tx.id) || {}).firedRuleTypes || store.triggerTypesOf(tx);
-    results.push(await rules.broadcastOne(state, tx, endpoints, now, 'release', { firedRuleTypes }));
-  }
-
-  // Firing sets: every live member broadcasts, through
-  // the same per-tx broadcast path as a standalone firing tx.
+  // Firing sets: every live member broadcasts, through the shared per-tx
+  // broadcast path.
   for (const fs of firingSets) {
     const set = fs.set;
     const members = setMembers(state, set);
@@ -333,14 +225,17 @@ async function evaluateReleaseInner(automatic) {
       try { recordFindings(staleFound.map((sf) => sf.f), now, 'release'); }
       catch (e) { console.error('set stale marking failed:', e); }
       for (const sf of staleFound) {
-        results.push({ id: sf.member.id, txid: sf.member.txid, label: sf.member.label || '', action: 'stale', error: sf.f.stale.error, trigger: triggerTypesLabel(sf.member) });
+        results.push({ id: sf.member.id, txid: sf.member.txid, label: sf.member.label || '', action: 'stale', error: sf.f.stale.error, trigger: triggerTypesLabel(set) });
       }
     }
     const staleIds = new Set(staleFound.map((sf) => sf.member.id));
     for (const m of live) {
       if (staleIds.has(m.id)) continue;
-      // The broadcast backoff, per member — the same guard
-      // as the standalone firing loop above.
+      // The broadcast backoff (automatic only): a member whose last attempt
+      // failed waits an hour from release.lastAttemptAt (written on every
+      // failed attempt, either route). It stays due and 'fired' is not
+      // re-logged. Manual broadcasts bypass this. An unreadable timestamp
+      // means no backoff.
       if (automatic && m.release && m.release.status === 'failed'
           && typeof m.release.lastAttemptAt === 'string') {
         const last = Date.parse(m.release.lastAttemptAt);
@@ -509,8 +404,7 @@ async function refreshStagedFreshness(state) {
     if (tx.broadcasted) return false;
     if (terminalSkipReason(tx)) return false;
     const set = setByTxId.get(tx.id);
-    if (set) return !!set.enabled;
-    return !!tx.enabled;
+    return !!(set && set.enabled);
   });
   if (!live.length) return [];
   const findings = [];
@@ -637,7 +531,10 @@ async function refreshPublicFallbacks(state) {
   const now = new Date();
   for (const tx of (state.bitcoin.txs || [])) {
     if (tx.broadcastVia !== 'slipstream') continue;
-    if (!tx.enabled) continue;
+    // Already with Slipstream: authorized, so the arm no longer gates it.
+    const set = store.setOfTxId(state, tx.id);
+    const submitted = tx.release && tx.release.status === 'submitted-slipstream';
+    if (!submitted && (!set || !set.enabled)) continue;
     if (validPublicFallbackDays(tx.publicFallbackDays) === null) continue;
     if (tx.broadcasted) continue;
     if (tx.release && (tx.release.status === 'stale' || tx.release.status === 'broadcast')) continue;
@@ -764,10 +661,9 @@ async function runFullTick() {
   try {
     await refreshPriceIfStale();
     const st = store.loadState(DATA_DIR);
-    // Any tx or set with a non-manual rule keeps the tick evaluating
-    // (armed or not); a manual-only setup makes no extra calls.
-    const hasWork = (st.bitcoin.txs || []).some((t) => store.triggerTypesOf(t).some((ty) => ty !== 'manual'))
-      || (st.bitcoin.sets || []).some((s) => store.triggerOf(s).rules.some((r) => r.type !== 'manual'));
+    // Any set with a non-manual rule keeps the tick evaluating (armed or
+    // not); a manual-only setup makes no extra calls.
+    const hasWork = (st.bitcoin.sets || []).some((s) => store.triggerOf(s).rules.some((r) => r.type !== 'manual'));
     if (!hasWork) return;
     const r = await evaluateRelease({ automatic: true });
     if (r.action !== 'skipped') {

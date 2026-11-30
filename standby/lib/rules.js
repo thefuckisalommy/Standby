@@ -746,21 +746,22 @@ function preBroadcastCheck(tx, logKind, opts) {
         && !(opts && opts.forcePublic && ftx.release && ftx.release.status === 'submitted-slipstream')) {
       return { ok: false, reason: 'recovery grace period' };
     }
-    // A set member broadcasts on the set's arm, not its own (opts.setId
-    // names the set).
-    if (opts && opts.setId) {
-      const fset = (fresh.bitcoin.sets || []).find((s) => s.id === opts.setId);
-      if (!fset || !(fset.txIds || []).includes(tx.id)) return { ok: false, reason: 'transaction is not in its trigger set' };
-      if (!fset.enabled) return { ok: false, reason: 'trigger set was disabled' };
-    } else if (!ftx.enabled) {
-      return { ok: false, reason: 'transaction was disabled' };
-    }
+    // A transaction broadcasts on its set's arm (opts.setId names the set
+    // the release fired for).
+    const fset = opts && opts.setId
+      ? (fresh.bitcoin.sets || []).find((s) => s.id === opts.setId)
+      : store.setOfTxId(fresh, tx.id);
+    if (!fset || !(fset.txIds || []).includes(tx.id)) return { ok: false, reason: 'transaction is not in its trigger set' };
+    // A public fallback for a tx already with Slipstream was authorized
+    // when it went out; the arm no longer gates it.
+    const authorizedFallback = opts && opts.forcePublic && ftx.release && ftx.release.status === 'submitted-slipstream';
+    if (!fset.enabled && !authorizedFallback) return { ok: false, reason: 'trigger set was disabled' };
     // Vacation holds only the automatic release of a fired check-in rule
     // (a set that fired on price still broadcasts); manual broadcasts
-    // bypass it. Without named fired rules (the fallback path), a tx with
+    // bypass it. Without named fired rules (the fallback path), a set with
     // any check-in rule is held.
     const firedTypes = (opts && Array.isArray(opts.firedRuleTypes)) ? opts.firedRuleTypes : null;
-    const holdsOnCheckin = firedTypes ? firedTypes.includes('checkin') : store.hasTriggerType(ftx, 'checkin');
+    const holdsOnCheckin = firedTypes ? firedTypes.includes('checkin') : store.hasTriggerType(fset, 'checkin');
     if (fresh.settings.vacationMode && holdsOnCheckin) return { ok: false, reason: 'vacation mode' };
     // All-or-none: once a release run has decided, a check-in landing mid-
     // run is recorded (and resets the next cycle) but does not stop it.

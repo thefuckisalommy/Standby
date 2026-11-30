@@ -788,9 +788,9 @@ function check(name, cond, detail) {
     && JSON.stringify((findById(rulePanels('btc')[0], 'btc-rule-0-feemarket-dir').children || []).map((o) => o.textContent)) === JSON.stringify(['Fee falls to or below', 'Fee rises to or above']),
     JSON.stringify(panelSelectValues(rulePanels('btc')[0], 'btc-rule-0-feemarket-dir')));
   check('add picker 0.8.2: the Edit feemarket row has the same Direction select, below by default',
-    JSON.stringify(panelSelectValues(rulePanels('edit')[0], 'edit-rule-0-feemarket-dir')) === JSON.stringify(['below', 'above'])
-    && findById(rulePanels('edit')[0], 'edit-rule-0-feemarket-dir').value === 'below',
-    JSON.stringify(panelSelectValues(rulePanels('edit')[0], 'edit-rule-0-feemarket-dir')));
+    JSON.stringify(panelSelectValues(rulePanels('set')[0], 'set-rule-0-feemarket-dir')) === JSON.stringify(['below', 'above'])
+    && findById(rulePanels('set')[0], 'set-rule-0-feemarket-dir').value === 'below',
+    JSON.stringify(panelSelectValues(rulePanels('set')[0], 'set-rule-0-feemarket-dir')));
   const fmId = ((st0.bitcoin.txs || []).find((t) => t.label === 'Dom Feemarket') || {}).id;
   check('feemarket direction: the seeded feemarket tx id is known', !!fmId, 'id=' + fmId);
   const fmFlip = fmId ? await fetch('/api/bitcoin/txs/' + fmId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trigger: { type: 'feemarket', params: { maxFeeRate: 2, direction: 'above' } }, triggerConfirmed: true }) }) : null;
@@ -854,7 +854,7 @@ function check(name, cond, detail) {
   check('edit picker 0.8.0: the price card has an Edit button', !!priceEdit, '');
   if (priceEdit) priceEdit.click();
   check('edit picker 0.8.0: opening Edit on the price tx opens the modal',
-    els['edit-modal'] && els['edit-modal'].classList.contains('open'), '');
+    els['set-modal'] && els['set-modal'].classList.contains('open'), '');
   // The confirm modal stacks above the Edit modal (higher z-index), so a
   // warning while editing is visible.
   const cssText = await realFetch(BASE + '/style.css').then((r) => r.text());
@@ -866,30 +866,30 @@ function check(name, cond, detail) {
   els['help-vacation'].click();
   check('modal stacking: opening the confirm while the edit modal is open leaves both open',
     els['confirm-modal'] && els['confirm-modal'].classList.contains('open')
-    && els['edit-modal'] && els['edit-modal'].classList.contains('open'), '');
+    && els['set-modal'] && els['set-modal'].classList.contains('open'), '');
   els['confirm-cancel'].click();
   check('modal stacking: closing the confirm leaves the edit modal open',
     !(els['confirm-modal'] && els['confirm-modal'].classList.contains('open'))
-    && els['edit-modal'] && els['edit-modal'].classList.contains('open'), '');
+    && els['set-modal'] && els['set-modal'].classList.contains('open'), '');
   check('edit picker 0.8.2: the price tx populates the first rule panel as price with value 150000',
-    !!panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value === 'price' && !!findById(rulePanels('edit')[0], 'edit-rule-0-value') && findById(rulePanels('edit')[0], 'edit-rule-0-value').value === '150000',
-    'trigger=' + (panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value) + ' value=' + (findById(rulePanels('edit')[0], 'edit-rule-0-value') && findById(rulePanels('edit')[0], 'edit-rule-0-value').value));
+    !!panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value === 'price' && !!findById(rulePanels('set')[0], 'set-rule-0-value') && findById(rulePanels('set')[0], 'set-rule-0-value').value === '150000',
+    'trigger=' + (panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value) + ' value=' + (findById(rulePanels('set')[0], 'set-rule-0-value') && findById(rulePanels('set')[0], 'set-rule-0-value').value));
   check('edit picker 0.8.2: the price tx shows only the price row (checkin + utxo hidden)',
-    panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-price-row') && !panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-checkin-row') && !panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-utxo-row'),
-    'price=' + panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-price-row') + ' checkin=' + panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-checkin-row') + ' utxo=' + panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-utxo-row'));
+    panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-price-row') && !panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-checkin-row') && !panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-utxo-row'),
+    'price=' + panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-price-row') + ' checkin=' + panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-checkin-row') + ' utxo=' + panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-utxo-row'));
   check('edit picker 0.8.2: the edit price guard note names the primary-decides rule',
-    findById(rulePanels('edit')[0], 'edit-rule-0-trigger-price-note') && findById(rulePanels('edit')[0], 'edit-rule-0-trigger-price-note').textContent.indexOf('the primary price source decides') !== -1,
-    findById(rulePanels('edit')[0], 'edit-rule-0-trigger-price-note') && findById(rulePanels('edit')[0], 'edit-rule-0-trigger-price-note').textContent);
+    findById(rulePanels('set')[0], 'set-rule-0-trigger-price-note') && findById(rulePanels('set')[0], 'set-rule-0-trigger-price-note').textContent.indexOf('the primary price source decides') !== -1,
+    findById(rulePanels('set')[0], 'set-rule-0-trigger-price-note') && findById(rulePanels('set')[0], 'set-rule-0-trigger-price-note').textContent);
   const checkinCard = cardByTitle('Dom Check-in');
   const checkinEdit = checkinCard && cardButton(checkinCard, 'Edit');
   check('edit picker 0.8.0: the check-in card has an Edit button', !!checkinEdit, '');
   if (checkinEdit) checkinEdit.click();
   check('edit picker 0.8.2: the check-in tx populates the first rule panel as checkin with threshold 35',
-    !!panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value === 'checkin' && !!findById(rulePanels('edit')[0], 'edit-rule-0-threshold') && (findById(rulePanels('edit')[0], 'edit-rule-0-threshold').value === '35' || findById(rulePanels('edit')[0], 'edit-rule-0-threshold').value === 35),
-    'trigger=' + (panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value) + ' threshold=' + (findById(rulePanels('edit')[0], 'edit-rule-0-threshold') && findById(rulePanels('edit')[0], 'edit-rule-0-threshold').value));
+    !!panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value === 'checkin' && !!findById(rulePanels('set')[0], 'set-rule-0-threshold') && (findById(rulePanels('set')[0], 'set-rule-0-threshold').value === '35' || findById(rulePanels('set')[0], 'set-rule-0-threshold').value === 35),
+    'trigger=' + (panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value) + ' threshold=' + (findById(rulePanels('set')[0], 'set-rule-0-threshold') && findById(rulePanels('set')[0], 'set-rule-0-threshold').value));
   check('edit picker 0.8.2: the check-in tx shows only the checkin row (price + utxo hidden)',
-    panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-checkin-row') && !panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-price-row') && !panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-utxo-row'),
-    'checkin=' + panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-checkin-row') + ' price=' + panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-price-row') + ' utxo=' + panelRowVisible(rulePanels('edit')[0], 'edit-rule-0-trigger-utxo-row'));
+    panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-checkin-row') && !panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-price-row') && !panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-utxo-row'),
+    'checkin=' + panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-checkin-row') + ' price=' + panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-price-row') + ' utxo=' + panelRowVisible(rulePanels('set')[0], 'set-rule-0-trigger-utxo-row'));
 
   // --- 8. the UTXO confirmation modes (picker + subcard) ---
   // Add form: the Fire-on select, the confirmations row, the guard note.
@@ -959,18 +959,18 @@ function check(name, cond, detail) {
   check('utxo modes: the 6-confirmation card has an Edit button', !!edit6, '');
   if (edit6) edit6.click();
   check('utxo modes: Edit on the 6-confirmation tx populates mode confirmed and N 6',
-    !!panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value === 'utxo'
-    && findById(rulePanels('edit')[0], 'edit-rule-0-utxo-mode') && findById(rulePanels('edit')[0], 'edit-rule-0-utxo-mode').value === 'confirmed'
-    && findById(rulePanels('edit')[0], 'edit-rule-0-utxo-confs') && (findById(rulePanels('edit')[0], 'edit-rule-0-utxo-confs').value === '6' || findById(rulePanels('edit')[0], 'edit-rule-0-utxo-confs').value === 6),
-    'trigger=' + (panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value) + ' mode=' + (findById(rulePanels('edit')[0], 'edit-rule-0-utxo-mode') && findById(rulePanels('edit')[0], 'edit-rule-0-utxo-mode').value) + ' confs=' + (findById(rulePanels('edit')[0], 'edit-rule-0-utxo-confs') && findById(rulePanels('edit')[0], 'edit-rule-0-utxo-confs').value));
+    !!panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value === 'utxo'
+    && findById(rulePanels('set')[0], 'set-rule-0-utxo-mode') && findById(rulePanels('set')[0], 'set-rule-0-utxo-mode').value === 'confirmed'
+    && findById(rulePanels('set')[0], 'set-rule-0-utxo-confs') && (findById(rulePanels('set')[0], 'set-rule-0-utxo-confs').value === '6' || findById(rulePanels('set')[0], 'set-rule-0-utxo-confs').value === 6),
+    'trigger=' + (panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value) + ' mode=' + (findById(rulePanels('set')[0], 'set-rule-0-utxo-mode') && findById(rulePanels('set')[0], 'set-rule-0-utxo-mode').value) + ' confs=' + (findById(rulePanels('set')[0], 'set-rule-0-utxo-confs') && findById(rulePanels('set')[0], 'set-rule-0-utxo-confs').value));
   const editU = cardU && cardButton(cardU, 'Edit');
   check('utxo modes: the unconfirmed card has an Edit button', !!editU, '');
   if (editU) editU.click();
   check('utxo modes: Edit on the unconfirmed tx populates mode unconfirmed and hides the confirmations row',
-    !!panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value === 'utxo'
-    && findById(rulePanels('edit')[0], 'edit-rule-0-utxo-mode') && findById(rulePanels('edit')[0], 'edit-rule-0-utxo-mode').value === 'unconfirmed'
-    && findById(rulePanels('edit')[0], 'edit-rule-0-trigger-utxo-confs-row') && findById(rulePanels('edit')[0], 'edit-rule-0-trigger-utxo-confs-row').style.display === 'none',
-    'mode=' + (findById(rulePanels('edit')[0], 'edit-rule-0-utxo-mode') && findById(rulePanels('edit')[0], 'edit-rule-0-utxo-mode').value) + ' confsRow=' + (findById(rulePanels('edit')[0], 'edit-rule-0-trigger-utxo-confs-row') && findById(rulePanels('edit')[0], 'edit-rule-0-trigger-utxo-confs-row').style.display));
+    !!panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value === 'utxo'
+    && findById(rulePanels('set')[0], 'set-rule-0-utxo-mode') && findById(rulePanels('set')[0], 'set-rule-0-utxo-mode').value === 'unconfirmed'
+    && findById(rulePanels('set')[0], 'set-rule-0-trigger-utxo-confs-row') && findById(rulePanels('set')[0], 'set-rule-0-trigger-utxo-confs-row').style.display === 'none',
+    'mode=' + (findById(rulePanels('set')[0], 'set-rule-0-utxo-mode') && findById(rulePanels('set')[0], 'set-rule-0-utxo-mode').value) + ' confsRow=' + (findById(rulePanels('set')[0], 'set-rule-0-trigger-utxo-confs-row') && findById(rulePanels('set')[0], 'set-rule-0-trigger-utxo-confs-row').style.display));
 
   // Catch-up waiting state: FINNEY:0 sits at 2 confirmations, so an N=3
   // rule shows "2 of 3" after a release check.
@@ -1734,8 +1734,13 @@ function check(name, cond, detail) {
   // first row's).
   const txvRows = () => els['txv-rows'].children.filter((r) => r.className === 'txv-row');
   const st11 = await (await fetch('/api/state')).json();
-  const members11 = new Set((st11.bitcoin.sets || []).flatMap((x) => x.txIds || []));
-  const activeN = (st11.bitcoin.txs || []).filter((t) => !members11.has(t.id) && !t.broadcasted && !t.release).length + (st11.bitcoin.sets || []).length;
+  // Every transaction is in a set; a set is active until one of its
+  // transactions has gone out.
+  const txById11 = new Map((st11.bitcoin.txs || []).map((t) => [t.id, t]));
+  const activeN = (st11.bitcoin.sets || []).filter((x) => (x.txIds || []).every((id) => {
+    const t = txById11.get(id);
+    return t && !t.broadcasted && !t.release;
+  })).length;
   const shownTitle = () => cardTitle(snapCard());
   const selRows = () => txvRows().filter((r) => r.classList.contains('sel'));
   check('tx list: one row per active transaction or set',
@@ -2473,16 +2478,15 @@ function check(name, cond, detail) {
   check('grace counts: the check-in set card pill reads "Grace"',
     !!f3s2Pill && f3s2Pill.textContent === 'Grace' && f3s2Pill.className === 'pill warn',
     f3s2Pill ? f3s2Pill.textContent + ' / ' + f3s2Pill.className : 'no pill');
-  // Clean up: delete both sets, then their txs (back to 9 held). The grace
-  // stays.
+  // Clean up: delete both sets, and their txs with them (back to 9
+  // held). The grace stays.
   const delF3S1 = await fetch('/api/bitcoin/sets/' + f3s1Id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
   check('grace counts: the manual set deletes', delF3S1.status === 200, 'status=' + delF3S1.status);
   const delF3S2 = await fetch('/api/bitcoin/sets/' + f3s2Id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
   check('grace counts: the check-in set deletes', delF3S2.status === 200, 'status=' + delF3S2.status);
-  const delF3M1 = await fetch('/api/bitcoin/txs/' + f3m1Id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
-  check('grace counts: the check-in member tx deletes', delF3M1.status === 200, 'status=' + delF3M1.status);
-  const delF3M2 = await fetch('/api/bitcoin/txs/' + f3m2Id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
-  check('grace counts: the manual member tx deletes', delF3M2.status === 200, 'status=' + delF3M2.status);
+  const st3g = await (await fetch('/api/state')).json();
+  check('grace counts: the member txs went with their sets',
+    !(st3g.bitcoin.txs || []).some((t) => t.id === f3m1Id || t.id === f3m2Id), '');
   await rerender(appJs);
   check('grace counts: the held count is back to 9 after cleanup',
     elText(els['grace-held']) === '9 transactions are held by grace, 0 of them would fire now.',
@@ -3330,23 +3334,23 @@ function check(name, cond, detail) {
   check('rule sets 0.8.2: the OR card has an Edit button', !!orEdit, '');
   if (orEdit) orEdit.click();
   check('rule sets 0.8.2: Edit on the OR tx pre-fills two panels',
-    rulePanels('edit').length === 2, 'panels=' + rulePanels('edit').length);
+    rulePanels('set').length === 2, 'panels=' + rulePanels('set').length);
   check('rule sets 0.8.2 v2: Edit on the OR tx shows the OR card selected',
-    els['edit-op-any'] && els['edit-op-any'].className === 'op-card selected'
-    && els['edit-op-all'] && els['edit-op-all'].className === 'op-card',
-    'any=' + (els['edit-op-any'] && els['edit-op-any'].className) + ' all=' + (els['edit-op-all'] && els['edit-op-all'].className));
+    els['set-op-any'] && els['set-op-any'].className === 'op-card selected'
+    && els['set-op-all'] && els['set-op-all'].className === 'op-card',
+    'any=' + (els['set-op-any'] && els['set-op-any'].className) + ' all=' + (els['set-op-all'] && els['set-op-all'].className));
   check('rule sets 0.8.2 v2: Edit pre-fill greys out the other panel\'s type in each picker',
-    panelOption(rulePanels('edit')[0], 'blockheight').disabled === true
-    && panelOption(rulePanels('edit')[0], 'price').disabled === false
-    && panelOption(rulePanels('edit')[1], 'price').disabled === true
-    && panelOption(rulePanels('edit')[1], 'blockheight').disabled === false,
-    'edit0 blockheight=' + panelOption(rulePanels('edit')[0], 'blockheight').disabled
-    + ' edit1 price=' + panelOption(rulePanels('edit')[1], 'price').disabled);
+    panelOption(rulePanels('set')[0], 'blockheight').disabled === true
+    && panelOption(rulePanels('set')[0], 'price').disabled === false
+    && panelOption(rulePanels('set')[1], 'price').disabled === true
+    && panelOption(rulePanels('set')[1], 'blockheight').disabled === false,
+    'edit0 blockheight=' + panelOption(rulePanels('set')[0], 'blockheight').disabled
+    + ' edit1 price=' + panelOption(rulePanels('set')[1], 'price').disabled);
   check('rule sets 0.8.2: Edit on the OR tx pre-fills rule 1 price 150000 and rule 2 blockheight 1000000',
-    rulePanels('edit').length === 2
-    && panelTypeSelect(rulePanels('edit')[0]).value === 'price' && findById(rulePanels('edit')[0], 'edit-rule-0-value').value === '150000'
-    && panelTypeSelect(rulePanels('edit')[1]).value === 'blockheight' && findById(rulePanels('edit')[1], 'edit-rule-1-blockheight').value === '1000000',
-    'r1=' + (panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value) + ' r2=' + (rulePanels('edit')[1] && panelTypeSelect(rulePanels('edit')[1]).value));
+    rulePanels('set').length === 2
+    && panelTypeSelect(rulePanels('set')[0]).value === 'price' && findById(rulePanels('set')[0], 'set-rule-0-value').value === '150000'
+    && panelTypeSelect(rulePanels('set')[1]).value === 'blockheight' && findById(rulePanels('set')[1], 'set-rule-1-blockheight').value === '1000000',
+    'r1=' + (panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value) + ' r2=' + (rulePanels('set')[1] && panelTypeSelect(rulePanels('set')[1]).value));
   // Vacation turns the check-in slice 'vacation' (amber Held); turned off
   // again at once.
   const vacOn = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vacationMode: true, vacationUntil: null }) });
@@ -3687,11 +3691,9 @@ function check(name, cond, detail) {
   }
   await rerender(appJs);
   check('set card: the set card is gone after the delete', !cardByTitle('Dom Set'), '');
-  check('set card: the members render standalone again',
-    !!cardByTitle('Dom Set M1') && !!cardByTitle('Dom Set M2'), '');
-  check('set card: the freed members show their own History again (their trails survived the set)',
-    !!cardHistory(cardByTitle('Dom Set M1')) && !!cardHistory(cardByTitle('Dom Set M2')), '');
-  for (const id of [setM1Id, setM2Id, solo28Id]) {
+  check('set card: the members went with the set',
+    !cardByTitle('Dom Set M1') && !cardByTitle('Dom Set M2'), '');
+  for (const id of [solo28Id]) {
     if (!id) continue;
     const del28 = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('set card: fixture tx removed', del28.status === 200, 'status=' + del28.status);
@@ -3740,11 +3742,6 @@ function check(name, cond, detail) {
     const delStaleSet = await fetch('/api/bitcoin/sets/' + staleSet28Id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('set stale pill: the set deletes', delStaleSet.status === 200, 'status=' + delStaleSet.status);
   }
-  for (const id of [staleM1Id, staleM2Id]) {
-    if (!id) continue;
-    const delStale = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
-    check('set stale pill: fixture tx removed', delStale.status === 200, 'status=' + delStale.status);
-  }
   await rerender(appJs);
 
   // --- 28c. "+ Add Tx" creates one trigger set ---
@@ -3775,9 +3772,9 @@ function check(name, cond, detail) {
     && idx.indexOf('id="btn-btc-import-file"') < idx.indexOf('id="btn-btc-add-entry"'), '');
   check('add trigger set: the Add label has breathing room above the transaction list (CSS)',
     css.indexOf('#btc-tx-list { margin-top: 12px; }') !== -1, '');
-  check('add trigger set: the edit modal is set-shaped too — Transactions blue, Triggers orange (static HTML)',
-    idx.indexOf('id="edit-txs-section" class="tx-trigger tx-item"') !== -1
-    && idx.indexOf('id="edit-triggers-section" class="tx-trigger"') !== -1, '');
+  check('add trigger set: the edit modal is set-shaped — Transactions blue, Triggers orange (static HTML)',
+    idx.indexOf('id="set-new-txs-section" class="tx-trigger tx-item"') !== -1
+    && idx.indexOf('id="set-triggers-section" class="tx-trigger"') !== -1, '');
   check('add trigger set: no standalone accent class left in the CSS (blue belongs to the tx subcard)',
     css.indexOf('.tx-card.tx-single') === -1 && css.indexOf('.tx-trigger.tx-item { border-left-color: #60a5fa; }') !== -1, '');
   // Narrow the Add form to one default check-in rule (0 days elapsed, so
@@ -3875,192 +3872,165 @@ function check(name, cond, detail) {
   // is the card's label.
   check('add trigger set: the members carry no per-tx label',
     mem28c.length === 2 && mem28c.every((t) => !t.label), JSON.stringify(mem28c.map((t) => t.label)));
-  const m2tx28c = mem28c.find((t) => (t.notes || '') === 'M2 note');
-  const m2prefix28c = m2tx28c ? m2tx28c.txid.slice(0, 16) : null;
+  // The set goes, and its transactions with it.
   if (set28c) {
     const delAddSet = await fetch('/api/bitcoin/sets/' + set28c.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('add trigger set: the set deletes', delAddSet.status === 200, 'status=' + delAddSet.status);
   }
+  const st28cDel = await (await fetch('/api/state')).json();
+  check('add trigger set: deleting the set deletes its transactions',
+    !(st28cDel.bitcoin.txs || []).some((t) => (t.notes || '') === 'M1 note' || (t.notes || '') === 'M2 note')
+    && !(st28cDel.bitcoin.sets || []).some((x) => x.label === 'Dom Add Set'), '');
   await rerender(appJs);
-  // A freed member is a set of one: blue tx subcard (Details inside) above
-  // its trigger.
-  const solo28c = m2prefix28c ? listCards('active').find((c) => cardFaceText(c).indexOf(m2prefix28c) !== -1) : null;
-  check('add trigger set: the freed member renders standalone again', !!solo28c, '');
-  check('add trigger set: the standalone card is titled with its short txid (no per-tx label, never "Untitled transaction")',
-    !!solo28c && cardTitle(solo28c) === m2prefix28c + '…', solo28c ? cardTitle(solo28c) : 'no card');
-  check('add trigger set: a standalone card carries NO .tx-single class any more',
-    !!solo28c && !(solo28c.className || '').split(' ').includes('tx-single'), solo28c ? solo28c.className : 'no card');
-  const soloItems28c = solo28c ? txBlocks(solo28c) : [];
-  check('add trigger set: the standalone card has ONE transaction, with its Details toggle',
-    soloItems28c.length === 1 && !!kidWith(soloItems28c[0], 'txv-more'), 'got ' + soloItems28c.length);
-  check('add trigger set: the standalone card has one trigger line',
-    !!solo28c && triggerBoxes(solo28c).length === 1, '');
-  const soloEdit28c = solo28c && cardButton(solo28c, 'Edit');
-  check('add trigger set: the standalone card has an Edit button', !!soloEdit28c, '');
-  if (soloEdit28c) soloEdit28c.click();
-  check('add trigger set: opening Edit on the standalone tx opens the modal',
-    els['edit-modal'] && els['edit-modal'].classList.contains('open'), '');
-  check('add trigger set: the edit form shows the tx\'s own notes',
-    els['edit-notes'] && els['edit-notes'].value === 'M2 note', els['edit-notes'] && els['edit-notes'].value);
-  check('add trigger set: the edit form shows the tx\'s own check-in rule (35 days)',
-    !!panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value === 'checkin'
-    && !!findById(rulePanels('edit')[0], 'edit-rule-0-threshold') && findById(rulePanels('edit')[0], 'edit-rule-0-threshold').value === '35',
-    'trigger=' + (panelTypeSelect(rulePanels('edit')[0]) && panelTypeSelect(rulePanels('edit')[0]).value));
-  els['btn-edit-cancel'].click();
-  check('add trigger set: cancelling the edit closes the modal',
-    els['edit-modal'] && !els['edit-modal'].classList.contains('open'), '');
 
   // --- 28d. one construct ---
-  // The single-tx edit can add transactions (making a set); both edit
-  // popups can remove members but never the last.
+  // A transaction added on its own is a set of one: it reads as one
+  // transaction, and its Edit is the set popup. Adding a transaction there
+  // keeps the same set; deleting a member (on save, after a confirm)
+  // deletes it; the last one cannot be deleted there.
   check('one construct: the edit modal is titled "Edit trigger set" (static HTML)',
-    idx.indexOf('id="edit-form-title">Edit trigger set<') !== -1, '');
-  check('one construct: no "Edit transaction" wording left in the page (static HTML)',
-    idx.indexOf('Edit transaction') === -1, '');
+    idx.indexOf('id="set-form-title">Edit trigger set<') !== -1, '');
+  check('one construct: there is one edit popup (no separate transaction editor)',
+    idx.indexOf('Edit transaction') === -1 && idx.indexOf('id="edit-modal"') === -1, '');
   check('one construct: the edit modal has a member list, a new-entry list and an Add button (static HTML)',
-    idx.indexOf('id="edit-members-list"') !== -1 && idx.indexOf('id="edit-new-txs-list"') !== -1
-    && idx.indexOf('id="btn-edit-add-tx"') !== -1, '');
-  check('one construct: the edit modal\'s import button lives inside the member entry (static HTML)',
-    idx.indexOf('id="edit-members-list"') < idx.indexOf('id="btn-edit-import-file"')
-    && idx.indexOf('id="btn-edit-import-file"') < idx.indexOf('id="edit-new-txs-list"'), '');
+    idx.indexOf('id="set-members-list"') !== -1 && idx.indexOf('id="set-new-txs-list"') !== -1
+    && idx.indexOf('id="btn-set-add-tx"') !== -1, '');
   check('one construct: the edit modal\'s rules cap note says "per trigger set" (static HTML)',
-    idx.indexOf('id="edit-rules-cap-note" class="muted" style="display:none">Maximum 5 rules per trigger set.') !== -1, '');
+    idx.indexOf('id="set-rules-cap-note" class="muted" style="display:none">Maximum 5 rules per trigger set.') !== -1, '');
   check('one construct: the set modal\'s save button says "Save changes" (static HTML)',
     idx.indexOf('id="btn-set-save" class="primary">Save changes<') !== -1, '');
-  const solo28d = m2prefix28c ? listCards('active').find((c) => cardTitle(c) === m2prefix28c + '…') : null;
-  check('one construct: the standalone card is still there to edit', !!solo28d, '');
+  const add28d = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ txHex: craftHex(6, 450002), notes: 'M2 note', trigger: { type: 'checkin', params: { thresholdDays: 35 } } }) });
+  check('one construct: a transaction added on its own adds (201)', add28d.status === 201, 'status=' + add28d.status);
+  const add28dJson = add28d.status === 201 ? await add28d.json() : {};
+  const m2id28d = (add28dJson.tx || {}).id || null;
+  const set28dId = (add28dJson.set || {}).id || null;
+  const m2prefix28d = ((add28dJson.tx || {}).txid || '').slice(0, 16);
+  check('one construct: it comes in a set of its own',
+    !!set28dId && (add28dJson.tx || {}).setId === set28dId && JSON.stringify((add28dJson.set || {}).txIds) === JSON.stringify([m2id28d]), JSON.stringify(add28dJson.set));
+  await rerender(appJs);
+  const solo28d = listCards('active').find((c) => cardTitle(c) === m2prefix28d + '…');
+  check('one construct: the set of one reads as its transaction (titled with its short txid)', !!solo28d,
+    listCards('active').map((c) => cardTitle(c)).join(','));
+  check('one construct: it shows one transaction and one trigger line',
+    !!solo28d && txBlocks(solo28d).length === 1 && triggerBoxes(solo28d).length === 1, '');
   const soloEdit28d = solo28d && cardButton(solo28d, 'Edit');
   if (soloEdit28d) soloEdit28d.click();
-  check('one construct: opening Edit on the standalone tx opens the modal',
-    els['edit-modal'] && els['edit-modal'].classList.contains('open'), '');
-  check('one construct: the edit modal is titled "Edit trigger set"',
-    els['edit-form-title'] && els['edit-form-title'].textContent === 'Edit trigger set',
-    els['edit-form-title'] && els['edit-form-title'].textContent);
-  check('one construct: the original transaction\'s remove is disabled while it is the only member',
-    els['btn-edit-remove-tx'] && els['btn-edit-remove-tx'].disabled === true, '');
-  els['btn-edit-add-tx'].click();
-  check('one construct: "+ Add transaction" appends a blank entry in the edit modal',
-    els['edit-new-txs-list'] && els['edit-new-txs-list'].children.length === 1,
-    els['edit-new-txs-list'] ? 'children=' + els['edit-new-txs-list'].children.length : 'no list');
-  check('one construct: the edit-modal entry is numbered Transaction 2 (after the original)',
-    els['edit-new-txs-list'] && els['edit-new-txs-list'].children.length === 1
-    && entryTitle28c(els['edit-new-txs-list'].children[0]) === 'Transaction 2', '');
-  check('one construct: the edit-modal entry has its own import button',
-    els['edit-new-txs-list'] && els['edit-new-txs-list'].children.length === 1
-    && !!entryField28c(els['edit-new-txs-list'].children[0], 'edit-new-tx-import'), '');
-  // Removing a blank entry is always free.
-  entryRemove28c(els['edit-new-txs-list'].children[0]).click();
+  check('one construct: Edit opens the set popup',
+    els['set-modal'] && els['set-modal'].classList.contains('open'), '');
+  const memberBox28d = (i) => els['set-members-list'] && els['set-members-list'].children[i];
+  const memberRemove28d = (box) => {
+    let found = null;
+    (((box || {}).children || [])[0] || { children: [] }).children.forEach((c) => { if ((c.className || '').split(' ').indexOf('set-member-remove') !== -1) found = c; });
+    return found;
+  };
+  const memberNotes28d = (box) => ((box || {}).children || []).find((c) => (c.className || '') === 'set-member-notes') || null;
+  check('one construct: the popup lists its transaction with its notes',
+    els['set-members-list'].children.length === 1 && !!memberNotes28d(memberBox28d(0)) && memberNotes28d(memberBox28d(0)).value === 'M2 note',
+    memberNotes28d(memberBox28d(0)) ? memberNotes28d(memberBox28d(0)).value : 'no notes box');
+  check('one construct: the popup shows its check-in rule (35 days)',
+    !!panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value === 'checkin'
+    && !!findById(rulePanels('set')[0], 'set-rule-0-threshold') && findById(rulePanels('set')[0], 'set-rule-0-threshold').value === '35',
+    'trigger=' + (panelTypeSelect(rulePanels('set')[0]) && panelTypeSelect(rulePanels('set')[0]).value));
+  check('one construct: its delete is disabled while it is the only transaction',
+    !!memberRemove28d(memberBox28d(0)) && memberRemove28d(memberBox28d(0)).disabled === true, '');
+  els['btn-set-add-tx'].click();
+  check('one construct: "+ Add transaction" appends a blank entry',
+    els['set-new-txs-list'] && els['set-new-txs-list'].children.length === 1,
+    els['set-new-txs-list'] ? 'children=' + els['set-new-txs-list'].children.length : 'no list');
+  check('one construct: the new entry is numbered Transaction 2 (after the first)',
+    els['set-new-txs-list'] && els['set-new-txs-list'].children.length === 1
+    && entryTitle28c(els['set-new-txs-list'].children[0]) === 'Transaction 2', '');
+  check('one construct: the new entry has its own import button',
+    els['set-new-txs-list'] && els['set-new-txs-list'].children.length === 1
+    && !!entryField28c(els['set-new-txs-list'].children[0], 'set-new-tx-import'), '');
+  entryRemove28c(els['set-new-txs-list'].children[0]).click();
   check('one construct: removing a blank entry drops it',
-    els['edit-new-txs-list'] && els['edit-new-txs-list'].children.length === 0, '');
-  els['btn-edit-add-tx'].click();
-  const entry28d = els['edit-new-txs-list'].children[0];
-  entryField28c(entry28d, 'edit-new-tx-notes').value = 'M3 note';
-  entryField28c(entry28d, 'edit-new-tx-hex').value = craftHex(5, 140001);
-  entryField28c(entry28d, 'edit-new-tx-hex').fire('input');
-  check('one construct: once a second transaction exists, the original\'s remove is enabled',
-    els['btn-edit-remove-tx'] && els['btn-edit-remove-tx'].disabled === false, '');
-  els['btn-edit-save'].click();
+    els['set-new-txs-list'] && els['set-new-txs-list'].children.length === 0, '');
+  els['btn-set-add-tx'].click();
+  const entry28d = els['set-new-txs-list'].children[0];
+  entryField28c(entry28d, 'set-new-tx-notes').value = 'M3 note';
+  entryField28c(entry28d, 'set-new-tx-hex').value = craftHex(5, 140001);
+  entryField28c(entry28d, 'set-new-tx-hex').fire('input');
+  check('one construct: once a second transaction exists, the first can be deleted',
+    !!memberRemove28d(memberBox28d(0)) && memberRemove28d(memberBox28d(0)).disabled === false, '');
+  els['btn-set-save'].click();
   await waitForRender();
   check('one construct: the popup closes on save',
-    els['edit-modal'] && !els['edit-modal'].classList.contains('open'), '');
-  check('one construct: the confirmation says the card is now a trigger set',
-    els['btc-msg'] && els['btc-msg'].textContent.indexOf('this is now a trigger set') !== -1,
+    els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
+  check('one construct: the confirmation says one transaction was added',
+    els['btc-msg'] && els['btc-msg'].textContent.indexOf('Added 1 transaction') !== -1,
     els['btc-msg'] && els['btc-msg'].textContent);
   const st28d = await (await fetch('/api/state')).json();
-  const m2tx28d = (st28d.bitcoin.txs || []).find((t) => (t.notes || '') === 'M2 note');
   const m3tx28d = (st28d.bitcoin.txs || []).find((t) => (t.notes || '') === 'M3 note');
-  const set28d = (st28d.bitcoin.sets || []).find((x) => x.txIds && m2tx28d && x.txIds.indexOf(m2tx28d.id) !== -1);
-  check('one construct: saving promoted the card to a set holding both transactions',
-    !!set28d && !!m2tx28d && !!m3tx28d && set28d.txIds.length === 2
-    && set28d.txIds.indexOf(m3tx28d.id) !== -1,
+  const set28d = (st28d.bitcoin.sets || []).find((x) => x.id === set28dId);
+  check('one construct: the new transaction joined the same set (no new set)',
+    !!set28d && !!m3tx28d && JSON.stringify(set28d.txIds) === JSON.stringify([m2id28d, m3tx28d.id])
+    && (st28d.bitcoin.sets || []).filter((x) => (x.txIds || []).indexOf(m3tx28d.id) !== -1).length === 1,
     set28d ? set28d.txIds.join(',') : 'no set');
-  check('one construct: the new transaction carries the shared 35-day check-in trigger',
+  check('one construct: the new transaction carries the set\'s 35-day check-in trigger',
     !!m3tx28d && m3tx28d.trigger && m3tx28d.trigger.type === 'checkin'
     && m3tx28d.trigger.params && m3tx28d.trigger.params.thresholdDays === 35,
     m3tx28d ? JSON.stringify(m3tx28d.trigger) : 'no tx');
-  check('one construct: the original transaction keeps its own trigger as the dormant fallback',
-    !!m2tx28d && m2tx28d.trigger && m2tx28d.trigger.type === 'checkin'
-    && m2tx28d.trigger.params && m2tx28d.trigger.params.thresholdDays === 35,
-    m2tx28d ? JSON.stringify(m2tx28d.trigger) : 'no tx');
   await rerender(appJs);
-  const promo28d = set28d ? listCards('active').find((c) => cardTitle(c) === 'Untitled set') : null;
-  check('one construct: the promoted card renders as a set card', !!promo28d, '');
-  check('one construct: the promoted card shows the summed total (0.00590003 BTC)',
+  const promo28d = listCards('active').find((c) => cardTitle(c) === 'Untitled set');
+  check('one construct: with two transactions it reads as a set', !!promo28d, '');
+  check('one construct: the set shows the summed total (0.00590003 BTC)',
     !!promo28d && cardFaceText(promo28d).indexOf('0.00590003 BTC') !== -1,
     promo28d ? cardFaceText(promo28d) : 'no card');
-  const promoItems28d = promo28d ? txBlocks(promo28d) : [];
-  check('one construct: the promoted card has two transactions', promoItems28d.length === 2, 'got ' + promoItems28d.length);
-  check('one construct: the promoted card says "2 transactions" and "1 trigger"',
-    !!promo28d && cardFaceText(promo28d).indexOf('2 transactions') !== -1 && cardFaceText(promo28d).indexOf('1 trigger') !== -1,
+  check('one construct: the set says "2 transactions" and "1 trigger"',
+    !!promo28d && txBlocks(promo28d).length === 2 && cardFaceText(promo28d).indexOf('2 transactions') !== -1 && cardFaceText(promo28d).indexOf('1 trigger') !== -1,
     promo28d ? cardFaceText(promo28d) : 'no card');
-  // Removing a member from the set: the set keeps the rest,
-  // the removed transaction returns to standalone.
+  // Deleting a member from the set: asked first, then it is deleted.
   const promoEdit28d = promo28d && cardButton(promo28d, 'Edit');
   if (promoEdit28d) promoEdit28d.click();
-  check('one construct: Edit opens the set modal on the promoted card',
-    els['set-modal'] && els['set-modal'].classList.contains('open'), '');
-  check('one construct: the set modal lists the two members',
+  check('one construct: the set popup lists the two transactions',
     els['set-members-list'] && els['set-members-list'].children.length === 2,
     els['set-members-list'] ? 'children=' + els['set-members-list'].children.length : 'no list');
-  const memberRemove28d = (line) => {
-    let found = null;
-    (line.children || []).forEach((c) => { if ((c.className || '').split(' ').indexOf('set-member-remove') !== -1) found = c; });
-    return found;
-  };
-  const firstLine28d = els['set-members-list'] ? els['set-members-list'].children[0] : null;
-  if (firstLine28d && memberRemove28d(firstLine28d)) memberRemove28d(firstLine28d).click();
-  check('one construct: removing a member drops its line and renumbers',
-    els['set-members-list'] && els['set-members-list'].children.length === 1,
-    els['set-members-list'] ? 'children=' + els['set-members-list'].children.length : 'no list');
+  check('one construct: each one\'s delete says Delete',
+    !!memberRemove28d(memberBox28d(0)) && memberRemove28d(memberBox28d(0)).textContent === '× Delete', '');
+  if (memberRemove28d(memberBox28d(0))) memberRemove28d(memberBox28d(0)).click();
+  check('one construct: deleting a member drops its line and renumbers',
+    els['set-members-list'] && els['set-members-list'].children.length === 1, '');
   els['btn-set-save'].click();
+  check('one construct: saving with a deletion asks first',
+    els['confirm-modal'] && els['confirm-modal'].classList.contains('open')
+    && els['confirm-title'] && els['confirm-title'].textContent === 'Delete a transaction?',
+    els['confirm-title'] && els['confirm-title'].textContent);
+  els['confirm-proceed'].click();
   await waitForRender();
-  check('one construct: the set edit closes on save',
+  check('one construct: the popup closes after the confirmed save',
     els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
-  check('one construct: the confirmation names the removed transaction',
-    els['btc-msg'] && els['btc-msg'].textContent.indexOf('Removed 1 transaction') !== -1,
+  check('one construct: the confirmation names the deleted transaction',
+    els['btc-msg'] && els['btc-msg'].textContent.indexOf('Deleted 1 transaction') !== -1,
     els['btc-msg'] && els['btc-msg'].textContent);
   const st28d2 = await (await fetch('/api/state')).json();
-  const set28d2 = set28d ? (st28d2.bitcoin.sets || []).find((x) => x.id === set28d.id) : null;
-  const m2after28d = (st28d2.bitcoin.txs || []).find((t) => (t.notes || '') === 'M2 note');
-  check('one construct: the set keeps one member after the removal',
-    !!set28d2 && set28d2.txIds.length === 1 && set28d2.txIds[0] === (m3tx28d && m3tx28d.id),
-    set28d2 ? set28d2.txIds.join(',') : 'no set');
-  check('one construct: the removed transaction is standalone again (in no set)',
-    !!m2after28d && !(st28d2.bitcoin.sets || []).some((x) => (x.txIds || []).indexOf(m2after28d.id) !== -1), '');
+  const set28d2 = (st28d2.bitcoin.sets || []).find((x) => x.id === set28dId);
+  check('one construct: the set keeps the other transaction',
+    !!set28d2 && JSON.stringify(set28d2.txIds) === JSON.stringify([m3tx28d && m3tx28d.id]), set28d2 ? set28d2.txIds.join(',') : 'no set');
+  check('one construct: the deleted transaction is gone from Standby',
+    !(st28d2.bitcoin.txs || []).some((t) => t.id === m2id28d), '');
   await rerender(appJs);
-  // With one member left, its remove is disabled; clicking anyway changes
-  // nothing.
-  const one28d = listCards('active').find((c) => cardTitle(c) === 'Untitled set');
+  // With one left, its delete is disabled; clicking anyway changes nothing.
+  const one28d = m3tx28d ? listCards('active').find((c) => cardTitle(c) === m3tx28d.txid.slice(0, 16) + '…') : null;
+  check('one construct: with one transaction left it reads as that transaction again', !!one28d,
+    listCards('active').map((c) => cardTitle(c)).join(','));
   const oneEdit28d = one28d && cardButton(one28d, 'Edit');
   if (oneEdit28d) oneEdit28d.click();
-  check('one construct: the one-member set modal lists one member',
+  check('one construct: the popup lists one transaction',
     els['set-members-list'] && els['set-members-list'].children.length === 1, '');
-  const lastLine28d = els['set-members-list'] && els['set-members-list'].children[0];
-  const lastRm28d = lastLine28d ? memberRemove28d(lastLine28d) : null;
-  check('one construct: the last member\'s remove is disabled',
-    !!lastRm28d && lastRm28d.disabled === true, '');
+  const lastRm28d = memberRemove28d(memberBox28d(0));
+  check('one construct: the last transaction\'s delete is disabled', !!lastRm28d && lastRm28d.disabled === true, '');
   if (lastRm28d) lastRm28d.click();
-  check('one construct: clicking the last member\'s remove is refused with a message',
+  check('one construct: clicking it anyway is refused with a message',
     els['set-msg'] && els['set-msg'].textContent.indexOf('last transaction') !== -1
     && els['set-members-list'].children.length === 1,
     els['set-msg'] && els['set-msg'].textContent);
   els['btn-set-cancel'].click();
-  check('one construct: cancelling the set edit closes the modal',
+  check('one construct: cancelling closes the popup',
     els['set-modal'] && !els['set-modal'].classList.contains('open'), '');
-  const st28c2 = await (await fetch('/api/state')).json();
-  const gone28c = (st28c2.bitcoin.txs || []).filter((t) => (t.notes || '') === 'M1 note' || (t.notes || '') === 'M2 note' || (t.notes || '') === 'M3 note');
-  // (§28d) The promoted set still holds M3 — delete the set
-  // first (its members return to standalone), then the txs.
-  for (const s of (st28c2.bitcoin.sets || [])) {
-    if ((s.txIds || []).some((id) => gone28c.some((t) => t.id === id))) {
-      const delSet28c = await fetch('/api/bitcoin/sets/' + s.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
-      check('add trigger set: fixture set removed', delSet28c.status === 200, 'status=' + delSet28c.status);
-    }
-  }
-  for (const t of gone28c) {
-    const del28c = await fetch('/api/bitcoin/txs/' + t.id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
-    check('add trigger set: fixture tx removed', del28c.status === 200, 'status=' + del28c.status);
-  }
+  const delSet28d = await fetch('/api/bitcoin/sets/' + set28dId, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+  check('one construct: fixture set removed', delSet28d.status === 200, 'status=' + delSet28d.status);
   await rerender(appJs);
 
   // --- 28e. readiness: one row per trigger set ---
@@ -4126,11 +4096,6 @@ function check(name, cond, detail) {
   if (rdySetId) {
     const delRdySet = await fetch('/api/bitcoin/sets/' + rdySetId, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('readiness set: the set deletes', delRdySet.status === 200, 'status=' + delRdySet.status);
-  }
-  for (const id of [rdyM1Id, rdyM2Id]) {
-    if (!id) continue;
-    const delRdy = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
-    check('readiness set: fixture tx removed', delRdy.status === 200, 'status=' + delRdy.status);
   }
   await rerender(appJs);
   check('readiness set: the set row is gone after the delete', !readinessBlock('Dom Ready Set'), '');
@@ -4262,7 +4227,7 @@ function check(name, cond, detail) {
     const delRdySetF = await fetch('/api/bitcoin/sets/' + rdySetFId, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('readiness members: the set deletes', delRdySetF.status === 200, 'status=' + delRdySetF.status);
   }
-  for (const id of [rdyM1fId, rdyM2fId, rdySoloId]) {
+  for (const id of [rdySoloId]) {
     if (!id) continue;
     const delRdyF = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('readiness members: fixture tx removed', delRdyF.status === 200, 'status=' + delRdyF.status);
@@ -4293,11 +4258,6 @@ function check(name, cond, detail) {
   if (staleRSetId) {
     const delStaleRSet = await fetch('/api/bitcoin/sets/' + staleRSetId, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('readiness members: the all-stale set deletes', delStaleRSet.status === 200, 'status=' + delStaleRSet.status);
-  }
-  for (const id of [staleR1Id, staleR2Id]) {
-    if (!id) continue;
-    const delStaleR = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
-    check('readiness members: all-stale fixture tx removed', delStaleR.status === 200, 'status=' + delStaleR.status);
   }
   await rerender(appJs);
 
@@ -4402,7 +4362,7 @@ function check(name, cond, detail) {
     const delWarnSet = await fetch('/api/bitcoin/sets/' + warnSetId, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('warnings name members: the set deletes', delWarnSet.status === 200, 'status=' + delWarnSet.status);
   }
-  for (const id of [warnM1Id, warnM2Id, warnSoloId, warnPlainId, warnBarId]) {
+  for (const id of [warnSoloId, warnPlainId, warnBarId]) {
     if (!id) continue;
     const delWarn = await fetch('/api/bitcoin/txs/' + id, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
     check('warnings name members: fixture tx removed', delWarn.status === 200, 'status=' + delWarn.status);

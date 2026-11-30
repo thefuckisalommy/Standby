@@ -174,9 +174,11 @@ def patch_trigger_state(tx_id, **fields):
     """Merge fields into a tx's stored triggerState (fresh defaults
     when it has none). Direct state.json edit, like 094's set_clock."""
     stj = load_state_file()
-    for t in stj.get('bitcoin', {}).get('txs', []):
-        if t.get('id') == tx_id:
-            ts = t.get('triggerState') if isinstance(t.get('triggerState'), dict) else {}
+    for t0 in stj.get('bitcoin', {}).get('txs', []):
+        if t0.get('id') == tx_id:
+            t = holder_of(stj, tx_id)
+            ts = t.get('triggerState')
+            ts = ts[0] if isinstance(ts, list) and ts and isinstance(ts[0], dict) else (ts if isinstance(ts, dict) else {})
             fresh = {'lastEvalAt': iso_now(), 'status': 'watching', 'reason': 'seeded',
                      'lastPrice': None, 'lastPriceAt': None,
                      'lastOutspend': None, 'lastError': None}
@@ -185,6 +187,20 @@ def patch_trigger_state(tx_id, **fields):
             t['triggerState'] = fresh
             break
     save_state_file(stj)
+
+
+def holder_of(stj, tx_id):
+    """The set a transaction is in, in a state file (its trigger, slices, arm
+    and check-in freeze are the set's); a transaction in no set (an old
+    file) holds them itself.
+    """
+    for st in stj.get('bitcoin', {}).get('sets', []) or []:
+        if tx_id in (st.get('txIds') or []):
+            return st
+    for t in stj.get('bitcoin', {}).get('txs', []):
+        if t.get('id') == tx_id:
+            return t
+    return None
 
 
 def set_tx_fate(tx_id, release=None, broadcasted='__keep__'):
@@ -218,16 +234,17 @@ def set_tx_freeze(tx_id, offset_ms='__keep__', inactive_since='__keep__'):
     stj = load_state_file()
     for t in stj.get('bitcoin', {}).get('txs', []):
         if t.get('id') == tx_id:
+            h = holder_of(stj, tx_id)
             if offset_ms != '__keep__':
-                t['checkinOffsetMs'] = offset_ms
+                h['checkinOffsetMs'] = offset_ms
             if inactive_since != '__keep__':
-                t['checkinInactiveSince'] = inactive_since
+                h['checkinInactiveSince'] = inactive_since
             break
     save_state_file(stj)
 
 
 def tx_freeze(tx_id):
-    t = state_tx(tx_id)
+    t = holder_of(req('GET', '/api/state')[1], tx_id)
     return ((t or {}).get('checkinOffsetMs'), (t or {}).get('checkinInactiveSince'))
 
 
@@ -238,8 +255,16 @@ def delete_all_txs(base=BASE):
 
 
 def release_results(base=BASE):
+    # A set's result is also found under each of its transactions, unless
+    # a transaction has a result of its own (a broadcast attempt).
     s, r = req('POST', '/api/release/check', {}, base=base)
-    return s, r, {x.get('id'): x for x in r.get('results', [])}
+    out = {}
+    for x in r.get('results', []):
+        for tid in x.get('txIds') or []:
+            out.setdefault(tid, x)
+    for x in r.get('results', []):
+        out[x.get('id')] = x
+    return s, r, out
 
 
 def port_closed(port):
@@ -385,15 +410,15 @@ def main():
 
         # --- 3. migration ----------------------------------------------
         stj = load_state_file()
-        legacy = [t for t in stj['bitcoin']['txs'] if t['id'] == txn][0]
-        del legacy['trigger']
+        legacy = holder_of(stj, txn)
+        legacy.pop('trigger', None)
         save_state_file(stj)
         s, st = req('GET', '/api/state')
         tn = [t for t in st.get('bitcoin', {}).get('txs', []) if t.get('id') == txn][0]
         check('3 migration: a tx with NO trigger field reads as check-in at threshold 35',
               tn.get('trigger') == {'type': 'checkin', 'params': {'thresholdDays': 35}}, tn.get('trigger'))
         stj = load_state_file()
-        legacy = [t for t in stj['bitcoin']['txs'] if t['id'] == txn][0]
+        legacy = holder_of(stj, txn)
         legacy['trigger'] = {'type': 'bogus', 'params': {}}
         save_state_file(stj)
         s, st = req('GET', '/api/state')
@@ -1592,7 +1617,7 @@ def main():
         s, r = req('POST', '/api/checkin', {'method': 'app'})
         check('16 check-in lands', s == 200 and r.get('ok') is True, r)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16 /api/status serves one bar per armed check-in tx (2)',
               len(bars) == 2 and set(bars) == {txb16a, txb16b}, st.get('checkinTxs'))
         check('16 the 35d bar reads 0 of 35 days elapsed after the check-in',
@@ -1609,7 +1634,7 @@ def main():
         # 3 days on: each bar counts its own window.
         set_clock(3)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16 clock 3 days back: the 35d bar reads 3 of 35',
               bars.get(txb16a, {}).get('daysSince') == 3 and bars.get(txb16a, {}).get('windowDays') == 35, bars.get(txb16a))
         check('16 clock 3 days back: the 10d bar reads 3 of 10',
@@ -1621,7 +1646,7 @@ def main():
         s, r = req('PUT', '/api/bitcoin/txs/' + txb16b, {'enabled': False})
         check('16 disarming the 10d tx', s == 200 and r.get('tx', {}).get('enabled') is False, r)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16 a disarmed check-in tx keeps a frozen bar (both bars listed, the 10d one enabled=false at 3 of 10)',
               len(bars) == 2 and bars.get(txb16b, {}).get('enabled') is False
               and bars.get(txb16b, {}).get('daysSince') == 3 and bars.get(txb16b, {}).get('windowDays') == 10
@@ -1640,7 +1665,7 @@ def main():
         stj['checkin']['lastOnlineAt'] = iso_ago(days=40)
         save_state_file(stj)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16 grace: the 35d bar reads 40 of 35, state grace (past due, held by the grace)',
               bars.get(txb16a, {}).get('daysSince') == 40 and bars.get(txb16a, {}).get('windowDays') == 35
               and bars.get(txb16a, {}).get('state') == 'grace', bars.get(txb16a))
@@ -1655,7 +1680,7 @@ def main():
         s, r = req('POST', '/api/checkin', {'method': 'app'})
         check('16 check-in lands during the grace', s == 200 and r.get('ok') is True, r)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16 checking in resets both bars to 0 days elapsed (35d + 10d windows back, on-track)',
               bars.get(txb16a, {}).get('daysSince') == 0 and bars.get(txb16a, {}).get('windowDays') == 35
               and bars.get(txb16a, {}).get('state') == 'on-track'
@@ -1713,7 +1738,7 @@ def main():
                                      'lastAttemptAt': now16, 'error': 'inputs spent: staged'},
                     broadcasted=None)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16b a stale check-in tx gets no bar (only the 10d bar remains)',
               list(bars) == [txb16b], st.get('checkinTxs'))
         check('16b with only the 10d tx active the top-level due is its due (window 10)',
@@ -1725,7 +1750,7 @@ def main():
                     broadcasted={'txid': txid16a, 'broadcastedAt': now16, 'method': 'mempool.space',
                                  'confirmations': 5, 'blockHeight': 899995, 'found': True, 'checkedAt': now16})
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16b a broadcasted (confirmed) check-in tx gets no bar',
               list(bars) == [txb16b], st.get('checkinTxs'))
         set_tx_fate(txb16a,
@@ -1734,7 +1759,7 @@ def main():
                     broadcasted={'txid': txid16a, 'broadcastedAt': now16, 'method': 'mempool.space',
                                  'confirmations': 0, 'blockHeight': None, 'found': True, 'checkedAt': now16})
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16b a pending (broadcast, 0 confirmations) check-in tx gets no bar',
               list(bars) == [txb16b], st.get('checkinTxs'))
         set_tx_fate(txb16a,
@@ -1742,7 +1767,7 @@ def main():
                              'txid': txid16a, 'method': 'slipstream', 'lastAttemptAt': now16},
                     broadcasted=None)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16b a slipstream-pending check-in tx gets no bar',
               list(bars) == [txb16b], st.get('checkinTxs'))
         set_tx_fate(txb16a,
@@ -1751,7 +1776,7 @@ def main():
                              'lastAttemptAt': now16, 'error': 'simulated failure'},
                     broadcasted=None)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16b a failed check-in tx KEEPS its bar (still owed a broadcast)',
               set(bars) == {txb16a, txb16b}, st.get('checkinTxs'))
         set_tx_fate(txb16a,
@@ -1760,7 +1785,7 @@ def main():
                              'lastAttemptAt': now16, 'error': 'inputs spent by an unconfirmed transaction'},
                     broadcasted=None)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16b a conflict check-in tx KEEPS its bar (active with a warning)',
               set(bars) == {txb16a, txb16b}, st.get('checkinTxs'))
         # Both archived: no bars, and the top-level due / window
@@ -1784,7 +1809,7 @@ def main():
         set_tx_fate(txb16a, release=None, broadcasted=None)
         set_tx_fate(txb16b, release=None, broadcasted=None)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('16b clearing the fates restores both bars',
               set(bars) == {txb16a, txb16b}, st.get('checkinTxs'))
 
@@ -2385,14 +2410,14 @@ def main():
         txv21a = r['tx']['id'] if s == 201 else None
         check('21a setup: the 25d check-in tx added', s == 201, r)
         check('21a setup: the new tx carries the freeze fields (0 / null)',
-              r.get('tx', {}).get('checkinOffsetMs') == 0 and r.get('tx', {}).get('checkinInactiveSince') is None, r.get('tx'))
+              r.get('set', {}).get('checkinOffsetMs') == 0 and r.get('set', {}).get('checkinInactiveSince') is None, r.get('set'))
         s, r = req('POST', '/api/checkin', {'method': 'app'})
         check('21a check-in lands', s == 200 and r.get('ok') is True, r)
         check('21a the check-in response carries no autoResumed (pause auto-resume is gone)',
               'autoResumed' not in r, r)
         set_clock(13)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21a at 13 days back the bar reads 13 of 25',
               bars.get(txv21a, {}).get('daysSince') == 13 and bars.get(txv21a, {}).get('windowDays') == 25, bars.get(txv21a))
         fut = (datetime.now() + timedelta(days=30)).strftime('%Y-%m-%d')
@@ -2406,7 +2431,7 @@ def main():
         set_clock_margin(27)
         set_tx_freeze(txv21a, inactive_since=iso_ago(days=14))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21a vacation +14d simulated: the bar is STILL 13 of 25 (frozen)',
               bars.get(txv21a, {}).get('daysSince') == 13 and bars.get(txv21a, {}).get('windowDays') == 25, bars.get(txv21a))
         check('21a vacation +14d simulated: the top-level daysSince is the frozen 13 too',
@@ -2417,12 +2442,12 @@ def main():
         check('21a turning vacation off banks the 14-day offset (and closes the period)',
               inact is None and isinstance(off_ms, (int, float)) and abs(off_ms - 14 * 86400000) < 60000, (off_ms, inact))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21a right after vacation off the bar still reads 13 of 25 (resumes from the frozen count)',
               bars.get(txv21a, {}).get('daysSince') == 13, bars.get(txv21a))
         set_clock_margin(28)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21a one more day later the bar advances from the frozen count: 14 of 25',
               bars.get(txv21a, {}).get('daysSince') == 14 and bars.get(txv21a, {}).get('windowDays') == 25, bars.get(txv21a))
         # (b) Vacation is check-in-only: price and UTXO txs fire, a past-
@@ -2479,7 +2504,7 @@ def main():
         set_clock_margin(27)
         set_tx_freeze(txv21c, inactive_since=iso_ago(days=14))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21c disarmed +14d simulated: the bar shows the frozen 13 of 25 (enabled=false)',
               bars.get(txv21c, {}).get('daysSince') == 13 and bars.get(txv21c, {}).get('windowDays') == 25
               and bars.get(txv21c, {}).get('enabled') is False, bars.get(txv21c))
@@ -2494,7 +2519,7 @@ def main():
               inact is None and isinstance(off_ms, (int, float)) and abs(off_ms - 14 * 86400000) < 60000, (off_ms, inact))
         set_clock_margin(28)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21c one more day later the bar advances from the frozen count: 14 of 25',
               bars.get(txv21c, {}).get('daysSince') == 14, bars.get(txv21c))
         delete_all_txs()
@@ -2523,7 +2548,7 @@ def main():
         for txid in (txv21d_ck25, txv21d_ck35):
             set_tx_freeze(txid, inactive_since=iso_ago(days=7))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21d globally disarmed +7d simulated: both bars frozen at 13 (25d and 35d)',
               bars.get(txv21d_ck25, {}).get('daysSince') == 13
               and bars.get(txv21d_ck35, {}).get('daysSince') == 13, st.get('checkinTxs'))
@@ -2533,7 +2558,7 @@ def main():
         check('21d checking in does NOT re-arm anything (all three txs still disarmed)',
               all((t.get('enabled') is False) for t in st.get('bitcoin', {}).get('txs', [])), st.get('bitcoin', {}).get('txs'))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21d the check-in resets the frozen bars to 0 of their windows',
               bars.get(txv21d_ck25, {}).get('daysSince') == 0 and bars.get(txv21d_ck35, {}).get('daysSince') == 0, st.get('checkinTxs'))
         s, r = req('POST', '/api/bitcoin/txs/arm-all', {'enabled': True})
@@ -2542,7 +2567,7 @@ def main():
               and all((t.get('enabled') is True) for t in r.get('txs', [])), r)
         set_clock_margin(1)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21d one day after re-arming the bars read 1 of their windows (resumed from 0)',
               bars.get(txv21d_ck25, {}).get('daysSince') == 1 and bars.get(txv21d_ck35, {}).get('daysSince') == 1, st.get('checkinTxs'))
         s, r = req('POST', '/api/bitcoin/txs/arm-all', {})
@@ -2616,14 +2641,14 @@ def main():
               st.get('settings', {}).get('vacationMode') is True and st.get('settings', {}).get('vacationUntil') is None,
               st.get('settings'))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21f the indefinite vacation keeps the bar frozen at 13 of 25',
               bars.get(txv21f, {}).get('daysSince') == 13, bars.get(txv21f))
         s, r = req('PUT', '/api/settings', {'vacationMode': False})
         check('21f indefinite vacation off', s == 200 and r.get('vacationMode') is False, r)
         set_clock_margin(28)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21f after turning it off the bar advances from the frozen count: 14 of 25',
               bars.get(txv21f, {}).get('daysSince') == 14, bars.get(txv21f))
         # Dated: vacationUntil 2 days ago (safely past end-of-day
@@ -2643,12 +2668,12 @@ def main():
               st.get('settings', {}).get('vacationMode') is False and st.get('settings', {}).get('vacationUntil') is None,
               st.get('settings'))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21f the expired vacation resumes from the frozen count: still 13 of 25',
               bars.get(txv21f, {}).get('daysSince') == 13, bars.get(txv21f))
         set_clock_margin(28)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21f one more day later the bar advances from the frozen count: 14 of 25',
               bars.get(txv21f, {}).get('daysSince') == 14, bars.get(txv21f))
         # A vacation ending TODAY does not expire yet (the owner
@@ -2682,7 +2707,7 @@ def main():
         set_clock_margin(18)
         set_tx_freeze(txv21g, inactive_since=iso_ago(days=5))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21g 5 days disarmed: still 13 of 25',
               bars.get(txv21g, {}).get('daysSince') == 13, bars.get(txv21g))
         off_before, inact_before = tx_freeze(txv21g)
@@ -2695,7 +2720,7 @@ def main():
         set_clock_margin(27)
         set_tx_freeze(txv21g, inactive_since=iso_ago(days=14))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21g 9 more days, disarmed + on vacation: still 13 of 25 (counted once)',
               bars.get(txv21g, {}).get('daysSince') == 13, bars.get(txv21g))
         s, r = req('PUT', '/api/settings', {'vacationMode': False})
@@ -2704,7 +2729,7 @@ def main():
         check('21g vacation off does NOT bank yet — the tx is still disarmed, so it stays inactive (offset 0, period open)',
               off_ms == 0 and inact is not None, (off_ms, inact))
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21g still disarmed after vacation off: the bar stays frozen at 13 of 25',
               bars.get(txv21g, {}).get('daysSince') == 13, bars.get(txv21g))
         s, r = req('PUT', '/api/bitcoin/txs/' + txv21g, {'enabled': True})
@@ -2714,7 +2739,7 @@ def main():
               inact is None and isinstance(off_ms, (int, float)) and abs(off_ms - 14 * 86400000) < 60000, (off_ms, inact))
         set_clock_margin(28)
         s, st = req('GET', '/api/status')
-        bars = {c.get('id'): c for c in st.get('checkinTxs', [])}
+        bars = {k: c for c in st.get('checkinTxs', []) for k in (c.get('txIds') or [c.get('id')])}
         check('21g one more day later the bar advances from the frozen count: 14 of 25',
               bars.get(txv21g, {}).get('daysSince') == 14, bars.get(txv21g))
         delete_all_txs()
@@ -2737,8 +2762,8 @@ def main():
         s, r = req('PUT', '/api/bitcoin/txs/' + txv21h, {'enabled': False})
         check('21h disarming the tx (so it carries an open inactive period)', s == 200, r)
         s, bak = req('POST', '/api/backup', {})
-        bak_tx = [t for t in bak.get('state', {}).get('bitcoin', {}).get('txs', []) if t.get('id') == txv21h]
-        check('21h the backup carries the freeze fields on the tx',
+        bak_tx = [holder_of(bak.get('state', {}), txv21h)]
+        check('21h the backup carries the freeze fields on the set',
               s == 200 and len(bak_tx) == 1 and bak_tx[0].get('checkinOffsetMs') == 0
               and bak_tx[0].get('checkinInactiveSince') is not None, bak_tx)
         check('21h the backup carries no paused setting',
@@ -2750,12 +2775,12 @@ def main():
         s, st = req('GET', '/api/state')
         check('21h the restored settings carry no paused key',
               'paused' not in st.get('settings', {}), st.get('settings'))
-        rt = [t for t in st.get('bitcoin', {}).get('txs', []) if t.get('id') == txv21h]
+        rt = [holder_of(st, txv21h)]
         check('21h the restored tx keeps the freeze fields (offset reset to the new clock, still inactive)',
               len(rt) == 1 and rt[0].get('checkinOffsetMs') == 0 and rt[0].get('checkinInactiveSince') is not None
               and rt[0].get('enabled') is False, rt)
         bak_old = copy.deepcopy(bak)
-        for t in bak_old['state']['bitcoin']['txs']:
+        for t in bak_old['state']['bitcoin']['sets']:
             t.pop('checkinOffsetMs', None)
             t.pop('checkinInactiveSince', None)
             # Arm the tx in this copy: a disarmed tx is re-marked inactive
@@ -2766,7 +2791,7 @@ def main():
         s, r = req('POST', '/api/restore', bak_old)
         check('21h a pre-redesign backup (no freeze fields, paused set) restores (200)', s == 200, r)
         s, st = req('GET', '/api/state')
-        rt = [t for t in st.get('bitcoin', {}).get('txs', []) if t.get('id') == txv21h]
+        rt = [holder_of(st, txv21h)]
         check('21h the pre-redesign backup gets the freeze defaults (0 / null) and no paused key',
               len(rt) == 1 and rt[0].get('checkinOffsetMs') == 0 and rt[0].get('checkinInactiveSince') is None
               and rt[0].get('enabled') is True and 'paused' not in st.get('settings', {}), (rt, st.get('settings')))

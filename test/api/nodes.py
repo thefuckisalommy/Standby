@@ -357,12 +357,12 @@ def run():
                               'confirmations': 7, 'blockHeight': 899993, 'found': True, 'checkedAt': FROZEN}
     arch_tx['release'] = {'status': 'broadcast', 'kind': 'release', 'trigger': 'blockheight',
                           'txid': arch_tx.get('txid'), 'method': 'mempool.space', 'broadcastedAt': FROZEN}
-    arch_tx['triggerState'] = [dict(frozen_slice)]
+    holder_of(stj, arch23)['triggerState'] = [dict(frozen_slice)]
     stale_tx = by_id.get(stale23)
     stale_tx['release'] = {'status': 'stale', 'kind': 'release', 'trigger': 'blockheight',
                            'txid': stale_tx.get('txid'), 'method': 'mempool.space',
                            'error': 'inputs spent: staged'}
-    stale_tx['triggerState'] = [dict(frozen_slice)]
+    holder_of(stj, stale23)['triggerState'] = [dict(frozen_slice)]
     save_state_file(stj)
     check('23 archived: app restarted with the seeded terminal txs', restart())
     cp0, cs0 = tip_counts()
@@ -398,7 +398,7 @@ def run():
                               'confirmations': 0, 'blockHeight': None, 'found': True, 'checkedAt': FROZEN}
     pend_tx['release'] = {'status': 'broadcast', 'kind': 'release', 'trigger': 'blockheight',
                           'txid': pend_tx.get('txid'), 'method': 'mempool.space', 'broadcastedAt': FROZEN}
-    pend_tx['triggerState'] = [dict(frozen_slice)]
+    holder_of(stj, pend23)['triggerState'] = [dict(frozen_slice)]
     save_state_file(stj)
     s, r = req('GET', '/api/bitcoin/confirmations')
     check('23 pending: the confirmations endpoint runs', s == 200, (s, r))

@@ -15,8 +15,9 @@ module.exports = async function broadcastRoutes(ctx) {
   const { req, res, pathname, now } = ctx;
   let state = ctx.state;
 
-  // POST /api/bitcoin/txs/arm-all { enabled }: toggle Active entries only.
-  // Re-sync freezes; arming in the danger zone resets check-in.
+  // POST /api/bitcoin/txs/arm-all { enabled }: arm or disarm every Active
+  // set (count is how many). Re-sync freezes; arming in the danger zone
+  // resets check-in.
   if (req.method === 'POST' && pathname === '/api/bitcoin/txs/arm-all') {
     const body = await readBody(req).catch(() => ({}));
     if (typeof body.enabled !== 'boolean') return sendError(res, 400, 'enabled must be true or false');
@@ -41,32 +42,10 @@ module.exports = async function broadcastRoutes(ctx) {
         return !members.length || (!members.some((t) => category(t) === 'pending')
           && !members.every((t) => category(t) === 'archived'));
       });
-      const inactiveMemberIds = new Set(sets.filter((s) => !activeSets.includes(s)).flatMap((s) => s.txIds || []));
-      const newlyArmed = [];
-      for (const t of txs) {
-        if (category(t) !== 'active' || inactiveMemberIds.has(t.id)) continue;
-        count++;
-        const wasEnabled = t.enabled;
-        t.enabled = body.enabled;
-        // An arm/disarm flip logs on the tx it flipped —
-        // a no-op toggle (already in that state) logs nothing.
-        if (wasEnabled !== body.enabled) pushHistory(t, body.enabled ? 'armed' : 'disarmed', '');
-        syncCheckinFreeze(t, f, now);
-        if (body.enabled === true && wasEnabled === false) newlyArmed.push(t);
-      }
-      for (const t of newlyArmed) {
-        const checkinThresholds = store.triggerOf(t).rules.filter((r) => r.type === 'checkin').map((r) => r.params.thresholdDays);
-        if (checkinThresholds.length === 0) continue;
-        if (t.broadcasted || (t.release && t.release.status === 'stale')) continue;
-        if (inDangerZone(f, now, Math.min(...checkinThresholds), checkinLiveOffsetMs(t, now))) {
-          resetCheckin(f, now, 'arm-all-reset');
-          checkinReset = true;
-          break;
-        }
-      }
-      // A set's arm is its members' only arm; only Active sets can change.
+      // A set's arm is its transactions' arm; only Active sets can change.
       const newlyArmedSets = [];
       for (const s of activeSets) {
+        count++;
         const wasEnabled = s.enabled;
         s.enabled = body.enabled;
         if (wasEnabled !== body.enabled) pushHistory(s, body.enabled ? 'armed' : 'disarmed', '');
@@ -86,7 +65,7 @@ module.exports = async function broadcastRoutes(ctx) {
       }
     });
     const freshTxs = fresh.bitcoin.txs || [];
-    return sendJson(res, 200, { ok: true, enabled: body.enabled, count, checkinReset, txs: serveTxs(freshTxs), sets: serveSets(fresh.bitcoin.sets || []) });
+    return sendJson(res, 200, { ok: true, enabled: body.enabled, count, checkinReset, txs: serveTxs(freshTxs, fresh), sets: serveSets(fresh.bitcoin.sets || []) });
   }
 
   // POST /api/bitcoin/txs/:id/broadcast: manual broadcast now, through the
@@ -97,12 +76,12 @@ module.exports = async function broadcastRoutes(ctx) {
     const tx = (state.bitcoin.txs || []).find((t) => t.id === txBroadcastMatch[1]);
     if (!tx) return sendError(res, 404, 'no such transaction');
     if (tx.broadcasted) {
-      return sendJson(res, 200, { ok: true, id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'already broadcast', tx: serveTx(tx) });
+      return sendJson(res, 200, { ok: true, id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: 'already broadcast', tx: serveTx(tx, state) });
     }
     const r = await broadcastOne(state, tx, bitcoin.endpointsFor(state.settings), now, 'broadcast');
     state = store.loadState(DATA_DIR);
     const fresh = (state.bitcoin.txs || []).find((t) => t.id === tx.id);
-    return sendJson(res, 200, { ok: true, ...r, tx: serveTx(fresh) });
+    return sendJson(res, 200, { ok: true, ...r, tx: serveTx(fresh, state) });
   }
 
   // POST /api/bitcoin/txs/:id/broadcast-public: the manual escape hatch
@@ -120,7 +99,7 @@ module.exports = async function broadcastRoutes(ctx) {
     const r = await broadcastOne(state, tx, bitcoin.endpointsFor(state.settings), now, 'broadcast', { forcePublic: true });
     state = store.loadState(DATA_DIR);
     const fresh = (state.bitcoin.txs || []).find((t) => t.id === tx.id);
-    return sendJson(res, 200, { ok: true, ...r, tx: serveTx(fresh) });
+    return sendJson(res, 200, { ok: true, ...r, tx: serveTx(fresh, state) });
   }
 
   // POST /api/broadcast/all: manual broadcast of every tx not archived
@@ -150,7 +129,7 @@ module.exports = async function broadcastRoutes(ctx) {
       targets = txs.filter((t) => !t.broadcasted && !(t.release && t.release.status === 'stale')
         && !(t.release && t.release.status === 'submitted-slipstream'));
     }
-    if (armedOnly) targets = targets.filter((t) => t.enabled);
+    if (armedOnly) targets = targets.filter((t) => { const set = store.setOfTxId(state, t.id); return !!(set && set.enabled); });
     if (!targets.length) return sendError(res, 400, armedOnly ? 'nothing to broadcast — no armed transactions to broadcast' : 'nothing to broadcast — every transaction is already archived or pending');
     const endpoints = bitcoin.endpointsFor(state.settings);
     const results = [];

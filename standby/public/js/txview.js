@@ -1,7 +1,8 @@
 'use strict';
 // Transactions as a list and a detail. The list: search, Dry-run all and
-// Add; the Active / Pending / Archived switch; one card per transaction or
-// set with its arm switch, one line per trigger (AND / OR, Met or Not met)
+// Add; the Active / Pending / Archived switch; one card per set (a set of
+// one reads as its transaction) with its arm switch, one line per trigger
+// (AND / OR, Met or Not met)
 // and one line per transaction (where it pays, any problem, its fee risk,
 // the amount). The detail: the selected one in full, built here from the
 // state, its buttons calling the same actions (and confirms) as ever.
@@ -9,24 +10,18 @@
 // screen, with a link back.
 
 var txvSection = 'active';
-var txvSelected = null; // 'tx:<id>' or 'set:<id>'
+var txvSelected = null; // 'set:<id>'
 var txvQuery = '';
 var txvDetailOpen = false; // phone: the selected one's screen is showing
 
-// Standalone txs and sets, newest first, each with its section.
+// Every set (each transaction is in one), newest first, each with its
+// section.
 function txvItems() {
-  var memberIds = {};
-  (S.bitcoin.sets || []).forEach(function (s) {
-    (s.txIds || []).forEach(function (id) { memberIds[id] = true; });
-  });
   var out = [];
-  (S.bitcoin.txs || []).forEach(function (t) {
-    if (memberIds[t.id]) return;
-    out.push({ key: 'tx:' + t.id, kind: 'tx', holder: t, members: [t], st: txStatus(t) });
-  });
   (S.bitcoin.sets || []).forEach(function (s) {
     out.push({ key: 'set:' + s.id, kind: 'set', holder: s, members: setMembersOf(s), st: setStatus(s) });
   });
+  out = out.filter(function (it) { return it.members.length; });
   out.forEach(function (it) {
     it.section = it.st.settled ? 'archived' : (it.st.pending ? 'pending' : 'active');
     it.armed = it.section === 'active' && it.holder.enabled !== false;
@@ -38,8 +33,9 @@ function txvItems() {
   });
 }
 
+// A set of one is named as its transaction.
 function txvName(it) {
-  return it.kind === 'set' ? (it.holder.label || 'Untitled set') : txDisplayName(it.holder);
+  return it.members.length === 1 ? txDisplayName(it.members[0]) : (it.holder.label || 'Untitled set');
 }
 
 // Search: name, txids, notes and output addresses.
@@ -208,7 +204,7 @@ function txvSwitch(it) {
   cb.type = 'checkbox';
   cb.checked = it.holder.enabled !== false;
   cb.addEventListener('change', function () {
-    if (it.kind === 'set') toggleSet(it.holder.id, cb.checked); else toggleTx(it.holder.id, cb.checked);
+    toggleSet(it.holder.id, cb.checked);
   });
   tog.appendChild(cb);
   tog.appendChild(txvEl('span', 'slider'));
@@ -260,34 +256,25 @@ function txvRow(it, overlaps) {
 
 // --- The detail ---
 
-// The detail's buttons, each [label, class, disabled, title, action].
+// The detail's buttons, each [label, class, disabled, title, action]. A
+// lone transaction waiting on MARA can also go out publicly, by hand.
 function txvActions(it) {
   var h = it.holder;
   var st = it.st;
   var done = st.settled || st.pending;
-  if (it.kind === 'set') {
-    return [
-      ['Dry run', '', done, done ? 'Set already broadcast or submitted' : '', function () { dryRunSet(h.id); }],
-      ['Edit', '', false, '', function () { startEditSet(h); }],
-      ['Broadcast', 'danger', done, st.settled ? 'Stale — inputs spent' : (st.pending ? 'Already broadcast or submitted' : ''), function () { broadcastSetNow(h.id); }],
-      ['Delete', 'danger', false, '', function () { confirmDeleteSet(h, it.members, st.settled); }],
-    ];
-  }
-  var waitingMara = !!(h.release && h.release.status === 'submitted-slipstream');
-  var bcTitle = h.broadcasted ? 'Already broadcast'
-    : waitingMara ? 'Already submitted to Slipstream — waiting on MARA'
-      : st.settled ? 'Stale — inputs spent' : '';
+  var one = it.members.length === 1;
+  var waiting = it.members.filter(function (t) { return t.release && t.release.status === 'submitted-slipstream'; });
+  var bcTitle = st.settled ? (st.label === 'Stale' ? 'Stale — inputs spent' : 'Already broadcast')
+    : st.pending ? (waiting.length ? 'Already submitted to Slipstream — waiting on MARA' : 'Already broadcast or submitted') : '';
   var out = [
-    ['Dry run', '', done, done ? 'Transaction already broadcast or submitted' : '', function () { dryRunTx(h.id); }],
-    // Edit stays on pending and archived ones, for label and notes only
-    // (the server enforces this).
-    ['Edit', '', false, '', function () { startEdit(h); }],
-    ['Broadcast', 'danger', done || waitingMara, bcTitle, function () { broadcastNow(h.id); }],
+    ['Dry run', '', done, done ? (one ? 'Transaction already broadcast or submitted' : 'Set already broadcast or submitted') : '', function () { dryRunSet(h.id); }],
+    // Edit stays on pending and archived ones, for the label (and each
+    // transaction's notes); the server enforces this.
+    ['Edit', '', false, '', function () { startEditSet(h); }],
+    ['Broadcast', 'danger', done, bcTitle, function () { broadcastSetNow(h.id); }],
   ];
-  // A Slipstream-pending tx can be sent publicly, by hand, after a
-  // confirm naming the privacy cost.
-  if (waitingMara) out.push(['Broadcast publicly', 'danger', false, '', function () { broadcastPublic(h.id); }]);
-  out.push(['Delete', 'danger', false, '', function () { confirmDeleteTx(h, st); }]);
+  if (waiting.length === 1) out.push(['Broadcast publicly', 'danger', false, '', function () { broadcastPublic(waiting[0].id); }]);
+  out.push(['Delete', 'danger', false, '', function () { confirmDeleteSet(h, it.members); }]);
   return out;
 }
 
@@ -388,7 +375,7 @@ function renderTxPanel(it, overlaps) {
   var t1 = txvEl('div', 'txv-dt');
   t1.appendChild(txvEl('h2', '', txvName(it)));
   var arm = txvEl('span', 'txv-armwrap');
-  var pillText = it.kind === 'set' ? setPillText(it.holder, it.st) : txPillText(it.holder, it.st);
+  var pillText = setPillText(it.holder, it.st);
   var pillCls = it.st.cls;
   if (pillCls === 'ok' && it.members.some(function (t) { return overlaps[t.id] && overlaps[t.id].length; })) pillCls = 'warn';
   arm.appendChild(txvEl('span', 'pill ' + pillCls, pillText));
@@ -449,7 +436,7 @@ function renderTxPanel(it, overlaps) {
     dsec.appendChild(dl);
     panel.appendChild(dsec);
   }
-  var hist = it.kind === 'set' ? it.holder.history : it.holder.history;
+  var hist = it.holder.history;
   if (Array.isArray(hist) && hist.length) {
     var hsec = txvEl('div', 'txv-sec');
     var htog = txvEl('button', 'txv-more', (txvHistOpen[it.key] ? '⌄ ' : '› ') + 'History');

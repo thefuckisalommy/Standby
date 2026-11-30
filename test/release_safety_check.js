@@ -74,21 +74,21 @@ let receiver;
     { id: 'archived-set', enabled: true, txIds: ['confirmed'], trigger: manual },
   ];
   store.saveState(data, s);
-  await call(broadcastRoute, '/api/bitcoin/txs/arm-all', '{"enabled":false}', s);
+  // Every transaction is in a set (the lone ones get a set of their own on
+  // load); the arm is the set's.
+  const setOf = (f, id) => f.bitcoin.sets.find((x) => x.txIds.includes(id));
+  const others = ['pending', 'pending-sibling', 'confirmed', 'public-pending', 'stale'];
+  await call(broadcastRoute, '/api/bitcoin/txs/arm-all', '{"enabled":false}', store.loadState(data));
   let fresh = store.loadState(data);
-  assert.equal(fresh.bitcoin.txs[0].enabled, false);
-  assert.ok(fresh.bitcoin.txs.slice(1).every((t) => t.enabled));
-  assert.equal(fresh.bitcoin.sets[0].enabled, false);
-  assert.ok(fresh.bitcoin.sets.slice(1).every((t) => t.enabled));
+  assert.equal(setOf(fresh, 'active').enabled, false);
+  assert.ok(others.every((id) => setOf(fresh, id).enabled));
   // Reverse the saved flags to prove Arm all also leaves non-active entries alone.
-  fresh.bitcoin.txs.forEach((t) => { t.enabled = false; });
-  fresh.bitcoin.sets.forEach((t) => { t.enabled = false; });
+  fresh.bitcoin.sets.forEach((x) => { x.enabled = false; });
   store.saveState(data, fresh);
   await call(broadcastRoute, '/api/bitcoin/txs/arm-all', '{"enabled":true}', fresh);
   fresh = store.loadState(data);
-  assert.equal(fresh.bitcoin.txs[0].enabled, true);
-  assert.ok(fresh.bitcoin.txs.slice(1).every((t) => !t.enabled));
-  assert.ok(fresh.bitcoin.sets.slice(1).every((t) => !t.enabled));
+  assert.equal(setOf(fresh, 'active').enabled, true);
+  assert.ok(others.every((id) => !setOf(fresh, id).enabled));
   console.log('PASS global arm/disarm changes Active only, including whole pending sets');
 
   // Pending and archived sets are label-only on the server: trigger, arm
@@ -132,7 +132,6 @@ let receiver;
   assert.equal(fresh.bitcoin.sets.find((x) => x.id === 'pending-set').enabled, true);
   assert.equal(JSON.stringify(fresh.bitcoin.sets.find((x) => x.id === 'pending-set').trigger), JSON.stringify(manual));
   assert.equal(fresh.bitcoin.sets.find((x) => x.id === 'pending-set').txIds.length, 2);
-  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'pending').enabled, true);
   assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'pending').label, 'Tx renamed');
   console.log('PASS pending and archived sets are label-only on the server');
 
@@ -156,7 +155,7 @@ let receiver;
   assert.equal(staleSet.enabled, false);
   assert.equal(JSON.stringify(staleSet.txIds), '["live","extra"]');
   assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'live').broadcastVia, 'slipstream');
-  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'stale').broadcastVia, 'public');
+  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'stale'), undefined, 'a member dropped from the set is deleted');
   console.log('PASS a stale member does not lock its set');
 
   for (const missing of [false, true]) {

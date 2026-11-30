@@ -5,7 +5,6 @@
 // ---------- bitcoin ----------
 // Pre-signed transactions, each with its own arm toggle, label, notes
 // and release record. Dry runs never broadcast.
-var editingId = null; // id of the tx loaded into the add form, or null
 var dryRunResults = {}; // tx id -> { text, ok, verdict, spent, unknown, error }: the last dry-run result per transaction, shown in its detail. The *line* is page memory only — but a spent verdict is also recorded on the transaction server-side (a stale release record), a conflict verdict the same way (a conflict release record — a warning, not a verdict), and an own-txid verdict as a broadcast record, so the Stale / Conflict / Broadcasted status itself survives a refresh.
 // The note under the fallback select: what the duration means (Never:
 // MARA holds it until mined or dropped).
@@ -256,28 +255,18 @@ function txReleaseLine(tx) {
 function graceActive() {
   return !!(S && S.grace && S.grace.active);
 }
-// Held by the grace: armed, with a held rule type, and still active.
-function graceHoldsTx(tx) {
-  if (!graceActive() || !tx || !tx.enabled) return false;
-  if (!hasRuleType(tx, 'price') && !hasRuleType(tx, 'utxo') && !hasRuleType(tx, 'blockheight') && !hasRuleType(tx, 'setdate') && !hasRuleType(tx, 'feemarket') && !hasRuleType(tx, 'checkin')) return false;
-  var st = txStatus(tx);
-  return !st.settled && !st.pending;
-}
-// Whether THIS set is held by the grace: the same rule as
-// graceHoldsTx, at set level (see setStatus).
+// Whether THIS set is held by the grace: armed, with a held rule type, and
+// still active (see setStatus).
 function graceHoldsSet(set) {
   if (!graceActive() || !set || !set.enabled) return false;
   if (!hasRuleType(set, 'price') && !hasRuleType(set, 'utxo') && !hasRuleType(set, 'blockheight') && !hasRuleType(set, 'setdate') && !hasRuleType(set, 'feemarket') && !hasRuleType(set, 'checkin')) return false;
   var st = setStatus(set);
   return !st.settled && !st.pending;
 }
-// Txs held by the grace: armed active txs with a held rule type, plus
-// members of held sets, each counted once. Held, not evaluated.
+// Transactions held by the grace: those of held sets. Held, not
+// evaluated.
 function graceHeldTxCount() {
   var ids = {};
-  // Members are counted through their set (their own trigger is parked;
-  // judging it would count a member of a manual set as held).
-  (S.bitcoin.txs || []).forEach(function (t) { if (!setOfTxId(t.id) && graceHoldsTx(t)) ids[t.id] = true; });
   (S.bitcoin.sets || []).forEach(function (s) {
     if (!graceHoldsSet(s)) return;
     (s.txIds || []).forEach(function (id) { ids[id] = true; });
@@ -289,11 +278,6 @@ function graceHeldTxCount() {
 // count.
 function graceWouldFireTxCount() {
   var ids = {};
-  (S.bitcoin.txs || []).forEach(function (t) {
-    // Members are skipped here, like graceHeldTxCount above —
-    // their parked trigger must not count them either.
-    if (!setOfTxId(t.id) && graceHoldsTx(t) && t.triggerStatus && t.triggerStatus.wouldFire) ids[t.id] = true;
-  });
   (S.bitcoin.sets || []).forEach(function (s) {
     if (!graceHoldsSet(s) || !s.triggerStatus || !s.triggerStatus.wouldFire) return;
     (s.txIds || []).forEach(function (id) { ids[id] = true; });
@@ -464,12 +448,14 @@ function setMembersOf(set) {
     return txs.filter(function (t) { return t.id === id; })[0];
   }).filter(function (t) { return !!t; });
 }
-// A set's status from its members: Stale only when every member is
-// stale; all settled is Broadcasted; any pending is Broadcast; otherwise
-// like a tx.
+// A set's status. A set of one is its transaction's status (each served
+// transaction carries its set's arm). Several: Stale only when every
+// member is stale; all settled is Broadcasted; any pending is Broadcast;
+// otherwise like a transaction.
 function setStatus(set) {
   var members = setMembersOf(set);
   if (!members.length) return { label: 'Empty', cls: 'muted', settled: false, pending: false };
+  if (members.length === 1) return txStatus(members[0]);
   var sts = members.map(function (t) { return txStatus(t); });
   // Only all-stale makes the set Stale; one stale member just carries
   // its own pill.
@@ -480,8 +466,11 @@ function setStatus(set) {
   if (graceActive() && (hasRuleType(set, 'price') || hasRuleType(set, 'utxo') || hasRuleType(set, 'blockheight') || hasRuleType(set, 'setdate') || hasRuleType(set, 'feemarket') || hasRuleType(set, 'checkin'))) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
   return { label: 'Ready', cls: 'ok', settled: false, pending: false };
 }
-// The set card's pill text — the txPillText rule, at set level.
+// The set card's pill text — the txPillText rule, at set level (a set of
+// one reads as its transaction).
 function setPillText(set, st) {
+  var only = setMembersOf(set);
+  if (only.length === 1) return txPillText(only[0], st);
   if (st.settled || st.pending) return st.label;
   if (!set.enabled) return 'unarmed';
   if (st.label === 'Grace') return 'Grace';
@@ -547,45 +536,16 @@ function renderBitcoin() {
   renderTxIndex();
 }
 
-async function toggleTx(id, enabled) {
-  function doToggle() {
-    return (async function () {
-      try {
-        var r = await api('PUT', '/api/bitcoin/txs/' + encodeURIComponent(id), { enabled: enabled });
-        setMsg($('btc-msg'), enabled
-          ? 'Transaction armed.' + (r && r.checkinReset ? ' Your check-in was reset to today.' : '')
-          : 'Transaction unarmed.', true);
-        await load();
-      } catch (e) { setMsg($('btc-msg'), e.message, false); await load(); }
-    })();
-  }
-  // Arming a check-in rule inside its danger zone (its own threshold)
-  // could fire the release soon after, so confirm first. The server
-  // resets the check-in anyway; other rule types never warn.
-  var armTx = (S.bitcoin.txs || []).find(function (t) { return t.id === id; });
-  var armTh = (enabled && armTx) ? minCheckinThreshold(armTx) : null;
-  var dz = (armTh !== null) ? dangerZone(armTh, liveOffsetMs(armTx)) : null;
-  if (dz) {
-    showConfirm('Reset your check-in?',
-      dz.overdue
-        ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago. Arming this transaction will broadcast it on the next check. Arming will reset your check-in to today and restart the countdown.'
-        : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. Arming will reset your check-in to today and restart the countdown.',
-      doToggle, 'Arm and reset', function () { load(); });
-  } else {
-    doToggle();
-  }
-}
-
-// Arming a set: the set's toggle is its members' only arm. Same danger-
-// zone confirm as a tx, against the set's own rules and offset.
+// Arming a set (the arm of all its transactions). Arming a check-in rule
+// inside its danger zone (against the set's own rules and offset) could
+// fire the release soon after, so confirm first. The server resets the
+// check-in anyway; other rule types never warn.
 async function toggleSet(id, enabled) {
   function doToggle() {
     return (async function () {
       try {
         var r = await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(id), { enabled: enabled });
-        setMsg($('btc-msg'), enabled
-          ? 'Trigger set armed.' + (r && r.checkinReset ? ' Your check-in was reset to today.' : '')
-          : 'Trigger set unarmed.', true);
+        setMsg($('btc-msg'), (enabled ? 'Armed.' : 'Unarmed.') + (enabled && r && r.checkinReset ? ' Your check-in was reset to today.' : ''), true);
         await load();
       } catch (e) { setMsg($('btc-msg'), e.message, false); await load(); }
     })();
@@ -651,28 +611,6 @@ function noticeMovedToArchive(before, moved, why) {
     }).join('') + '</ul>');
 }
 
-async function dryRunTx(id) {
-  var before = inactiveIds();
-  try {
-    var r = await api('POST', '/api/broadcast/test', { id: id });
-    var one = (r.results || [])[0] || {};
-    dryRunResults[id] = { text: 'Dry-run: ' + (one.note || one.error || r.note || ''), ok: !!one.wouldBroadcast,
-      verdict: one.verdict || '',
-      spent: !!(one.spent && one.spent.length), unknown: !!(one.unknown && one.unknown.length), error: !!one.error };
-    await load();
-    if (one.spent && one.spent.length) {
-      noticeMovedToArchive(before, [{ id: id, label: one.label || '' }]);
-    } else if (one.verdict === 'broadcast') {
-      // Found already out and moved to Archived: broadcast wording, not
-      // spent.
-      noticeMovedToArchive(before, [{ id: id, label: one.label || '' }], 'broadcast');
-    }
-  } catch (e) {
-    dryRunResults[id] = { text: 'Dry-run failed: ' + e.message, ok: false, error: true };
-    await load();
-  }
-}
-
 // Dry-run a set: every member is checked and marked on its own; the
 // notice names each member that left Active.
 async function dryRunSet(id) {
@@ -699,167 +637,4 @@ async function dryRunSet(id) {
     });
     await load();
   }
-}
-
-// Locked once out the door (broadcast or waiting on MARA): only label
-// and notes can change.
-function isTxLocked(tx) {
-  var st = txStatus(tx);
-  return st.settled || st.pending;
-}
-
-// Edit happens in a popup (no scrolling to a form on a phone); editingId
-// alone says an edit is open.
-function startEdit(tx) {
-  editingId = tx.id;
-  editOriginalRemoved = false;
-  $('edit-label').value = tx.label || '';
-  $('edit-notes').value = tx.notes || '';
-  $('edit-hex').value = tx.hex || '';
-  // The route selector follows the transaction being edited, so
-  // saving keeps its route unless the owner changes it.
-  $('edit-route').value = tx.broadcastVia === 'slipstream' ? 'slipstream' : 'public';
-  // The fallback select follows the route: shown for active and pending
-  // Slipstream txs only. A pending tx keeps its hex and route locked;
-  // label, notes and fallback can change.
-  $('edit-fallback').value = (tx.publicFallbackDays === null || tx.publicFallbackDays === undefined) ? '' : String(tx.publicFallbackDays);
-  var stEdit = txStatus(tx);
-  $('edit-fallback-row').style.display = (!stEdit.settled && tx.broadcastVia === 'slipstream') ? '' : 'none';
-  // The fallback deadline warning shows only in the Edit popup of a
-  // pending tx (the deadline is already running).
-  $('edit-fallback-note').style.display = (stEdit.pending && tx.broadcastVia === 'slipstream') ? '' : 'none';
-  // The rule list follows the tx being edited; a locked tx's rules are
-  // disabled (they have fired).
-  resetRuleList('edit', triggerSetOf(tx));
-  // A locked tx (pending or archived) can change only label and notes;
-  // hex, route and import are disabled.
-  var locked = isTxLocked(tx);
-  editLockedTx = locked;
-  $('edit-hex').title = locked ? 'The transaction hex cannot be changed once it has been broadcast' : '';
-  $('edit-route').title = locked ? 'The broadcast route is locked once the transaction is out the door' : '';
-  // The trigger is locked with the hex and route (it has fired).
-  setRuleListLocked('edit', locked);
-  $('edit-locked-note').style.display = locked ? '' : 'none';
-  $('edit-form-title').textContent = !locked ? 'Edit trigger set'
-    : stEdit.settled ? 'Edit trigger set — label and notes only'
-    : 'Edit trigger set — label, notes and fallback only';
-  // A fresh Transactions section: earlier appended entries are gone;
-  // remove/add follow the lock.
-  var newList = $('edit-new-txs-list');
-  if (newList) newList.innerHTML = '';
-  syncEditOriginalEntry();
-  syncEditNewTxEntries();
-  $('edit-msg').textContent = '';
-  $('edit-modal').classList.add('open');
-  $('edit-label').focus();
-}
-
-function cancelEdit() {
-  editingId = null;
-  editOriginalRemoved = false;
-  editLockedTx = false;
-  $('edit-label').value = '';
-  $('edit-notes').value = '';
-  $('edit-hex').value = '';
-  $('edit-route').value = 'public';
-  $('edit-fallback').value = '';
-  $('edit-fallback-row').style.display = 'none';
-  $('edit-fallback-note').style.display = 'none';
-  // Reset the rule list to one default check-in rule.
-  resetRuleList('edit');
-  var newList = $('edit-new-txs-list');
-  if (newList) newList.innerHTML = '';
-  // Re-enable the fields a locked edit disabled.
-  $('edit-hex').title = '';
-  $('edit-route').title = '';
-  setRuleListLocked('edit', false);
-  $('edit-locked-note').style.display = 'none';
-  syncEditOriginalEntry();
-  $('edit-form-title').textContent = 'Edit trigger set';
-  $('edit-msg').textContent = '';
-  $('edit-modal').classList.remove('open');
-}
-
-// Edit state: whether the original was removed from the card (it stays
-// standalone) and whether it is locked.
-var editOriginalRemoved = false;
-var editLockedTx = false;
-
-// New entries in the edit popup, numbered after the original (from 1 if
-// it was removed).
-function buildEditNewTxEntry() {
-  return buildTxEntry({
-    entryCls: 'edit-new-tx-entry', notesCls: 'edit-new-tx-notes', hexCls: 'edit-new-tx-hex',
-    importCls: 'edit-new-tx-import', removeCls: 'edit-new-tx-remove',
-    msgId: 'edit-msg', onRemove: removeEditNewTxEntry, onHexInput: syncEditRemoveButtons
-  });
-}
-function editNewTxEntrySets() {
-  return txEntrySets($('edit-new-txs-list'), 'edit-new-tx-entry', 'edit-new-tx-notes', 'edit-new-tx-hex');
-}
-function syncEditNewTxEntries() {
-  var base = editOriginalRemoved ? 0 : 1;
-  editNewTxEntrySets().forEach(function (s, i) {
-    if (s.titleEl) s.titleEl.textContent = 'Transaction ' + (base + i + 1);
-  });
-  syncEditRemoveButtons();
-}
-// Members the save would keep: the original (unless removed) plus filled
-// new entries.
-function editRemainingMembers() {
-  return (editOriginalRemoved ? 0 : 1) + collectNewTxEntries(editNewTxEntrySets()).filled.length;
-}
-function removeEditNewTxEntry(entry) {
-  var f = txEntryFields(entry, 'edit-new-tx-notes', 'edit-new-tx-hex');
-  if (f.hex && f.hex.value.trim() && editRemainingMembers() <= 1) {
-    setMsg($('edit-msg'), 'This is the last transaction — use Delete to remove the whole card.', false);
-    return;
-  }
-  var list = $('edit-new-txs-list');
-  if (list) list.removeChild(entry);
-  syncEditNewTxEntries();
-}
-// Remove buttons follow the click guards: the save must keep at least
-// one member.
-function syncEditRemoveButtons() {
-  var remaining = editRemainingMembers();
-  var origRm = $('btn-edit-remove-tx');
-  if (origRm) origRm.disabled = editLockedTx || (!editOriginalRemoved && remaining <= 1);
-  editNewTxEntrySets().forEach(function (s) {
-    var isFilled = !!(s.fields.hex && s.fields.hex.value.trim());
-    if (s.removeBtn) s.removeBtn.disabled = isFilled && remaining <= 1;
-  });
-}
-// Removing the original dims it and turns its button into Undo; it only
-// applies on save.
-function syncEditOriginalEntry() {
-  var entry = $('edit-member-entry');
-  if (entry) {
-    if (editOriginalRemoved) entry.classList.add('tx-entry-removed');
-    else entry.classList.remove('tx-entry-removed');
-  }
-  $('edit-notes').disabled = editOriginalRemoved;
-  $('edit-hex').disabled = editLockedTx || editOriginalRemoved;
-  $('edit-route').disabled = editLockedTx;
-  $('btn-edit-import-file').disabled = editLockedTx || editOriginalRemoved;
-  var rm = $('btn-edit-remove-tx');
-  if (rm) {
-    rm.textContent = editOriginalRemoved ? '\u21a9 Undo' : '\u00d7 Remove';
-    rm.disabled = editLockedTx || (!editOriginalRemoved && editRemainingMembers() <= 1);
-  }
-  var addBtn = $('btn-edit-add-tx');
-  if (addBtn) addBtn.disabled = editLockedTx;
-}
-function toggleEditOriginalRemoved() {
-  if (editLockedTx) {
-    setMsg($('edit-msg'), 'This transaction has already been broadcast — it can only change its label and notes.', false);
-    return;
-  }
-  if (!editOriginalRemoved && editRemainingMembers() <= 1) {
-    setMsg($('edit-msg'), 'This is the last transaction — use Delete to remove the whole card.', false);
-    return;
-  }
-  editOriginalRemoved = !editOriginalRemoved;
-  syncEditOriginalEntry();
-  syncEditNewTxEntries();
 }

@@ -805,6 +805,7 @@ def run():
         stj2 = load_state_file()
         for t in stj2.get('bitcoin', {}).get('txs', []):
             if t.get('id') == wf_bh_no:
+                t = holder_of(stj2, wf_bh_no)
                 t['triggerState'] = {'lastEvalAt': iso_ago(), 'status': 'due', 'reason': 'block 900,000 reached — firing',
                                      'lastPrice': None, 'lastPriceAt': None, 'lastOutspend': None, 'lastError': None,
                                      'lastTipHeight': 900000}

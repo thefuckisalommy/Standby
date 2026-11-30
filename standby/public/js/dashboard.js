@@ -445,70 +445,15 @@ function triggerTypeClass(holder) {
 
 function checkinBarsData(status) {
   var bars = status.checkinTxs || [];
-  if (!bars.length) {
-    // An older server sends no checkinTxs: derive one bar per check-in
-    // rule from the txs' own trigger statuses (settled and pending txs
-    // get none).
-    bars = [];
-    // Members get no bar; their set gets one per check-in rule.
-    var memberIds = {};
-    (S.bitcoin.sets || []).forEach(function (s) { (s.txIds || []).forEach(function (id) { memberIds[id] = true; }); });
-    (S.bitcoin.txs || []).forEach(function (t) {
-      if (memberIds[t.id]) return;
-      if (txStatus(t).settled || txStatus(t).pending) return;
-      var bset = triggerSetOf(t);
-      var bstates = triggerStatesOf(t);
-      bset.rules.forEach(function (rule, i) {
-        if (rule.type !== 'checkin') return;
-        var ts = bstates[i] || {};
-        var th = rule.params.thresholdDays;
-        // A past-due slice while a grace is active reads
-        // 'grace', not 'release-due' — the rule is held.
-        var bst = ts.status || 'not-started';
-        if (graceActive() && bst === 'release-due') bst = 'grace';
-        bars.push({
-          id: t.id, label: t.label || '', ruleIndex: i,
-          thresholdDays: th,
-          daysSince: (typeof ts.daysSince === 'number') ? ts.daysSince : 0,
-          windowDays: (typeof ts.windowDays === 'number' && ts.windowDays > 0) ? ts.windowDays : th,
-          nextDue: ts.nextDue || null, state: bst,
-          enabled: !!t.enabled,
-        });
-      });
-    });
-    (S.bitcoin.sets || []).forEach(function (s) {
-      if (setStatus(s).settled || setStatus(s).pending) return;
-      var sset = triggerSetOf(s);
-      var sstates = triggerStatesOf(s);
-      sset.rules.forEach(function (rule, i) {
-        if (rule.type !== 'checkin') return;
-        var sts = sstates[i] || {};
-        var sth = rule.params.thresholdDays;
-        var sst = sts.status || 'not-started';
-        if (graceActive() && sst === 'release-due') sst = 'grace';
-        bars.push({
-          id: s.id, label: s.label || '', ruleIndex: i,
-          thresholdDays: sth,
-          daysSince: (typeof sts.daysSince === 'number') ? sts.daysSince : 0,
-          windowDays: (typeof sts.windowDays === 'number' && sts.windowDays > 0) ? sts.windowDays : sth,
-          nextDue: sts.nextDue || null, state: sst,
-          enabled: !!s.enabled,
-        });
-      });
-    });
-  }
   return bars;
 }
 
-var readinessEls = {}; // entry key -> { item, row, pill, feePill }: the readiness row, so the live tick can patch its pills in place. A standalone tx keys by its tx id; a set keys by 'set:' + its set id. A set's member lines key by their tx id.
+var readinessEls = {}; // entry key -> { item, row, pill, feePill }: the readiness row, so the live tick can patch its pills in place. A set of one keys by its transaction's id; a larger set by 'set:' + its id, with its member lines by their tx ids.
 // Exchange Status: one row per configured price source, with its last
 // price beside its own OK/Failed pill (no overall pill). Shared with the
 // live tick.
 function renderExchangeRows(status) {
-  // A set's price rule counts too — its members'
-  // own price rules are dormant while attached.
-  var hasPriceTx = (S.bitcoin.txs || []).some(function (t) { return hasRuleType(t, 'price') && !setOfTxId(t.id); })
-    || (S.bitcoin.sets || []).some(function (s) { return hasRuleType(s, 'price'); });
+  var hasPriceTx = (S.bitcoin.sets || []).some(function (s) { return hasRuleType(s, 'price'); });
   var exItem = $('readiness-exchange-item');
   if (exItem) exItem.style.display = hasPriceTx ? '' : 'none';
   if (hasPriceTx) {
@@ -576,26 +521,29 @@ function shortTxid16(txid) {
 function txDisplayName(tx) {
   if (!tx) return 'Untitled transaction';
   var set = setOfTxId(tx.id);
-  if (set) {
+  if (set && (set.txIds || []).length > 1) {
     var idx = (set.txIds || []).indexOf(tx.id);
     return '"' + (set.label || 'Untitled set') + '" - Tx ' + (idx + 1);
   }
-  return tx.label || shortTxid16(tx.txid) || 'Untitled transaction';
+  return (set && set.label) || tx.label || shortTxid16(tx.txid) || 'Untitled transaction';
 }
 function txRefName(tx) {
   if (!tx) return 'Untitled transaction';
   var set = setOfTxId(tx.id);
-  if (set) {
+  if (set && (set.txIds || []).length > 1) {
     var idx = (set.txIds || []).indexOf(tx.id);
     return '"' + (set.label || 'Untitled set') + '" - Tx ' + (idx + 1);
   }
-  return '"' + (tx.label || shortTxid16(tx.txid) || 'Untitled transaction') + '"';
+  return '"' + ((set && set.label) || tx.label || shortTxid16(tx.txid) || 'Untitled transaction') + '"';
 }
 // A bar names a standalone tx (via txDisplayName) or a set; members
 // never get their own.
+// A bar is a set's: a set of one is named as its transaction.
 function barLabel(b) {
-  var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === b.id; });
-  return tx ? txDisplayName(tx) : (b.label || '');
+  var set = (S.bitcoin.sets || []).find(function (x) { return x.id === b.id; });
+  var members = set ? setMembersOf(set) : [];
+  if (members.length === 1) return txDisplayName(members[0]);
+  return (set && set.label) || b.label || 'Untitled set';
 }
 
 // Readiness entries: one per trigger set, headed by the set's label,
@@ -605,9 +553,11 @@ function barLabel(b) {
 function readinessEntries() {
   var entries = [];
   var seenSets = {};
+  // A set of one reads as its transaction (it carries the set's arm and
+  // trigger); a set of several gets one row with its members under it.
   (S.bitcoin.txs || []).forEach(function (t) {
     var set = setOfTxId(t.id);
-    if (set) {
+    if (set && (set.txIds || []).length > 1) {
       if (seenSets[set.id]) return;
       seenSets[set.id] = true;
       var live = setMembersOf(set).some(function (m) { var ms = txStatus(m); return !ms.settled && !ms.pending; });
@@ -633,8 +583,7 @@ function renderDashboard(status) {
   // (armed or disarmed: a disarmed one keeps a frozen bar). A check-in
   // rule never fires before the first check-in, so its clock is started
   // from the card once such a tx exists.
-  var anyCheckinActive = (S.bitcoin.txs || []).some(function (t) { return hasRuleType(t, 'checkin') && !txStatus(t).settled && !txStatus(t).pending && !setOfTxId(t.id); })
-    || (S.bitcoin.sets || []).some(function (s) { return hasRuleType(s, 'checkin') && !setStatus(s).settled && !setStatus(s).pending; });
+  var anyCheckinActive = (S.bitcoin.sets || []).some(function (s) { return hasRuleType(s, 'checkin') && !setStatus(s).settled && !setStatus(s).pending; });
   var showCheckin = anyCheckinActive;
   $('checkin-card').style.display = showCheckin ? '' : 'none';
   renderStatusHead(status);

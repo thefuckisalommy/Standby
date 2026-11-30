@@ -223,18 +223,7 @@ function mergeExternalCheckin(state, now) {
   if (last && ext.at.getTime() <= last.getTime()) return false;
   state.checkin.lastCheckinAt = ext.raw;
   state.checkin.totalCheckins += 1;
-  // A check-in clears only the check-in rules' cycle records (price and
-  // UTXO records belong to their own triggers); stale records survive.
-  for (const t of (state.bitcoin.txs || [])) {
-    if (!store.hasTriggerType(t, 'checkin')) continue;
-    if (t.release && t.release.status === 'stale') continue;
-    t.release = null;
-    // The clock restarts here: frozen time is wiped, and a still-inactive
-    // tx is re-marked inactive from now (frozen at 0).
-    t.checkinOffsetMs = 0;
-    t.checkinInactiveSince = null;
-  }
-  for (const t of (state.bitcoin.txs || [])) syncCheckinFreeze(t, state, now);
+  startCheckinCycle(state, now, true);
   if (ext.keyId) {
     const k = (state.checkinKeys || []).find((x) => x.id === ext.keyId);
     if (k) k.lastUsedAt = ext.raw;
@@ -322,24 +311,31 @@ function resetCheckin(state, now, method) {
   state.checkin.lastCheckinAt = now.toISOString();
   state.checkin.totalCheckins += 1;
   state.checkin.lastOnlineAt = now.toISOString();
-  // The clock restarts now: frozen time is wiped (it would push the
-  // effective check-in into the future); a still-inactive tx is re-marked
-  // from now.
-  for (const t of (state.bitcoin.txs || [])) {
-    if (!store.hasTriggerType(t, 'checkin')) continue;
-    t.checkinOffsetMs = 0;
-    t.checkinInactiveSince = null;
-  }
-  for (const t of (state.bitcoin.txs || [])) syncCheckinFreeze(t, state, now);
-  // A set's check-in freeze resets the same way — the
-  // set's own offset is measured against the old clock too.
+  // The clock restarts now (records are kept: this is not a check-in by
+  // the owner).
+  startCheckinCycle(state, now, false);
+  store.appendCheckin(DATA_DIR, { ts: now.toISOString(), method });
+}
+
+// A new check-in cycle for every set with a check-in rule: frozen time is
+// wiped (it would push the effective check-in into the future) and a
+// still-inactive set is re-marked from now. With clearRecords (a real
+// check-in), its transactions' cycle records are cleared too; stale ones
+// stay (spent inputs are a fact), and price or UTXO sets keep theirs.
+function startCheckinCycle(state, now, clearRecords) {
   for (const s of (state.bitcoin.sets || [])) {
     if (!store.hasTriggerType(s, 'checkin')) continue;
+    if (clearRecords) {
+      for (const t of (state.bitcoin.txs || [])) {
+        if (!(s.txIds || []).includes(t.id)) continue;
+        if (t.release && t.release.status === 'stale') continue;
+        t.release = null;
+      }
+    }
     s.checkinOffsetMs = 0;
     s.checkinInactiveSince = null;
   }
   for (const s of (state.bitcoin.sets || [])) syncCheckinFreeze(s, state, now);
-  store.appendCheckin(DATA_DIR, { ts: now.toISOString(), method });
 }
 
 // The check-in freeze: inactive time (disarmed, including Global Disarm,
@@ -391,7 +387,7 @@ function expireVacation(state, now) {
   if (now.getTime() < endMs) return false;
   s.vacationMode = false;
   s.vacationUntil = null;
-  for (const t of (state.bitcoin.txs || [])) syncCheckinFreeze(t, state, now);
+  for (const s of (state.bitcoin.sets || [])) syncCheckinFreeze(s, state, now);
   return true;
 }
 
@@ -439,42 +435,28 @@ function checkinStatus(state, now) {
   const s = state.settings;
   const last = state.checkin.lastCheckinAt ? new Date(state.checkin.lastCheckinAt) : null;
   const txs = state.bitcoin.txs || [];
-  const isCheckinTx = (t) => store.hasTriggerType(t, 'checkin');
-  // One entry per check-in rule (each with its ruleIndex). Set members get
-  // none of their own; the set gets one per rule with its own label, arm
-  // state and offset.
-  const setMemberIds = new Set();
-  for (const s of (state.bitcoin.sets || [])) for (const id of (s.txIds || [])) setMemberIds.add(id);
-  const checkinTxs = txs
-    .filter((t) => isCheckinTx(t) && !txSettledOrPending(t) && !setMemberIds.has(t.id))
-    .flatMap((t) => store.triggerOf(t).rules
-      .map((r, i) => ({ rule: r, ruleIndex: i }))
-      .filter((x) => x.rule.type === 'checkin')
-      .map(({ rule, ruleIndex }) => {
-        const th = rule.params.thresholdDays;
-        const off = checkinLiveOffsetMs(t, now);
-        if (!last) return { id: t.id, label: t.label || '', ruleIndex, thresholdDays: th, daysSince: 0, windowDays: th, nextDue: null, state: 'not-started', enabled: !!t.enabled };
-        const clock = checkinClock(state, now, th, off);
-        // Past due while a grace is active reads 'grace',
-        // not 'release-due' — the rule is held, it cannot fire.
-        const st = (isGraceActive(state, now) && clock.state === 'release-due') ? 'grace' : clock.state;
-        return { id: t.id, label: t.label || '', ruleIndex, thresholdDays: th, daysSince: clock.daysSince, windowDays: clock.windowDays, nextDue: clock.nextDue, state: st, enabled: !!t.enabled };
-      }));
-  for (const s of (state.bitcoin.sets || [])) {
-    if (!store.hasTriggerType(s, 'checkin')) continue;
-    const members = txs.filter((t) => (s.txIds || []).includes(t.id));
+  const sets = state.bitcoin.sets || [];
+  const membersOf = (set) => txs.filter((t) => (set.txIds || []).includes(t.id));
+  const checkinSets = sets.filter((set) => store.hasTriggerType(set, 'checkin'));
+  // One entry per check-in rule of each set still live (each with its
+  // transactions, ruleIndex, label, arm state and offset).
+  const checkinTxs = [];
+  for (const set of checkinSets) {
+    const members = membersOf(set);
     if (!members.length || members.every(txSettledOrPending)) continue;
-    store.triggerOf(s).rules.forEach((rule, ruleIndex) => {
+    store.triggerOf(set).rules.forEach((rule, ruleIndex) => {
       if (rule.type !== 'checkin') return;
       const th = rule.params.thresholdDays;
-      const off = checkinLiveOffsetMs(s, now);
+      const off = checkinLiveOffsetMs(set, now);
       if (!last) {
-        checkinTxs.push({ id: s.id, label: s.label || '', ruleIndex, thresholdDays: th, daysSince: 0, windowDays: th, nextDue: null, state: 'not-started', enabled: !!s.enabled });
+        checkinTxs.push({ id: set.id, txIds: [...set.txIds], label: set.label || '', ruleIndex, thresholdDays: th, daysSince: 0, windowDays: th, nextDue: null, state: 'not-started', enabled: !!set.enabled });
         return;
       }
       const clock = checkinClock(state, now, th, off);
+      // Past due while a grace is active reads 'grace', not 'release-due'
+      // — the rule is held, it cannot fire.
       const st = (isGraceActive(state, now) && clock.state === 'release-due') ? 'grace' : clock.state;
-      checkinTxs.push({ id: s.id, label: s.label || '', ruleIndex, thresholdDays: th, daysSince: clock.daysSince, windowDays: clock.windowDays, nextDue: clock.nextDue, state: st, enabled: !!s.enabled });
+      checkinTxs.push({ id: set.id, txIds: [...set.txIds], label: set.label || '', ruleIndex, thresholdDays: th, daysSince: clock.daysSince, windowDays: clock.windowDays, nextDue: clock.nextDue, state: st, enabled: !!set.enabled });
     });
   }
   // The top level comes from armed entries only; with none armed, due is
@@ -494,14 +476,14 @@ function checkinStatus(state, now) {
   if (!last) {
     return { ...base, state: 'not-started', label: 'Not started' };
   }
-  // An armed check-in tx with a 'failed' record keeps the status release-
-  // due (it is retried); disarmed, stale and never-attempted txs do not.
-  // Only check-in txs count here.
-  const anyFailed = txs.some((t) => t.enabled && isCheckinTx(t) && t.release && t.release.status === 'failed');
-  // A tx waiting on MARA means the release is not done, so the status is
-  // not 'broadcasted' (armed txs only).
-  const anyWaitingMara = txs.some((t) => t.enabled && isCheckinTx(t) && t.release && t.release.status === 'submitted-slipstream');
-  if (!anyFailed && !anyWaitingMara && txs.some((t) => isCheckinTx(t) && t.release && t.release.status === 'broadcast' && t.release.kind === 'release')) {
+  // A 'failed' record in an armed check-in set keeps the status release-
+  // due (it is retried); disarmed, stale and never-attempted ones do not.
+  const armedCheckinTxs = checkinSets.filter((set) => set.enabled).flatMap(membersOf);
+  const anyFailed = armedCheckinTxs.some((t) => t.release && t.release.status === 'failed');
+  // One waiting on MARA means the release is not done, so the status is
+  // not 'broadcasted'.
+  const anyWaitingMara = armedCheckinTxs.some((t) => t.release && t.release.status === 'submitted-slipstream');
+  if (!anyFailed && !anyWaitingMara && checkinSets.flatMap(membersOf).some((t) => t.release && t.release.status === 'broadcast' && t.release.kind === 'release')) {
     return { ...base, state: 'broadcasted', label: 'Broadcasted' };
   }
   // Only armed check-in txs can make the card release-due; during a grace
@@ -511,4 +493,4 @@ function checkinStatus(state, now) {
   return { ...base, state: 'on-track', label: 'On track' };
 }
 
-module.exports = { sanitizeState, hashCheckinKey, newCheckinKeyId, publicCheckinKey, writeReceiverKeys, receiverKeysConfirmed, waitForReceiverKeys, startupWarnings, verifyCheckinKeyStore, mergeExternalCheckin, graceStatus, isGraceActive, applyGrace, inDangerZone, resetCheckin, checkinLiveOffsetMs, syncCheckinFreeze, expireVacation, checkinClock, checkinStatus };
+module.exports = { sanitizeState, hashCheckinKey, newCheckinKeyId, publicCheckinKey, writeReceiverKeys, receiverKeysConfirmed, waitForReceiverKeys, startupWarnings, verifyCheckinKeyStore, mergeExternalCheckin, graceStatus, isGraceActive, applyGrace, inDangerZone, resetCheckin, startCheckinCycle, checkinLiveOffsetMs, syncCheckinFreeze, expireVacation, checkinClock, checkinStatus };

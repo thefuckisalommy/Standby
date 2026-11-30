@@ -1,7 +1,7 @@
 'use strict';
 const store = require('../store');
 const crypto = require('crypto');
-const { checkinStatus, graceStatus, hashCheckinKey, mergeExternalCheckin, newCheckinKeyId, publicCheckinKey, syncCheckinFreeze, writeReceiverKeys, waitForReceiverKeys } = require('../checkin');
+const { checkinStatus, graceStatus, hashCheckinKey, mergeExternalCheckin, newCheckinKeyId, publicCheckinKey, startCheckinCycle, writeReceiverKeys, waitForReceiverKeys } = require('../checkin');
 const { DATA_DIR } = require('../config');
 const { saveMutation } = require('../http');
 const { asStr, readBody, sendError, sendJson } = require('../util');
@@ -23,16 +23,9 @@ module.exports = async function checkinRoutes(ctx) {
     const fresh = saveMutation((f) => {
       f.checkin.lastCheckinAt = now.toISOString();
       f.checkin.totalCheckins += 1;
-      for (const t of (f.bitcoin.txs || [])) {
-        if (!store.hasTriggerType(t, 'checkin')) continue;
-        if (t.release && t.release.status === 'stale') continue;
-        t.release = null;
-        // The clock restarts here: frozen time is wiped and still-inactive
-        // txs are re-marked from now. A check-in never re-arms anything.
-        t.checkinOffsetMs = 0;
-        t.checkinInactiveSince = null;
-      }
-      for (const t of (f.bitcoin.txs || [])) syncCheckinFreeze(t, f, now);
+      // The clock restarts here: frozen time is wiped and still-inactive
+      // sets are re-marked from now. A check-in never re-arms anything.
+      startCheckinCycle(f, now, true);
     });
     store.appendCheckin(DATA_DIR, { ts: now.toISOString(), method });
     return sendJson(res, 200, { ok: true, status: checkinStatus(fresh, now) });

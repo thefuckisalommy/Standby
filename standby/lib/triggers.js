@@ -104,12 +104,12 @@ function singleTriggerConditionText(trigger) {
 }
 
 // The rule types stamped on a release record: those that fired, or the
-// tx's current types when nothing fired (manual broadcast, dry run,
+// tx's set's current types when nothing fired (manual broadcast, dry run,
 // refresh); several join with '+'.
 function releaseTriggerFor(state, tx, firedRuleTypes) {
   const types = (Array.isArray(firedRuleTypes) && firedRuleTypes.length)
     ? firedRuleTypes
-    : store.triggerTypesOf(tx);
+    : store.triggerTypesOf(store.setOfTxId(state, tx.id) || {});
   return types.join('+');
 }
 
@@ -122,7 +122,7 @@ function triggerTypesLabel(tx) {
 // setOfTx: the one set a tx belongs to; setMembers: a set's txs in its
 // order.
 function setOfTx(state, txId) {
-  return ((state.bitcoin.sets || []).find((s) => (s.txIds || []).includes(txId))) || null;
+  return store.setOfTxId(state, txId);
 }
 function setMembers(state, set) {
   const txs = state.bitcoin.txs || [];
@@ -151,20 +151,27 @@ function fallbackDeadline(tx) {
   return new Date(at + days * 86400000);
 }
 
-// The tx as served: a one-rule set as its single rule with a flat slice, a
-// multi-rule set as the set with the per-rule array. The stored form is
-// always the set.
-function serveTx(tx) {
+// The tx as served: with its set's id, and its set's arm, trigger and
+// slices (read-only here: they belong to the set). A one-rule trigger is
+// served as its single rule with a flat slice, a multi-rule one as the set
+// with the per-rule array.
+function serveTx(tx, state) {
   if (!tx || typeof tx !== 'object') return tx;
-  const set = store.triggerOf(tx);
+  const set = state ? store.setOfTxId(state, tx.id) : null;
+  if (!set) return { ...tx, setId: null };
+  const trg = store.triggerOf(set);
   return {
     ...tx,
-    trigger: store.serveTrigger(set),
-    triggerState: store.serveTriggerState(set, tx.triggerState),
+    // A set of one is its transaction: its trail is the set's.
+    history: set.txIds.length === 1 ? (set.history || []) : tx.history,
+    setId: set.id,
+    enabled: set.enabled !== false,
+    trigger: store.serveTrigger(trg),
+    triggerState: store.serveTriggerState(trg, set.triggerState),
   };
 }
-function serveTxs(txs) {
-  return (txs || []).map(serveTx);
+function serveTxs(txs, state) {
+  return (txs || []).map((t) => serveTx(t, state));
 }
 
 // The set as served, the same dual shape as serveTx.

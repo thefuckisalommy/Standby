@@ -100,11 +100,11 @@ for (const t of triggers) {
 
 // 3. A transaction's name in history.
 const txid = 'b'.repeat(64);
-const sets = [{ id: 's1', label: 'Family', txIds: ['m1', 'm2'] }, { id: 's2', label: '', txIds: ['m3'] }];
+const sets = [{ id: 's1', label: 'Family', txIds: ['m1', 'm2'] }, { id: 's2', label: '', txIds: ['m3'] }, { id: 's3', label: 'Solo', txIds: ['m4'] }];
 page.S = { bitcoin: { sets } };
 for (const tx of [
   null, { id: 'a', label: 'Savings', txid }, { id: 'b', label: '', txid }, { id: 'c', txid: 'abc' }, { id: 'd' },
-  { id: 'm1', label: 'ignored', txid }, { id: 'm2', txid }, { id: 'm3', label: 'x', txid },
+  { id: 'm1', label: 'ignored', txid }, { id: 'm2', txid }, { id: 'm3', label: 'x', txid }, { id: 'm4', label: 'own', txid },
 ]) {
   const set = tx ? (sets.find((st) => st.txIds.includes(tx.id)) || null) : null;
   const s = store.memberHistoryDetail(set, tx, null);
