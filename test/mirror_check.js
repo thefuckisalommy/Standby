@@ -1,9 +1,7 @@
-// The page and the server each carry a copy of a few rules (the page
-// cannot load the server's modules). This runs both copies on the same
-// inputs and fails on any difference:
-//   - the fee verdict (lib/bitcoin/fees.js feeVerdict)
-//   - reading a transaction's triggers (lib/store.js triggerOf)
-//   - a transaction's name in history (lib/store.js memberHistoryDetail)
+// The page keeps a copy of the clock rules it ticks live (the page cannot
+// load the server's modules), and reads triggers as served. This runs both
+// on the same inputs and fails on any difference:
+//   - reading a served trigger (lib/store.js triggerOf, serveTrigger)
 //   - the check-in danger zone and frozen time (lib/checkin.js
 //     inDangerZone, checkinLiveOffsetMs)
 // The page's functions are taken from standby/public/js/ by name and run
@@ -14,7 +12,6 @@ const path = require('path');
 const vm = require('vm');
 
 const APP = process.env.STANDBY_TEST_APP_DIR ? path.resolve(process.env.STANDBY_TEST_APP_DIR) : path.join(__dirname, '..', 'standby');
-const fees = require(path.join(APP, 'lib', 'bitcoin', 'fees'));
 const store = require(path.join(APP, 'lib', 'store'));
 const checkin = require(path.join(APP, 'lib', 'checkin'));
 
@@ -41,22 +38,11 @@ class FixedDate extends Date {
   static now() { return NOW; }
 }
 const page = vm.createContext({ S: null, Date: FixedDate, Math, isFinite, String, Array });
-vm.runInContext(['feeVerdict', 'normalizeRule', 'triggerSetOf', 'shortTxid16', 'setOfTxId', 'txDisplayName', 'liveOffsetMs', 'dangerZone']
+vm.runInContext(['triggerSetOf', 'liveOffsetMs', 'dangerZone']
   .map(pageFunction).join('\n'), page);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// 1. Fee verdict.
-const nums = [undefined, null, 'x', NaN, Infinity, -1, 0, 0.5, 1, 1.5, 2, 3, 4, 10];
-for (const rate of nums) for (const peak of nums) for (const eco of [undefined, null, -1, 0, 1, 2, 5]) {
-  for (const [lo, med] of [[undefined, undefined], [3, 1.5], [0, -1], [2, 1], ['a', NaN]]) {
-    const s = fees.feeVerdict(rate, peak, eco, lo, med);
-    const p = page.feeVerdict(rate, peak, eco, lo, med);
-    compared++;
-    check('fee verdict ' + JSON.stringify([rate, peak, eco, lo, med]), s === p, 'server ' + s + ', page ' + p);
-  }
-}
-
-// 2. Reading a transaction's triggers.
+// 1. Reading a served trigger.
 const OUT = 'a'.repeat(64) + ':1';
 const rules = [
   undefined, null, 'checkin', {}, { type: 'nope' },
@@ -82,38 +68,16 @@ for (const op of ['OR', 'AND', 'xor', undefined]) {
 }
 // The server rewrites every stored trigger to its strict reading on load
 // (one bad rule: the whole set becomes the 35-day check-in) and serves
-// that, a one-rule set as its single rule. So (a) whatever was stored,
-// the page reading what is served must match the server; (b) a trigger
-// the server accepts as is must read the same in both. (The page alone
-// is more lenient on input the server never sends.)
+// that, a one-rule set as its single rule; whatever was stored, the page
+// reading what is served must match the server.
 for (const t of triggers) {
   const s = store.triggerOf({ id: 't', trigger: t });
   const served = page.triggerSetOf({ id: 't', trigger: JSON.parse(JSON.stringify(store.serveTrigger(s))) });
   compared++;
   check('triggers as served ' + JSON.stringify(t), same(s, served), 'server ' + JSON.stringify(s) + ' | page ' + JSON.stringify(served));
-  if (store.normalizeTrigger(t).trigger) {
-    const raw = page.triggerSetOf({ id: 't', trigger: t });
-    compared++;
-    check('triggers as stored ' + JSON.stringify(t), same(s, raw), 'server ' + JSON.stringify(s) + ' | page ' + JSON.stringify(raw));
-  }
 }
 
-// 3. A transaction's name in history.
-const txid = 'b'.repeat(64);
-const sets = [{ id: 's1', label: 'Family', txIds: ['m1', 'm2'] }, { id: 's2', label: '', txIds: ['m3'] }];
-page.S = { bitcoin: { sets } };
-for (const tx of [
-  null, { id: 'a', label: 'Savings', txid }, { id: 'b', label: '', txid }, { id: 'c', txid: 'abc' }, { id: 'd' },
-  { id: 'm1', label: 'ignored', txid }, { id: 'm2', txid }, { id: 'm3', label: 'x', txid },
-]) {
-  const set = tx ? (sets.find((st) => st.txIds.includes(tx.id)) || null) : null;
-  const s = store.memberHistoryDetail(set, tx, null);
-  const p = page.txDisplayName(tx);
-  compared++;
-  check('name ' + JSON.stringify(tx), s === p, 'server ' + s + ', page ' + p);
-}
-
-// 4. The check-in danger zone and frozen time.
+// 2. The check-in danger zone and frozen time.
 const now = new Date(NOW);
 const iso = (ms) => new Date(ms).toISOString();
 const DAY = 86400000;

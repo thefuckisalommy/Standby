@@ -36,7 +36,7 @@ module.exports = async function backupRoutes(ctx) {
     // The backup carries the served form of each tx (a one-rule set as its
     // rule); restore accepts both shapes.
     const backupState = JSON.parse(JSON.stringify(state));
-    backupState.bitcoin.txs = serveTxs(backupState.bitcoin.txs || []);
+    backupState.bitcoin.txs = serveTxs(backupState.bitcoin.txs || [], backupState);
     backupState.bitcoin.sets = serveSets(backupState.bitcoin.sets || []);
     return {
       format: 'standby-backup',
@@ -408,7 +408,9 @@ module.exports = async function backupRoutes(ctx) {
     };
     // Freeze offsets were measured against the old clock, so they reset; a
     // tx still inactive (disarmed, or on the restored vacation) is re-
-    // marked inactive from now.
+    // marked inactive from now. (A backup from before 0.8.30 has
+    // transactions outside any set: the load below puts each in a set of
+    // its own, with these fields.)
     for (const t of txs) {
       if (!store.hasTriggerType(t, 'checkin')) continue;
       t.checkinOffsetMs = 0;
@@ -423,6 +425,8 @@ module.exports = async function backupRoutes(ctx) {
     }
     for (const s of restoredSets) syncCheckinFreeze(s, restored, now);
     store.saveState(DATA_DIR, restored);
+    // Re-read, so every transaction is in a set before anything uses it.
+    const loaded = store.loadState(DATA_DIR);
     require('../remote-checkin').sync(restored);
     require('../autostart').sync(!(restored.settings && restored.settings.startAtLogin === false));
     require('../updates').sync(restored.settings || {});
@@ -445,7 +449,7 @@ module.exports = async function backupRoutes(ctx) {
     // tx it could not check keeps its restored status.
     let recheck = { checked: 0, broadcast: 0, stale: 0, conflict: 0, unchecked: 0 };
     try {
-      const rr = await dryRunAndRecord(restored, restored.bitcoin.txs || [], now, { deadlineMs: Date.now() + RESTORE_CHECK_MS });
+      const rr = await dryRunAndRecord(loaded, loaded.bitcoin.txs || [], now, { deadlineMs: Date.now() + RESTORE_CHECK_MS });
       recheck = {
         checked: rr.length,
         broadcast: rr.filter((r) => !(r.spent && r.spent.length) && r.own && r.own.length).length,
@@ -462,7 +466,7 @@ module.exports = async function backupRoutes(ctx) {
     // The fee history is state-internal — see GET
     // /api/state — never served, even in a restore response.
     delete servedRestored.feeHistory;
-    servedRestored.bitcoin.txs = serveTxs(servedRestored.bitcoin.txs || []);
+    servedRestored.bitcoin.txs = serveTxs(servedRestored.bitcoin.txs || [], servedRestored);
     servedRestored.bitcoin.sets = serveSets(servedRestored.bitcoin.sets || []);
     return sendJson(res, 200, { ok: true, restoredTxs: txs.length, restoredSets: restoredSets.length, recheck, settingsNotice: { restored: 'Transaction sets, triggers, node connections, check-in keys, grace and vacation settings', kept: 'This computer’s remote check-ins, start-at-login and update-check preferences, and login credentials' }, state: servedRestored });
   }

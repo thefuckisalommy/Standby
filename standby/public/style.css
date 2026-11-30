@@ -323,8 +323,6 @@ a { color: var(--accent); }
 /* A switch in a card heading: margin-left auto pins it right, beside the
    "?". */
 .section-head .switch { margin-left: auto; flex-shrink: 0; }
-/* The Add form's title matches the other headers. */
-#tab-bitcoin #btc-form-title { font-size: 18px; font-weight: 700; margin: 0 0 6px; }
 
 /* A section box in the Edit pop-ups (Transactions, Triggers). */
 .tx-trigger {
@@ -336,12 +334,13 @@ a { color: var(--accent); }
 }
 /* The Transactions section: blue left border. */
 .tx-trigger.tx-item { border-left-color: #60a5fa; }
-/* A repeatable entry in the Add modal:
-   one boxed panel per transaction, like a rule panel. */
-.btc-tx-entry { background: #0d1014; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
-.btc-tx-entry:first-child { margin-top: 0; }
-/* Space between the Add modal's set label and the first entry. */
-#btc-tx-list { margin-top: 12px; }
+/* A transaction in the Edit pop-up: one box with its heading, Delete and
+   notes. */
+.set-member { background: #0d1014; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin-top: 10px; }
+.set-member-head { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; }
+.set-member-name { flex: 1 1 auto; min-width: 0; color: var(--ink); }
+.set-member-txid { font-family: var(--mono); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.set-member-head .set-member-remove { flex: 0 0 auto; margin: 0; }
 /* The set modal: label and arm switch in the header, blue Transactions
    and orange Triggers sections. */
 .set-head-row { display: flex; align-items: flex-end; gap: 12px; }
@@ -376,9 +375,6 @@ a { color: var(--accent); }
 .rule-manual-note { color: var(--muted); font-size: 14px; margin: 8px 0 2px; }
 .rule-add { width: 100%; margin-top: 10px; }
 .rule-add:disabled { opacity: 0.5; cursor: default; }
-/* A member removed in an edit popup stays, dimmed, until save (its button
-   becomes Undo). */
-.tx-entry-removed { opacity: 0.55; }
 /* A check-in API key row: label left, dates muted, Revoke right. */
 .api-key-row { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap;
   padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -607,8 +603,16 @@ button.btn-checkin-big { width: auto; flex: 0 0 auto; padding: 12px 22px; font-s
 .readiness-tx-state.t-setdate { color: var(--t-date); }
 .readiness-tx-state.t-feemarket { color: var(--t-fee); }
 .readiness-tx-state.t-manual, .readiness-tx-state.t-multi { color: var(--ink-2); }
-/* A low fee risk is the normal case: said quietly. */
-.readiness-tx-row .pill.fee-pill.ok { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-2); }
+/* A transaction line's fee-risk pill sits before its amount; a low fee
+   risk is the normal case: said quietly. On a phone the pill and amount
+   shrink so the line stays one row and the txid stays readable. */
+.readiness-tx-member .fee-pill { flex-shrink: 0; align-self: center; }
+.readiness-tx-member .pill.fee-pill.ok { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-2); }
+@media (max-width: 560px) {
+  .readiness-tx-member { gap: 5px; }
+  .readiness-tx-member .fee-pill { font-size: 10.5px; padding: 1px 6px; }
+  .readiness-tx-member-label, .readiness-tx-member-amt { font-size: 13px; }
+}
 .readiness-tx.off { border-color: var(--line); }
 .readiness-tx.off, .readiness-tx.off .readiness-tx-state, .readiness-tx.off .pill { color: var(--faint); }
 .readiness-tx.off .pill { background: rgba(255, 255, 255, 0.04); box-shadow: none; }

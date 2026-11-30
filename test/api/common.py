@@ -151,6 +151,19 @@ def load_state_file():
     return json.load(open(os.path.join(DATA, 'state.json')))
 
 
+def holder_of(stj, tx_id):
+    """The set a transaction is in, in a state file (every transaction has
+    one); its trigger, slices, arm and check-in freeze are the set's. A
+    transaction in no set (an old file) holds them itself."""
+    for st in stj.get('bitcoin', {}).get('sets', []) or []:
+        if tx_id in (st.get('txIds') or []):
+            return st
+    for t in stj.get('bitcoin', {}).get('txs', []):
+        if t.get('id') == tx_id:
+            return t
+    return None
+
+
 def save_state_file(stj):
     json.dump(stj, open(os.path.join(DATA, 'state.json'), 'w'), indent=2)
     # A seeded state.json defines the world, but the app merges its
@@ -219,15 +232,59 @@ def wait_last_eval(tx_id, before, deadline=12, interval=0.5, i=0):
     return wait_until(cond, deadline, interval)
 
 
+def put_tx(tx_id, body, base=None):
+    return v.put_tx(base or BASE, tx_id, body)
+
+
+def delete_tx(tx_id, base=None):
+    return v.delete_tx(base or BASE, tx_id)
+
+
+def broadcast_tx(tx_id, base=None):
+    return v.broadcast_tx(base or BASE, tx_id)
+
+
+def group_txs(body):
+    """Put existing transactions (each in a set of its own) into one new
+    set, by editing the state file: the API builds a set by adding into
+    it, and these tests start from transactions added on their own.
+    Returns (201, {'set': the served set})."""
+    stj = load_state_file()
+    ids = body['txIds']
+    keep = [x for x in stj['bitcoin'].get('sets', []) if not set(x.get('txIds') or []) & set(ids)]
+    new = {'id': 'set_' + os.urandom(4).hex(), 'label': body.get('label', ''), 'enabled': body.get('enabled', True),
+           'txIds': list(ids), 'trigger': body.get('trigger') or {'type': 'checkin', 'params': {'thresholdDays': 35}},
+           'createdAt': iso_ago()}
+    stj['bitcoin']['sets'] = keep + [new]
+    save_state_file(stj)
+    _, st = req('GET', '/api/state')
+    x = next((y for y in st.get('bitcoin', {}).get('sets', []) if y.get('id') == new['id']), None)
+    return (201 if x else 500), {'set': x or {}}
+
+
 def delete_all_txs(base=BASE):
+    # Deleting a set deletes its transactions (and a set that has gone out
+    # can only go whole), so sets go first.
+    s, st = req('GET', '/api/state', base=base)
+    for x in st.get('bitcoin', {}).get('sets', []):
+        req('DELETE', '/api/bitcoin/sets/' + x['id'], base=base)
     s, st = req('GET', '/api/state', base=base)
     for t in st.get('bitcoin', {}).get('txs', []):
-        req('DELETE', '/api/bitcoin/txs/' + t['id'], base=base)
+        delete_tx(t['id'], base=base)
 
 
 def release_results(base=BASE):
+    # Keyed by id; a set's result is also found under each of its
+    # transactions (a transaction is evaluated through its set), unless a
+    # transaction has a result of its own (a broadcast attempt).
     s, r = req('POST', '/api/release/check', {}, base=base)
-    return s, r, {x.get('id'): x for x in r.get('results', [])}
+    out = {}
+    for x in r.get('results', []):
+        for tid in x.get('txIds') or []:
+            out.setdefault(tid, x)
+    for x in r.get('results', []):
+        out[x.get('id')] = x
+    return s, r, out
 
 
 def port_closed(port):

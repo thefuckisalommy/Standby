@@ -1,7 +1,7 @@
 'use strict';
 const store = require('../store');
 const crypto = require('crypto');
-const { checkinStatus, graceStatus, hashCheckinKey, mergeExternalCheckin, newCheckinKeyId, publicCheckinKey, syncCheckinFreeze, writeReceiverKeys, waitForReceiverKeys } = require('../checkin');
+const { checkinStatus, graceStatus, hashCheckinKey, mergeExternalCheckin, newCheckinKeyId, publicCheckinKey, startCheckinCycle, writeReceiverKeys, waitForReceiverKeys } = require('../checkin');
 const { DATA_DIR } = require('../config');
 const { saveMutation } = require('../http');
 const { asStr, readBody, sendError, sendJson } = require('../util');
@@ -13,26 +13,17 @@ module.exports = async function checkinRoutes(ctx) {
 
   // POST /api/checkin: starts a new cycle for check-in rules by clearing
   // their cycle records. Price and UTXO records belong to their own
-  // triggers and stay; stale records stay (spent inputs are a fact). A
-  // 'submitted-slipstream' record is cleared too, but the tx is still with
-  // MARA: if mined it is recognised as broadcast, if dropped the next
-  // release re-submits it.
+  // triggers and stay; stale records stay (spent inputs are a fact); a
+  // record with MARA stays (a check-in cannot recall it).
   if (req.method === 'POST' && pathname === '/api/checkin') {
     const body = await readBody(req).catch(() => ({}));
     const method = body.method === 'telegram' ? 'telegram' : 'app';
     const fresh = saveMutation((f) => {
       f.checkin.lastCheckinAt = now.toISOString();
       f.checkin.totalCheckins += 1;
-      for (const t of (f.bitcoin.txs || [])) {
-        if (!store.hasTriggerType(t, 'checkin')) continue;
-        if (t.release && t.release.status === 'stale') continue;
-        t.release = null;
-        // The clock restarts here: frozen time is wiped and still-inactive
-        // txs are re-marked from now. A check-in never re-arms anything.
-        t.checkinOffsetMs = 0;
-        t.checkinInactiveSince = null;
-      }
-      for (const t of (f.bitcoin.txs || [])) syncCheckinFreeze(t, f, now);
+      // The clock restarts here: frozen time is wiped and still-inactive
+      // sets are re-marked from now. A check-in never re-arms anything.
+      startCheckinCycle(f, now, true);
     });
     store.appendCheckin(DATA_DIR, { ts: now.toISOString(), method });
     return sendJson(res, 200, { ok: true, status: checkinStatus(fresh, now) });

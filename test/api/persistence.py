@@ -50,18 +50,35 @@ def run():
           'state.json.bak.2026-11-01' not in dailies and 'state.json.bak.2026-11-03' not in dailies, dailies)
     check("20 prune: today's snapshot re-created",
           os.path.exists(daily_today))
-    # (a) Pre-migration snapshot: a legacy settings field is
-    # pruned by loadState's migration, which snapshots first.
+    # (a) Pre-migration snapshot: a transaction in no set (before 0.8.30)
+    # is moved into a set of its own by loadState, which snapshots first.
     stop_app()
     st = load_state_file()
-    st['settings']['thresholdDays'] = 35
+    st['bitcoin']['sets'] = []
     save_state_file(st)
     check('20 premig: app restarts with legacy state', restart())
     pm = os.path.join(DATA, 'state.json.pre-migration')
-    check('20 premig: snapshot exists and holds the legacy field',
-          os.path.exists(pm) and json.load(open(pm)).get('settings', {}).get('thresholdDays') == 35)
-    check('20 premig: live state pruned the legacy field',
-          'thresholdDays' not in load_state_file().get('settings', {}))
+    check('20 premig: snapshot exists and holds the legacy shape',
+          os.path.exists(pm) and json.load(open(pm)).get('bitcoin', {}).get('sets') == [])
+    live = load_state_file().get('bitcoin', {})
+    check('20 premig: live state has every transaction in a set',
+          live.get('txs') and all(any(t['id'] in x.get('txIds', []) for x in live.get('sets', [])) for t in live['txs']), live)
+    # (a2) Data from before 0.8.20 is refused with a clear message and left
+    # untouched.
+    stop_app()
+    st = load_state_file()
+    good = json.dumps(st)
+    st['settings']['thresholdDays'] = 35
+    save_state_file(st)
+    raw = open(os.path.join(DATA, 'state.json')).read()
+    check('20 too old: app does NOT come up healthy with pre-0.8.20 data', not restart())
+    s, r = req('GET', '/api/state')
+    check('20 too old: the API answers with the upgrade message',
+          s == 500 and 'older than 0.8.20' in (r.get('error') or '') and '0.8.29' in (r.get('error') or ''), (s, r))
+    check('20 too old: the file is untouched', open(os.path.join(DATA, 'state.json')).read() == raw)
+    stop_app()
+    save_state_file(json.loads(good))
+    check('20 too old: app restarts with the data put back', restart())
     delete_all_txs()
     # (b) Corrupt state.json -> recovers from .bak.
     s, r = add_tx('20 recover A', {'type': 'manual', 'params': {}}, 120010)

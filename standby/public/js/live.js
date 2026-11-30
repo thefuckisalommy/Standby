@@ -186,26 +186,8 @@ function broadcastSummary(label, results) {
   if (count('failed')) parts.push(count('failed') + ' failed');
   return label + ': ' + parts.join(', ') + '.';
 }
-async function broadcastNow(id) {
-  var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === id; });
-  if (!tx || tx.broadcasted) return;
-  var label = txDisplayName(tx);
-  showConfirm('Broadcast this transaction?',
-    'This will broadcast "' + label + '" for real — the funds move and it cannot be undone. ' + broadcastRouteText([tx])
-      + ' The inputs are re-checked first; if one is already spent, it is not sent.',
-    async function () {
-      try {
-        var r = await api('POST', '/api/bitcoin/txs/' + encodeURIComponent(id) + '/broadcast', {});
-        setMsg($('btc-all-msg'), broadcastResultText(r), r.action === 'broadcast' || r.action === 'submitted-slipstream');
-        await load();
-        await refreshConfirmations();
-      } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
-    },
-    'Broadcast — I understand');
-}
-
-// Broadcast a whole set now, in order; a stale member is skipped, the
-// rest go.
+// Broadcast a set now, its transactions in order; a stale one is skipped,
+// the rest go. A set of one reads as its transaction.
 async function broadcastSetNow(id) {
   var set = (S.bitcoin.sets || []).find(function (s) { return s.id === id; });
   if (!set) return;
@@ -216,9 +198,10 @@ async function broadcastSetNow(id) {
   var stale = sd.stale;
   var toSend = sd.toSend;
   if (!toSend.length) return;
-  var label = set.label || 'Untitled set';
-  showConfirm('Broadcast this trigger set?',
-    'This will broadcast ' + (toSend.length === members.length && toSend.length > 1 ? 'all ' : '') + toSend.length + ' transaction' + (toSend.length === 1 ? '' : 's') + ' in "' + label + '" for real — the funds move and it cannot be undone. '
+  var one = members.length === 1;
+  var label = one ? txDisplayName(members[0]) : (set.label || 'Untitled set');
+  showConfirm(one ? 'Broadcast this transaction?' : 'Broadcast this trigger set?',
+    'This will broadcast ' + (one ? '"' + label + '"' : (toSend.length === members.length && toSend.length > 1 ? 'all ' : '') + toSend.length + ' transaction' + (toSend.length === 1 ? '' : 's') + ' in "' + label + '"') + ' for real — the funds move and it cannot be undone. '
       + broadcastRouteText(toSend)
       + (stale.length ? ' ' + stale.length + ' stale transaction' + (stale.length === 1 ? ' is' : 's are') + ' skipped.' : '')
       + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
@@ -226,7 +209,7 @@ async function broadcastSetNow(id) {
       try {
         var r = await api('POST', '/api/bitcoin/sets/' + encodeURIComponent(id) + '/broadcast', {});
         var failed = (r.results || []).some(function (x) { return x.action === 'failed'; });
-        setMsg($('btc-all-msg'), broadcastSummary('Trigger set', r.results || []), !failed);
+        setMsg($('btc-all-msg'), one && (r.results || []).length === 1 ? broadcastResultText(r.results[0]) : broadcastSummary('Trigger set', r.results || []), !failed);
         await load();
         await refreshConfirmations();
       } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
@@ -260,11 +243,8 @@ async function broadcastPublic(id) {
 // out lists each result as it lands; closing it early leaves the summary
 // line. Slipstream-pending txs are never sent publicly by this.
 async function broadcastArmed() {
-  // Members are broadcast through their set (their arm lives there), not
-  // as standalone txs.
-  var pending = (S.bitcoin.txs || []).filter(function (t) { return !txStatus(t).settled && !txStatus(t).pending && !setOfTxId(t.id); });
-  var armedSets = (S.bitcoin.sets || []).filter(function (s) { return s.enabled && !setStatus(s).settled && !setStatus(s).pending && setSendable(s).toSend.length; });
-  if (!pending.length && !armedSets.length) {
+  var activeSets = (S.bitcoin.sets || []).filter(function (s) { return !setStatus(s).settled && !setStatus(s).pending && setSendable(s).toSend.length; });
+  if (!activeSets.length) {
     setMsg($('arm-all-msg'),
       (S.bitcoin.txs || []).length
         ? 'Nothing to broadcast — every transaction is already archived or pending.'
@@ -272,13 +252,13 @@ async function broadcastArmed() {
       true);
     return;
   }
-  var armed = pending.filter(function (t) { return t.enabled; });
-  if (!armed.length && !armedSets.length) {
+  var armedSets = activeSets.filter(function (s) { return s.enabled; });
+  if (!armedSets.length) {
     setMsg($('arm-all-msg'), 'Nothing to broadcast — no armed transactions to broadcast.', true);
     return;
   }
   // Count what will actually go out: a set's stale members are skipped.
-  var toSend = armed.slice();
+  var toSend = [];
   var staleN = 0;
   armedSets.forEach(function (s) { var sd = setSendable(s); toSend = toSend.concat(sd.toSend); staleN += sd.stale.length; });
   var plural = function (n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); };
@@ -287,7 +267,7 @@ async function broadcastArmed() {
       + broadcastRouteText(toSend)
       + (staleN ? ' ' + plural(staleN, 'stale transaction') + ' ' + (staleN === 1 ? 'is' : 'are') + ' skipped.' : '')
       + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
-    function () { runBroadcastAll(armed, true, 'Broadcast armed', armedSets); },
+    function () { runBroadcastAll([], true, 'Broadcast armed', armedSets); },
     'Broadcast — I understand');
 }
 
@@ -469,7 +449,7 @@ function liveSignature(state, status, keys) {
 }
 // A full re-render is safe only with no popup open and no field focused.
 function anyModalOpen() {
-  return ['add-modal', 'edit-modal', 'set-modal', 'confirm-modal'].some(function (id) {
+  return ['set-modal', 'confirm-modal'].some(function (id) {
     var m = $(id);
     return m && m.classList && m.classList.contains('open');
   });
@@ -518,49 +498,26 @@ function patchCheckinBars(status) {
     fillCkLeft(block.children[3], daysSince, windowDays, b.nextDue, frozen, b.state === 'grace');
   });
 }
-// Patch the readiness rows in place (status and fee pills; set rows by
-// setPillText, keyed 'set:' + id). Only rows the render created are
-// touched, so a tick never adds or revives a row or member line; a
-// member leaving live is structural.
+// Patch the readiness rows in place: each set's pill, and its lines'
+// labels, fee pills and amounts. Only rows the render created are
+// touched, so a tick never adds or revives a row or line; a line leaving
+// live is structural.
 function patchReadinessRows() {
   readinessEntries().forEach(function (e) {
-    var key = e.kind === 'set' ? 'set:' + e.set.id : e.tx.id;
-    var entry = readinessEls[key];
+    var entry = readinessEls['set:' + e.set.id];
     if (!entry) return;
-    if (e.kind === 'set') {
-      var sst = setStatus(e.set);
-      entry.pill.textContent = setPillText(e.set, sst);
-      entry.pill.className = 'pill ' + sst.cls;
-      setMembersOf(e.set).forEach(function (m, i) {
-        var mst = txStatus(m);
-        if (mst.settled || mst.pending) return;
-        var ment = readinessEls[m.id];
-        if (!ment) return;
-        var parts = readinessMemberParts(m, i + 1);
-        if (ment.left) fillMemberLeft(ment.left, m, i + 1);
-        if (ment.amt) ment.amt.textContent = parts.amt;
-      });
-      return;
-    }
-    var st = txStatus(e.tx);
-    entry.pill.textContent = txPillText(e.tx, st);
-    entry.pill.className = 'pill ' + st.cls;
-    var fv = txFeeVerdict(e.tx);
-    if (fv) {
-      if (entry.feePill) {
-        entry.feePill.textContent = feePillText(fv);
-        entry.feePill.className = 'pill fee-pill ' + feeVerdictCls(fv);
-      } else {
-        var fpill = document.createElement('span');
-        fpill.className = 'pill fee-pill ' + feeVerdictCls(fv);
-        fpill.textContent = feePillText(fv);
-        entry.row.appendChild(fpill);
-        entry.feePill = fpill;
-      }
-    } else if (entry.feePill) {
-      if (Array.prototype.indexOf.call(entry.row.children, entry.feePill) !== -1) entry.row.removeChild(entry.feePill);
-      entry.feePill = null;
-    }
+    var sst = setStatus(e.set);
+    entry.pill.textContent = setPillText(e.set, sst);
+    entry.pill.className = 'pill ' + sst.cls;
+    setMembersOf(e.set).forEach(function (m, i) {
+      var mst = txStatus(m);
+      if (mst.settled || mst.pending) return;
+      var ment = readinessEls[m.id];
+      if (!ment) return;
+      fillMemberLeft(ment.left, m, i + 1);
+      ment.amt.textContent = readinessMemberParts(m, i + 1).amt;
+      syncMemberFeePill(ment, m);
+    });
   });
 }
 // Patch every live value from the fresh state, never rebuilding lists,
@@ -571,8 +528,7 @@ function patchLive(status, checkins, blog) {
   var anyStaged = (S.bitcoin.txs || []).some(function (t) { return !txStatus(t).settled && !txStatus(t).pending; });
   var gsCard = $('getting-started-card');
   if (gsCard) gsCard.style.display = anyStaged ? 'none' : '';
-  var anyCheckinActive = (S.bitcoin.txs || []).some(function (t) { return hasRuleType(t, 'checkin') && !txStatus(t).settled && !txStatus(t).pending && !setOfTxId(t.id); })
-    || (S.bitcoin.sets || []).some(function (s) { return hasRuleType(s, 'checkin') && !setStatus(s).settled && !setStatus(s).pending; });
+  var anyCheckinActive = (S.bitcoin.sets || []).some(function (s) { return hasRuleType(s, 'checkin') && !setStatus(s).settled && !setStatus(s).pending; });
   var showCheckin = anyCheckinActive;
   $('checkin-card').style.display = showCheckin ? '' : 'none';
   patchCheckinBars(status);

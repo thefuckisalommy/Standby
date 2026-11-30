@@ -148,13 +148,13 @@ function exchangeStatusFor(pc, sources, agreementPct) {
   return { status: 'error', detail: 'No price source responding', sources: rows };
 }
 
-// Refresh a stale price cache when any tx has a price rule (armed or not:
-// disarmed txs are evaluated and their pill reads it too). Best-effort;
+// Refresh a stale price cache when any set has a price rule (armed or not:
+// disarmed sets are evaluated and their pill reads it too). Best-effort;
 // never throws.
 async function refreshPriceIfStale() {
   try {
     const st = store.loadState(DATA_DIR);
-    const hasPrice = (st.bitcoin.txs || []).some((t) => store.hasTriggerType(t, 'price'));
+    const hasPrice = (st.bitcoin.sets || []).some((s) => store.hasTriggerType(s, 'price'));
     if (!hasPrice) return;
     await fetchPriceCached(priceSourcesOf(st.settings), checkCadenceSecondsOf(st.settings));
   } catch (e) { console.error('price refresh failed:', e); }

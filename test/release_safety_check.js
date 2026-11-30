@@ -74,26 +74,26 @@ let receiver;
     { id: 'archived-set', enabled: true, txIds: ['confirmed'], trigger: manual },
   ];
   store.saveState(data, s);
-  await call(broadcastRoute, '/api/bitcoin/txs/arm-all', '{"enabled":false}', s);
+  // Every transaction is in a set (the lone ones get a set of their own on
+  // load); the arm is the set's.
+  const setOf = (f, id) => f.bitcoin.sets.find((x) => x.txIds.includes(id));
+  const others = ['pending', 'pending-sibling', 'confirmed', 'public-pending', 'stale'];
+  await call(broadcastRoute, '/api/bitcoin/txs/arm-all', '{"enabled":false}', store.loadState(data));
   let fresh = store.loadState(data);
-  assert.equal(fresh.bitcoin.txs[0].enabled, false);
-  assert.ok(fresh.bitcoin.txs.slice(1).every((t) => t.enabled));
-  assert.equal(fresh.bitcoin.sets[0].enabled, false);
-  assert.ok(fresh.bitcoin.sets.slice(1).every((t) => t.enabled));
+  assert.equal(setOf(fresh, 'active').enabled, false);
+  assert.ok(others.every((id) => setOf(fresh, id).enabled));
   // Reverse the saved flags to prove Arm all also leaves non-active entries alone.
-  fresh.bitcoin.txs.forEach((t) => { t.enabled = false; });
-  fresh.bitcoin.sets.forEach((t) => { t.enabled = false; });
+  fresh.bitcoin.sets.forEach((x) => { x.enabled = false; });
   store.saveState(data, fresh);
   await call(broadcastRoute, '/api/bitcoin/txs/arm-all', '{"enabled":true}', fresh);
   fresh = store.loadState(data);
-  assert.equal(fresh.bitcoin.txs[0].enabled, true);
-  assert.ok(fresh.bitcoin.txs.slice(1).every((t) => !t.enabled));
-  assert.ok(fresh.bitcoin.sets.slice(1).every((t) => !t.enabled));
+  assert.equal(setOf(fresh, 'active').enabled, true);
+  assert.ok(others.every((id) => !setOf(fresh, id).enabled));
   console.log('PASS global arm/disarm changes Active only, including whole pending sets');
 
   // Pending and archived sets are label-only on the server: trigger, arm
   // and member changes are rejected, label edits and identical-value
-  // resends pass, and a pending tx's own arm flip is rejected too.
+  // resends pass, and a transaction's own route takes only notes.
   const setsRoute = mod('routes/sets');
   const txsRoute = mod('routes/txs');
   const checkinTrig = { op: 'OR', rules: [{ type: 'checkin', params: { thresholdDays: 35 } }] };
@@ -125,15 +125,14 @@ let receiver;
   assert.equal((await call(setsRoute, '/api/bitcoin/sets/pending-set', JSON.stringify({ trigger: manual, enabled: true, txIds: ['pending', 'pending-sibling'] }), s, 'PUT')).status, 200);
   r = await call(txsRoute, '/api/bitcoin/txs/pending', '{"enabled":false}', s, 'PUT');
   assert.equal(r.status, 400);
-  assert.match(r.body.error, /arm cannot be changed/);
-  assert.equal((await call(txsRoute, '/api/bitcoin/txs/pending', '{"label":"Tx renamed"}', s, 'PUT')).status, 200);
+  assert.match(r.body.error, /only notes/);
+  assert.equal((await call(txsRoute, '/api/bitcoin/txs/pending', '{"notes":"Tx note"}', s, 'PUT')).status, 200);
   fresh = store.loadState(data);
   assert.equal(fresh.bitcoin.sets.find((x) => x.id === 'pending-set').label, 'Renamed');
   assert.equal(fresh.bitcoin.sets.find((x) => x.id === 'pending-set').enabled, true);
   assert.equal(JSON.stringify(fresh.bitcoin.sets.find((x) => x.id === 'pending-set').trigger), JSON.stringify(manual));
   assert.equal(fresh.bitcoin.sets.find((x) => x.id === 'pending-set').txIds.length, 2);
-  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'pending').enabled, true);
-  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'pending').label, 'Tx renamed');
+  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'pending').notes, 'Tx note');
   console.log('PASS pending and archived sets are label-only on the server');
 
   // A stale member does not lock its set: trigger, arm, members and route
@@ -142,22 +141,46 @@ let receiver;
   s.bitcoin.txs = [
     { ...tx, id: 'live', broadcastVia: 'public' },
     { ...tx, id: 'stale', broadcastVia: 'public', release: { status: 'stale', error: 'inputs spent' } },
-    { ...tx, id: 'extra' },
   ];
   s.bitcoin.sets = [{ id: 'stale-set', enabled: true, txIds: ['live', 'stale'], trigger: manual }];
   store.saveState(data, s);
   assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', JSON.stringify({ trigger: checkinTrig, triggerConfirmed: true }), s, 'PUT')).status, 200);
   assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', '{"enabled":false}', s, 'PUT')).status, 200);
   assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', '{"broadcastVia":"slipstream"}', s, 'PUT')).status, 200);
-  assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', '{"txIds":["live","extra"]}', s, 'PUT')).status, 200);
+  assert.equal((await call(setsRoute, '/api/bitcoin/sets/stale-set', '{"txIds":["live"]}', s, 'PUT')).status, 200);
   fresh = store.loadState(data);
   const staleSet = fresh.bitcoin.sets.find((x) => x.id === 'stale-set');
   assert.equal(JSON.stringify(staleSet.trigger.rules.map((x) => x.type)), '["checkin"]');
   assert.equal(staleSet.enabled, false);
-  assert.equal(JSON.stringify(staleSet.txIds), '["live","extra"]');
+  assert.equal(JSON.stringify(staleSet.txIds), '["live"]');
   assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'live').broadcastVia, 'slipstream');
-  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'stale').broadcastVia, 'public');
+  assert.equal(fresh.bitcoin.txs.find((x) => x.id === 'stale'), undefined, 'a member dropped from the set is deleted');
   console.log('PASS a stale member does not lock its set');
+
+  // A check-in clears only check-in records: one with MARA stays (pending),
+  // a failed price release keeps its retry wait.
+  s = seed();
+  const ago = new Date(Date.now() - 3600000).toISOString();
+  s.bitcoin.txs = [
+    { ...tx, id: 'mara', broadcastVia: 'slipstream', publicFallbackDays: 1, slipstreamFirstAttemptAt: ago,
+      release: { status: 'submitted-slipstream', kind: 'release', trigger: 'checkin', txid: parsed.txid, method: 'slipstream', submittedAt: ago } },
+    { ...tx, id: 'pricefail', release: { status: 'failed', kind: 'release', trigger: 'price', txid: parsed.txid, method: 'primary', lastAttemptAt: ago, error: 'x' } },
+    { ...tx, id: 'ckfail', release: { status: 'failed', kind: 'release', trigger: 'checkin', txid: parsed.txid, method: 'primary', lastAttemptAt: ago, error: 'x' } },
+  ];
+  s.bitcoin.sets = [
+    { id: 'ck-mara', enabled: true, txIds: ['mara'], trigger: checkinTrig },
+    { id: 'ck-price', enabled: true, txIds: ['pricefail', 'ckfail'],
+      trigger: { op: 'OR', rules: [{ type: 'price', params: { op: '>=', value: 150000 } }, { type: 'checkin', params: { thresholdDays: 35 } }] } },
+  ];
+  store.saveState(data, s);
+  assert.equal((await call(mod('routes/checkin'), '/api/checkin', '{"method":"app"}', store.loadState(data))).status, 200);
+  fresh = store.loadState(data);
+  const rel = (id) => fresh.bitcoin.txs.find((x) => x.id === id).release;
+  assert.equal(rel('mara') && rel('mara').status, 'submitted-slipstream', 'a check-in keeps the record with MARA');
+  assert.equal(rel('pricefail') && rel('pricefail').lastAttemptAt, ago, 'a check-in keeps a failed price release');
+  assert.equal(rel('ckfail'), null, 'a check-in clears a failed check-in release');
+  assert.equal(mod('routes/shared').setOutTheDoor(fresh, fresh.bitcoin.sets.find((x) => x.id === 'ck-mara')), true, 'the set stays pending');
+  console.log('PASS a check-in keeps MARA and other-rule records');
 
   for (const missing of [false, true]) {
     s = seed(); s.settings.graceEnabled = false;

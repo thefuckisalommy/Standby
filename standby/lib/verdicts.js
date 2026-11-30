@@ -111,7 +111,8 @@ async function dryRunAndRecord(st, txs, now, { drySet = null, checkDone = false,
   const ttlMs = checkCadenceSecondsOf(st.settings) * 1000;
   for (const tx of txs) {
     if (!checkDone && (tx.broadcasted || (tx.release && tx.release.status === 'stale'))) continue;
-    const base = { id: tx.id, label: tx.label || '', enabled: drySet ? !!drySet.enabled : !!tx.enabled };
+    const holder = drySet || store.setOfTxId(st, tx.id) || {};
+    const base = { id: tx.id, label: tx.label || '', enabled: !!holder.enabled };
     // Already with MARA: nothing would be sent again, so it is not checked.
     if (tx.release && tx.release.status === 'submitted-slipstream') {
       results.push({ ...base, txid: tx.txid, broadcastVia: 'slipstream', wouldBroadcast: false, verdict: 'with-mara',
@@ -137,7 +138,7 @@ async function dryRunAndRecord(st, txs, now, { drySet = null, checkDone = false,
         continue;
       }
       // A set member's note reads the set's trigger.
-      const trg = drySet ? store.triggerOf(drySet) : store.triggerOf(tx);
+      const trg = store.triggerOf(holder);
       if (priceNotes && trg && trg.rules.some((x) => x.type === 'price')) {
         r.note = (r.note || '') + ' ' + await priceNote(st);
       }

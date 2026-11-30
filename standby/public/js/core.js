@@ -192,22 +192,6 @@ function fmtRate(rate) {
   return String(r);
 }
 
-// Mirrors lib/bitcoin/fees.js feeVerdict (the frontend cannot import it;
-// test/mirror_check.js checks they agree):
-// Critical below the current economy fee; otherwise Low at lowMult x the
-// 90-day peak, Medium between medMult x and lowMult x, High below. Null
-// without a peak or fee rate.
-function feeVerdict(rate, peak, economyFee, lowMult, medMult) {
-  if (typeof rate !== 'number' || !isFinite(rate) || rate < 0) return null;
-  if (typeof peak !== 'number' || !isFinite(peak) || peak <= 0) return null;
-  var low = (typeof lowMult === 'number' && isFinite(lowMult) && lowMult > 0) ? lowMult : 2;
-  var med = (typeof medMult === 'number' && isFinite(medMult) && medMult > 0) ? medMult : 1;
-  if (typeof economyFee === 'number' && isFinite(economyFee) && economyFee >= 0 && rate < economyFee) return 'Critical Risk';
-  if (rate >= low * peak) return 'Low Risk';
-  if (rate >= med * peak) return 'Medium Risk';
-  return 'High Risk';
-}
-
 // Fee verdict pill class: Low green, Medium amber, High lighter red,
 // Critical deepest red.
 function feeVerdictCls(v) {
@@ -233,7 +217,7 @@ function feePillText(v) {
 function txFeeVerdict(tx) {
   var st = txStatus(tx);
   if (st.settled || st.pending) return null;
-  return feeVerdict(tx.feeRateSatVb, S.bitcoin.feePeak, S.bitcoin.currentFees && S.bitcoin.currentFees.economyFee, S.settings && S.settings.feeLowMultiplier, S.settings && S.settings.feeMediumMultiplier);
+  return tx.feeVerdict || null; // as served (lib/bitcoin/fees.js feeVerdict)
 }
 
 // The fee-risk pop-out explains the verdict: the peak, the tx's fee, the

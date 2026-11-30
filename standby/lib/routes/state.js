@@ -73,17 +73,29 @@ module.exports = async function stateRoutes(ctx) {
     for (const t of served.bitcoin.txs || []) {
       try { t.detail = bitcoin.txIoDetail(bitcoin.parseTx(t.hex)); }
       catch { t.detail = null; }
-      // The trigger, normalized (a legacy tx reads as check-in), with its
-      // status from the stored evaluation (no network; check-in is live
-      // clock math). A one-rule set is served as its single rule, with a
-      // flat slice.
-      t.triggerStatus = triggerStatusFor(state, t, now);
-      const servedSet = store.triggerOf(t);
-      t.trigger = store.serveTrigger(servedSet);
-      t.triggerState = store.serveTriggerState(servedSet, t.triggerState);
+      // Its set's id, arm, trigger and status (read-only here: they belong
+      // to the set), from the stored evaluation (no network; check-in is
+      // live clock math). A one-rule trigger is served as its single rule,
+      // with a flat slice.
+      const set = store.setOfTxId(state, t.id);
+      t.setId = set ? set.id : null;
+      // The page shows these as served: its name, and its fee verdict
+      // (null without a fee peak).
+      t.name = store.memberTag(set, t);
+      t.feeVerdict = bitcoin.feeVerdict(t.feeRateSatVb, fp.peak, cf.fees && cf.fees.economyFee,
+        state.settings.feeLowMultiplier, state.settings.feeMediumMultiplier);
+      if (set) {
+        // A set of one is its transaction: its trail is the set's.
+        if (set.txIds.length === 1) t.history = set.history || [];
+        t.enabled = set.enabled !== false;
+        t.triggerStatus = triggerStatusFor(state, set, now);
+        const servedSet = store.triggerOf(set);
+        t.trigger = store.serveTrigger(servedSet);
+        t.triggerState = store.serveTriggerState(servedSet, set.triggerState);
+      }
     }
-    // Sets are served like txs (dual-shape trigger, status from the stored
-    // evaluation); members stay in bitcoin.txs, joined by txIds.
+    // Sets: dual-shape trigger, status from the stored evaluation; their
+    // transactions are in bitcoin.txs, joined by txIds.
     for (const s of served.bitcoin.sets || []) {
       s.triggerStatus = triggerStatusFor(state, s, now);
       const servedSetT = store.triggerOf(s);
@@ -111,7 +123,7 @@ module.exports = async function stateRoutes(ctx) {
       // Whether the receiver's check-in file is unreadable (missing is
       // fine); while it is, releases are withheld.
       checkinReadError: merged === 'error',
-      bitcoinEnabled: txs.some((t) => t.enabled),
+      bitcoinEnabled: (state.bitcoin.sets || []).some((s) => s.enabled !== false),
       bitcoinTxStored: txs.length > 0,
       primaryApiUrl: state.settings.primaryApiUrl,
       secondaryApiUrl: state.settings.secondaryApiUrl,
@@ -175,20 +187,18 @@ module.exports = async function stateRoutes(ctx) {
 
   // POST /api/triggers/check { trigger, txId? }: evaluate once, live,
   // without changing state, so the form can warn that a condition is
-  // already satisfied. txId makes a check-in rule use that tx's frozen
-  // time. Invalid triggers are a 400; unreadable ones are unknown, never a
+  // already satisfied. txId makes a check-in rule use the frozen time of
+  // that tx's set. Invalid triggers are a 400; unreadable ones are unknown, never a
   // fire.
   if (req.method === 'POST' && pathname === '/api/triggers/check') {
     const body = await readBody(req).catch(() => ({}));
     const v = store.normalizeTrigger(body.trigger);
     if (!v.trigger) return sendError(res, 400, 'invalid trigger: ' + v.error);
-    // The edited tx's frozen time, used only by check-in rules.
+    // The frozen time of the edited tx's set, used only by check-in rules.
     let liveOff = 0;
     if (typeof body.txId === 'string' && body.txId) {
-      const etx = (state.bitcoin.txs || []).find((t) => t.id === body.txId);
-      if (etx) {
-        liveOff = checkinLiveOffsetMs(etx, now);
-      }
+      const eset = store.setOfTxId(state, body.txId);
+      if (eset) liveOff = checkinLiveOffsetMs(eset, now);
     }
     try {
       const r = await checkTriggerNow(v.trigger, state, now, { liveOffsetMs: liveOff });

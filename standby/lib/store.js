@@ -69,25 +69,26 @@ function defaultState() {
       hideAgainMinutes: 0,
       amountsShownAt: null,
     },
-    // Transactions: a list, each with its own arm and release record. Only
-    // signed hex is stored; the server never sees keys.
+    // Every transaction belongs to exactly one trigger set (a set may hold
+    // one). The set has the trigger, arm, check-in freeze and the history
+    // shown; a transaction has only what is its own. Only signed hex is
+    // stored; the server never sees keys.
     // tx = { id, txid, hex, label, notes, createdAt, inputs, outputs,
-    // totalOutSats, feeSats, feeRateSatVb, locktime, segwit, enabled,
-    // broadcastVia, trigger, triggerState, history, release, broadcasted }
+    // totalOutSats, feeSats, feeRateSatVb, locktime, segwit, broadcastVia,
+    // publicFallbackDays, history, release, broadcasted }
+    // - history: its own transitions (forwarded to its set's trail).
+    // - release: this cycle's record (a check-in clears it); broadcasted:
+    //   the permanent fact it went out (only replacing the hex clears it).
+    // set = { id, label, enabled, txIds, trigger, triggerState, history,
+    // createdAt, checkinOffsetMs, checkinInactiveSince }
     // - trigger: a rule set { op: 'AND' | 'OR', rules: [{ type, params }]
     //   }; triggerState: each rule's last evaluation slice, parallel to
     //   the rules (null until evaluated). A one-rule set is served as its
-    //   single rule.
-    // - history: transitions only, oldest first, capped at 50.
-    // - release: this cycle's record (a check-in clears it); broadcasted:
-    //   the permanent fact it went out (only replacing the hex clears it).
+    //   single rule. Evaluated once per tick for all its transactions.
+    // - Deleting a set deletes its transactions; deleting a set's last
+    //   transaction deletes the set.
     // connection: the last node test; nodeCheckedAt: each endpoint's own
     // last answer (the secondary is only asked on fallback).
-    // Trigger sets: { id, label, enabled, txIds, trigger, triggerState,
-    // history, createdAt, checkinOffsetMs, checkinInactiveSince }. While
-    // attached, the set's trigger is evaluated once per tick for all
-    // members; a member keeps its own trigger for when it leaves. Deleting
-    // a set never deletes its txs.
     bitcoin: { txs: [], sets: [], connection: { ok: null, checkedAt: null, detail: '', nodeCheckedAt: { primary: null, secondary: null } } },
     // The check-in clock. lastOnlineAt is the app's own liveness (written
     // by the tick), so a gap means the device was off. A stored heldUntil
@@ -117,6 +118,11 @@ function newTxId() {
 
 function newSetId() {
   return 'set_' + crypto.randomBytes(4).toString('hex');
+}
+
+// The set a transaction belongs to (every transaction has one), or null.
+function setOfTxId(state, txId) {
+  return ((state.bitcoin.sets || []).find((s) => (s.txIds || []).includes(txId))) || null;
 }
 
 // Triggers: each tx has a rule set { op, rules }. Rule types:
@@ -163,21 +169,24 @@ function sanitizeFeeHistory(raw, nowMs) {
   return out.slice(-FEE_HISTORY_MAX_ENTRIES);
 }
 // How a tx is named in a set's history tags (mirrors txDisplayName in
-// public/js/dashboard.js; test/mirror_check.js checks they agree): a member as '"<set label>" - Tx N', a standalone by its
-// label, else its short txid.
+// public/js/dashboard.js; test/mirror_check.js checks they agree): in a set
+// of several as '"<set label>" - Tx N'; the only tx of its set by the set's
+// label, else its own, else its short txid.
 function shortTxid16(txid) {
   const s = String(txid || '');
   return s ? s.slice(0, 16) + (s.length > 16 ? '…' : '') : '';
 }
 function memberTag(set, tx) {
   if (!tx) return 'Untitled transaction';
-  if (set) {
+  if (set && (set.txIds || []).length > 1) {
     const idx = (set.txIds || []).indexOf(tx.id);
     if (idx !== -1) return '"' + (set.label || 'Untitled set') + '" - Tx ' + (idx + 1);
   }
-  return tx.label || shortTxid16(tx.txid) || 'Untitled transaction';
+  return (set && set.label) || tx.label || shortTxid16(tx.txid) || 'Untitled transaction';
 }
+// A set of one is its transaction, so its events need no tag.
 function memberHistoryDetail(set, tx, detail) {
+  if (set && (set.txIds || []).length === 1) return detail || '';
   const tag = memberTag(set, tx);
   return detail ? tag + ': ' + detail : tag;
 }
@@ -632,6 +641,20 @@ function findBackupWithKeys(dataDir) {
   return null;
 }
 
+// Fields only a version before 0.8.20 left in the file (each later
+// version pruned them on load).
+const PRE_0820_SETTINGS = ['paused', 'thresholdDays', 'checkinIntervalDays', 'warn1Days', 'warn2Days', 'graceDays',
+  'broadcastMethod', 'publicApiUrl', 'rpcHost', 'rpcPort', 'rpcUser', 'rpcPassword'];
+function tooOldState(saved) {
+  const st = saved.settings && typeof saved.settings === 'object' ? saved.settings : {};
+  return ['recipient', 'channels', 'reminders', 'release'].some((k) => k in saved)
+    || !!(saved.bitcoin && saved.bitcoin.tx)
+    || !!(saved.checkin && typeof saved.checkin === 'object' && 'heldUntil' in saved.checkin)
+    || PRE_0820_SETTINGS.some((k) => k in st)
+    || st.vacationUntil === ''
+    || (st.graceDurationDays === 0 && !('graceEnabled' in st));
+}
+
 function loadState(dataDir) {
   ensureDir(dataDir);
   const file = path.join(dataDir, STATE_FILE);
@@ -660,6 +683,11 @@ function loadState(dataDir) {
       saved = recoverStateFromBackup(dataDir, file, e);
     }
   }
+  // Data from before 0.8.20 is not upgraded here; 0.8.29 still upgrades
+  // it. The file is left untouched.
+  if (tooOldState(saved)) {
+    throw new Error('Standby: this data is from a Standby version older than 0.8.20. Install Standby 0.8.29 first (it upgrades the data), then this version. Nothing was changed.');
+  }
   const state = mergeDefaults(defaultState(), saved);
   if (!saved.setup || typeof saved.setup !== 'object') state.setup = { done: true };
   // Sanitize the fee history on load, so hand-edited or old state cannot
@@ -670,133 +698,14 @@ function loadState(dataDir) {
   // otherwise hide a real outage). Read-only: writing it back would defeat
   // the save dedupe; it rides along on the next real save.
   mergeHeartbeat(state, dataDir);
-  // paused is not a setting (Global Arm/Disarm is); prune it so a stale
-  // paused: true never resurfaces.
-  if (state.settings && typeof state.settings === 'object' && 'paused' in state.settings) {
-    delete state.settings.paused;
-  }
-  // A legacy vacationUntil of '' means indefinite now —
-  // normalize it to null so every reader sees one shape.
-  if (state.settings && typeof state.settings === 'object' && state.settings.vacationUntil === '') {
-    state.settings.vacationUntil = null;
-  }
-  // Old state with graceDurationDays 0 and no graceEnabled loads as off
-  // (the 0 meant off). A saved flag always wins.
-  if (state.settings && typeof state.settings === 'object'
-    && saved && saved.settings && typeof saved.settings === 'object'
-    && !('graceEnabled' in saved.settings) && saved.settings.graceDurationDays === 0) {
-    state.settings.graceEnabled = false;
-  }
-  // An old heldUntil becomes an active grace ending then if unexpired
-  // (dropping it could let a due check-in broadcast after an upgrade);
-  // expired ones are dropped, and an active grace is never overwritten.
-  if (state.checkin && typeof state.checkin === 'object' && 'heldUntil' in state.checkin) {
-    const heldRaw = state.checkin.heldUntil;
-    const heldMs = (typeof heldRaw === 'string' && heldRaw) ? new Date(heldRaw).getTime() : NaN;
-    const nowMs = Date.now();
-    const g = state.grace;
-    const graceActive = g && typeof g === 'object' && g.triggeredAt
-      && (!g.graceUntil || new Date(g.graceUntil).getTime() > nowMs);
-    if (Number.isFinite(heldMs) && heldMs > nowMs && !graceActive) {
-      const onlineRaw = state.checkin.lastOnlineAt;
-      const onlineMs = (typeof onlineRaw === 'string' && onlineRaw) ? new Date(onlineRaw).getTime() : NaN;
-      state.grace = {
-        graceUntil: new Date(heldMs).toISOString(),
-        triggeredAt: new Date(nowMs).toISOString(),
-        offlineGapDays: Number.isFinite(onlineMs) ? Math.max(0, Math.floor((nowMs - onlineMs) / 86400000)) : null,
-      };
-    }
-    delete state.checkin.heldUntil;
-  }
-  // 0.3.0 migration: the message release is gone; prune what it left
-  // (including any stored ciphertext). delivery.jsonl stays on disk but is
-  // not read.
-  let pruned = false;
-  for (const k of ['recipient', 'channels', 'reminders']) {
-    if (k in state) { delete state[k]; pruned = true; }
-  }
-  if (state.release && typeof state.release === 'object' && !('status' in state.release)) {
-    state.release = null;
-    pruned = true;
-  }
-  // 0.4.0 migration: a single stored tx becomes txs[0] with its own arm
-  // and release record.
-  let migrated = false;
-  if (state.bitcoin && state.bitcoin.tx && typeof state.bitcoin.tx === 'object') {
-    const old = state.bitcoin.tx;
-    const oldRelease = (state.release && typeof state.release === 'object' && state.release.txid === old.txid) ? state.release : null;
-    state.bitcoin.txs = [{
-      id: newTxId(),
-      txid: old.txid,
-      hex: old.hex,
-      label: old.label || '',
-      notes: '',
-      createdAt: old.createdAt || state.updatedAt,
-      inputs: old.inputs || 0,
-      outputs: old.outputs || 0,
-      totalOutSats: old.totalOutSats || '0',
-      locktime: old.locktime || 0,
-      segwit: !!old.segwit,
-      enabled: !!state.bitcoin.enabled,
-      release: oldRelease,
-    }];
-    delete state.bitcoin.tx;
-    delete state.bitcoin.enabled;
-    migrated = true;
-  }
-  if ('release' in state) { delete state.release; pruned = true; }
-  // 0.8.0 migration: prune the global broadcast threshold (each check-in
-  // rule has its own).
-  if (state.settings && 'thresholdDays' in state.settings) { delete state.settings.thresholdDays; pruned = true; }
-  // 0.5.2 migration: prune the check-in interval, warning levels and old
-  // grace period (one threshold now).
-  for (const k of ['checkinIntervalDays', 'warn1Days', 'warn2Days', 'graceDays']) {
-    if (state.settings && k in state.settings) { delete state.settings[k]; pruned = true; }
-  }
-  // 0.5.4 migration: the RPC path is gone, with its config and stored
-  // password; a custom endpoint from 0.5.3 becomes the primary.
-  if (state.settings && typeof state.settings.publicApiUrl === 'string'
-      && state.settings.publicApiUrl && state.settings.publicApiUrl !== 'https://mempool.space') {
-    state.settings.primaryApiUrl = state.settings.publicApiUrl;
-  }
-  for (const k of ['broadcastMethod', 'publicApiUrl', 'rpcHost', 'rpcPort', 'rpcUser', 'rpcPassword']) {
-    if (state.settings && k in state.settings) { delete state.settings[k]; pruned = true; }
-  }
   if (state.version !== 7) state.version = 7;
-  // Every tx has a rule-set trigger and a per-rule triggerState. Missing
-  // or unreadable triggers become a 35-day check-in rule (never lose a
-  // transaction); a single trigger wraps as a one-rule OR set and a flat
-  // triggerState as a one-element array, keeping its fields. Idempotent;
-  // runs on every load.
-  let triggerMigrated = false;
-  for (const t of (state.bitcoin.txs || [])) {
-    const trg = triggerOf(t);
-    if (JSON.stringify(trg) !== JSON.stringify(t.trigger)) { t.trigger = trg; triggerMigrated = true; }
-    const normState = normalizeTriggerState(t.triggerState, trg.rules.length);
-    if (JSON.stringify(normState) !== JSON.stringify(t.triggerState)) {
-      t.triggerState = normState; triggerMigrated = true;
-    }
-  }
-  // Every tx has a history. A missing one is seeded from the facts in
-  // state (added, broadcast, confirmed, stale); a malformed one is
-  // sanitized like a restore. Idempotent.
+  // Every tx has a history: a missing one (a restored backup without
+  // it) starts with a bare 'added' event; a malformed one is sanitized
+  // like a restore. Idempotent.
   let historySeeded = false;
   for (const t of (state.bitcoin.txs || [])) {
     if (!Array.isArray(t.history)) {
-      const seeded = [{ ts: (typeof t.createdAt === 'string' && t.createdAt) ? t.createdAt : state.updatedAt, type: 'added', detail: '' }];
-      const b = (t.broadcasted && typeof t.broadcasted === 'object') ? t.broadcasted : null;
-      if (b && typeof b.broadcastedAt === 'string' && b.broadcastedAt) {
-        const btx = String(b.txid || t.txid || '');
-        seeded.push({ ts: b.broadcastedAt, type: 'broadcast', detail: 'txid ' + btx.slice(0, 8) + '…' + btx.slice(-4) });
-      }
-      if (b && ((typeof b.confirmations === 'number' && b.confirmations >= 1) || (typeof b.blockHeight === 'number'))) {
-        seeded.push({ ts: (typeof b.checkedAt === 'string' && b.checkedAt) ? b.checkedAt : b.broadcastedAt, type: 'confirmed', detail: (typeof b.blockHeight === 'number') ? 'Block ' + b.blockHeight.toLocaleString('en-US') : 'Confirmed' });
-      }
-      if (t.release && t.release.status === 'stale') {
-        seeded.push({ ts: (typeof t.release.lastAttemptAt === 'string' && t.release.lastAttemptAt) ? t.release.lastAttemptAt : seeded[0].ts, type: 'stale', detail: (typeof t.release.error === 'string' ? t.release.error : '') });
-      }
-      seeded.sort((a, b2) => new Date(a.ts).getTime() - new Date(b2.ts).getTime());
-      t.history = seeded.slice(-HISTORY_MAX);
+      t.history = [{ ts: (typeof t.createdAt === 'string' && t.createdAt) ? t.createdAt : state.updatedAt, type: 'added', detail: '' }];
       historySeeded = true;
     } else {
       const clean = t.history.filter((e) => e && typeof e === 'object' && HISTORY_TYPES.has(e.type)
@@ -837,7 +746,8 @@ function loadState(dataDir) {
         s.checkinInactiveSince = null;
       }
       if (!Array.isArray(s.history)) {
-        s.history = [{ ts: s.createdAt, type: 'added', detail: 'Set created with ' + s.txIds.length + (s.txIds.length === 1 ? ' transaction' : ' transactions') }];
+        // A set of one's trail is its transaction's (backfilled below).
+        s.history = s.txIds.length === 1 ? [] : [{ ts: s.createdAt, type: 'added', detail: 'Set created with ' + s.txIds.length + ' transactions' }];
         setsNormalized = true;
       } else {
         const clean = s.history.filter((e) => e && typeof e === 'object' && HISTORY_TYPES.has(e.type)
@@ -855,11 +765,44 @@ function loadState(dataDir) {
     if (kept.length !== state.bitcoin.sets.length) setsNormalized = true;
     state.bitcoin.sets = kept;
   }
-  if (pruned || migrated || triggerMigrated || historySeeded || setsNormalized) {
-    if (migrated) console.log('Standby 0.4.0: migrated single transaction to the transactions list');
-    if (pruned) console.log('Standby: pruned legacy state (recipient/channels/reminders/release)');
-    if (triggerMigrated) console.log('Standby 0.8.2: migrated transactions to rule sets (AND/OR) with per-rule triggerState');
-    if (historySeeded) console.log('Standby 0.8.1: seeded per-transaction history');
+  // 0.8.30: every transaction belongs to exactly one set. One in no set
+  // becomes a set of one with its label, trigger (a missing or unreadable
+  // one is a 35-day check-in rule, as before), arm, check-in freeze and
+  // history; then no transaction keeps a trigger or arm of its own, and a
+  // set with no transactions is dropped. Idempotent.
+  let wrappedTxs = 0;
+  {
+    const inSet = new Set(state.bitcoin.sets.flatMap((s) => s.txIds));
+    for (const t of (state.bitcoin.txs || [])) {
+      if (inSet.has(t.id)) continue;
+      const trg = triggerOf(t);
+      const off = t.checkinOffsetMs;
+      state.bitcoin.sets.push({
+        id: newSetId(),
+        label: typeof t.label === 'string' ? t.label : '',
+        enabled: t.enabled !== false,
+        txIds: [t.id],
+        trigger: trg,
+        triggerState: normalizeTriggerState(t.triggerState, trg.rules.length),
+        history: Array.isArray(t.history) ? t.history : [],
+        createdAt: (typeof t.createdAt === 'string' && t.createdAt) ? t.createdAt : state.updatedAt,
+        checkinOffsetMs: (typeof off === 'number' && Number.isFinite(off) && off >= 0) ? off : 0,
+        checkinInactiveSince: (typeof t.checkinInactiveSince === 'string' && t.checkinInactiveSince) ? t.checkinInactiveSince : null,
+      });
+      t.history = [];
+      wrappedTxs++;
+    }
+    const keptSets = state.bitcoin.sets.filter((s) => s.txIds.length > 0);
+    if (keptSets.length !== state.bitcoin.sets.length) { state.bitcoin.sets = keptSets; setsNormalized = true; }
+    for (const t of (state.bitcoin.txs || [])) {
+      for (const k of ['trigger', 'triggerState', 'enabled', 'checkinOffsetMs', 'checkinInactiveSince']) {
+        if (k in t) { delete t[k]; setsNormalized = true; }
+      }
+    }
+  }
+  if (wrappedTxs || historySeeded || setsNormalized) {
+    if (wrappedTxs) console.log('Standby 0.8.30: moved ' + wrappedTxs + ' transaction(s) into sets of their own');
+    if (historySeeded) console.log('Standby: seeded or cleaned transaction history');
     if (setsNormalized) console.log('Standby 0.8.7: normalized trigger sets');
     // Snapshot the pre-migration file before the
     // migrating save rewrites it.
@@ -1094,14 +1037,14 @@ function writeJsonl(dataDir, file, entries) {
 }
 
 module.exports = {
-  loadState, saveState, writeFileDurable, renameReplacing, secureDataDir, DATA_DIR_MODE, DATA_FILE_MODE, writeHeartbeat, touchHeartbeat, defaultState, newTxId, newSetId,
+  loadState, saveState, writeFileDurable, renameReplacing, secureDataDir, DATA_DIR_MODE, DATA_FILE_MODE, writeHeartbeat, touchHeartbeat, defaultState, newTxId, newSetId, setOfTxId,
   appendCheckin, readCheckins, writeCheckins,
   appendBroadcastLog, readBroadcastLog, writeBroadcastLog,
   normalizeTrigger, normalizeRule, triggerOf, triggerTypesOf, hasTriggerType,
   serveTrigger, serveTriggerState, normalizeTriggerState, defaultTrigger, defaultTriggerSet,
   HISTORY_TYPES, HISTORY_MAX,
   sanitizeFeeHistory, FEE_HISTORY_WINDOW_DAYS, FEE_HISTORY_MIN_OBSERVATIONS, FEE_HISTORY_MAX_ENTRIES,
-  memberHistoryDetail, backfillSetHistory,
+  memberTag, memberHistoryDetail, backfillSetHistory,
   // Persistence hardening: backup rotation, recovery warnings, the backup-
   // with-keys lookup.
   getStateWarnings, clearStateWarnings, resetStateFiles, findBackupWithKeys,

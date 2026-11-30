@@ -13,11 +13,6 @@ function renderSettings() {
   // the date.
   $('set-vacation-indefinite').checked = !S.settings.vacationUntil;
   $('set-vacation-until').disabled = !S.settings.vacationUntil;
-  // A new check-in rule defaults to 35 days, only while the Add form is
-  // untouched.
-  if (!$('btc-hex').value.trim()) {
-    if (ruleLists.btc.panels.length) ruleLists.btc.panels[0].f.threshold.value = '35';
-  }
   // Price source selects, from the server's provider list (with a
   // fallback copy), plus each source's last price.
   var providers = (S.bitcoin && Array.isArray(S.bitcoin.priceProviders) && S.bitcoin.priceProviders.length)

@@ -344,7 +344,7 @@ def run():
     s, r = add_tx('Dis Price', {'type': 'price', 'params': {'op': '>=', 'value': 150000}}, 111302)
     check('23 disarmed: watching price tx adds', s == 201, (s, r))
     dis23 = r['tx']['id'] if s == 201 else None
-    s, r = req('PUT', '/api/bitcoin/txs/' + dis23, {'enabled': False})
+    s, r = put_tx(dis23, {'enabled': False})
     check('23 disarmed: the price tx disarms', s == 200, (s, r))
     stj = load_state_file()
     by_id = {t.get('id'): t for t in stj.get('bitcoin', {}).get('txs', [])}
@@ -357,12 +357,12 @@ def run():
                               'confirmations': 7, 'blockHeight': 899993, 'found': True, 'checkedAt': FROZEN}
     arch_tx['release'] = {'status': 'broadcast', 'kind': 'release', 'trigger': 'blockheight',
                           'txid': arch_tx.get('txid'), 'method': 'mempool.space', 'broadcastedAt': FROZEN}
-    arch_tx['triggerState'] = [dict(frozen_slice)]
+    holder_of(stj, arch23)['triggerState'] = [dict(frozen_slice)]
     stale_tx = by_id.get(stale23)
     stale_tx['release'] = {'status': 'stale', 'kind': 'release', 'trigger': 'blockheight',
                            'txid': stale_tx.get('txid'), 'method': 'mempool.space',
                            'error': 'inputs spent: staged'}
-    stale_tx['triggerState'] = [dict(frozen_slice)]
+    holder_of(stj, stale23)['triggerState'] = [dict(frozen_slice)]
     save_state_file(stj)
     check('23 archived: app restarted with the seeded terminal txs', restart())
     cp0, cs0 = tip_counts()
@@ -398,7 +398,7 @@ def run():
                               'confirmations': 0, 'blockHeight': None, 'found': True, 'checkedAt': FROZEN}
     pend_tx['release'] = {'status': 'broadcast', 'kind': 'release', 'trigger': 'blockheight',
                           'txid': pend_tx.get('txid'), 'method': 'mempool.space', 'broadcastedAt': FROZEN}
-    pend_tx['triggerState'] = [dict(frozen_slice)]
+    holder_of(stj, pend23)['triggerState'] = [dict(frozen_slice)]
     save_state_file(stj)
     s, r = req('GET', '/api/bitcoin/confirmations')
     check('23 pending: the confirmations endpoint runs', s == 200, (s, r))
@@ -428,7 +428,7 @@ def run():
     check('23 cache: second watching blockheight tx adds', s == 201, (s, r))
     tip2 = r['tx']['id'] if s == 201 else None
     for tid in (tip1, tip2):
-        s, r = req('PUT', '/api/bitcoin/txs/' + tid, {'enabled': False})
+        s, r = put_tx(tid, {'enabled': False})
     check('23 cache: both tip txs disarm (disarmed staged txs are still evaluated)', s == 200, (s, r))
     s, r = req('PUT', '/api/settings', {'secondaryApiUrl': 'http://127.0.0.1:9'})
     check('23 cache: secondary pointed at a closed port (busts the tip cache)', s == 200, (s, r))
@@ -486,7 +486,7 @@ def run():
                                             'broadcastVia': 'slipstream', 'trigger': {'type': 'manual', 'params': {}}})
     mara23 = (r.get('tx') or {}).get('id')
     check('23 mara: a Slipstream transaction adds', s == 201 and bool(mara23), (s, r))
-    s, r = req('POST', '/api/bitcoin/txs/' + str(mara23) + '/broadcast', {})
+    s, r = broadcast_tx(mara23)
     check('23 mara: Broadcast submits it to Slipstream', s == 200 and state_tx(mara23).get('release', {}).get('status') == 'submitted-slipstream', (s, r))
     s, r = req('POST', '/api/broadcast/test', {})
     one = next((x for x in r.get('results', []) if x.get('id') == mara23), {})
@@ -526,7 +526,7 @@ def run():
     check('25 dedup: second same-outpoint tx adds', s == 201, (s, r))
     utxo_a2 = r['tx']['id'] if s == 201 else None
     for tid in (utxo_a1, utxo_a2):
-        s, r = req('PUT', '/api/bitcoin/txs/' + tid, {'enabled': False})
+        s, r = put_tx(tid, {'enabled': False})
     check('25 dedup: both txs disarm (disarmed staged txs are still evaluated)', s == 200, (s, r))
     p0, s0, bp0, bs0 = outspend_counts()
     check('25 dedup: app restarted (cold caches, startup tick is the measured evaluation)', restart())
@@ -554,7 +554,7 @@ def run():
     check('25 batch: second same-funding-tx tx adds', s == 201, (s, r))
     utxo_b2 = r['tx']['id'] if s == 201 else None
     for tid in (utxo_b1, utxo_b2):
-        s, r = req('PUT', '/api/bitcoin/txs/' + tid, {'enabled': False})
+        s, r = put_tx(tid, {'enabled': False})
     check('25 batch: both txs disarm', s == 200, (s, r))
     p0, s0, bp0, bs0 = outspend_counts()
     check('25 batch: app restarted', restart())
@@ -581,7 +581,7 @@ def run():
     s, r = add_tx('UTXO 25e', {'type': 'utxo', 'params': {'outpoint': SECOND + ':0', 'confirmations': 1}}, 111504)
     check('25 single: lone-output tx adds', s == 201, (s, r))
     utxo_e = r['tx']['id'] if s == 201 else None
-    s, r = req('PUT', '/api/bitcoin/txs/' + utxo_e, {'enabled': False})
+    s, r = put_tx(utxo_e, {'enabled': False})
     check('25 single: the tx disarms', s == 200, (s, r))
     p0, s0, bp0, bs0 = outspend_counts()
     check('25 single: app restarted', restart())
@@ -598,7 +598,7 @@ def run():
     s, r = add_tx('UTXO 25f', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}}, 111505)
     check('25 unknown: watching tx adds', s == 201, (s, r))
     utxo_f = r['tx']['id'] if s == 201 else None
-    s, r = req('PUT', '/api/bitcoin/txs/' + utxo_f, {'enabled': False})
+    s, r = put_tx(utxo_f, {'enabled': False})
     check('25 unknown: the tx disarms', s == 200, (s, r))
     s, r = req('POST', '/__test__/unknown-parent', {'txid': FINNEY}, base=STUB_BASE_P)
     check('25 unknown: primary stub marks FINNEY unknown', s == 200 and FINNEY in r.get('unknownParents', []), r)
@@ -648,7 +648,7 @@ def run():
     s, r = add_tx('UTXO 25g', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 1}}, 111506, True)
     check('25 tip: confirmed-spend tx adds (trigger confirmed)', s == 201, (s, r))
     utxo_g = r['tx']['id'] if s == 201 else None
-    s, r = req('PUT', '/api/bitcoin/txs/' + utxo_g, {'enabled': False})
+    s, r = put_tx(utxo_g, {'enabled': False})
     check('25 tip: the tx disarms', s == 200, (s, r))
     check('25 tip: app restarted (startup tick warms the tip cache)', restart())
     t0, s0 = tip_counts_25()
@@ -681,7 +681,7 @@ def run():
     check('26 batch-cache: second same-funding-tx tx adds', s == 201, (s, r))
     utxo_a2 = r['tx']['id'] if s == 201 else None
     for tid in (utxo_a1, utxo_a2):
-        s, r = req('PUT', '/api/bitcoin/txs/' + tid, {'enabled': False})
+        s, r = put_tx(tid, {'enabled': False})
     check('26 batch-cache: both txs disarm', s == 200, (s, r))
     p0, s0, bp0, bs0 = outspend_counts()
     check('26 batch-cache: app restarted (startup tick is the measured batch fetch)', restart())
@@ -732,16 +732,12 @@ def run():
     th = threading.Thread(target=lambda: race_dry.append(req('POST', '/api/broadcast/test', {'id': race_id})))
     th.start()
     time.sleep(0.5)
-    new_hex = craft(1, 113500)
-    s, r = req('PUT', '/api/bitcoin/txs/' + race_id, {'txHex': new_hex})
-    check('26 race: hex replaced mid-check (200)', s == 200, (s, r))
+    s, r = delete_tx(race_id)
+    check('26 race: tx deleted mid-check (200)', s == 200, (s, r))
     th.join()
     one = ((race_dry[0][1] if race_dry else {}).get('results') or [{}])[0]
-    check('26 race: the dry run saw the old hex spent', len(one.get('spent', [])) == 1, one)
-    t = state_tx(race_id)
-    check('26 race: the new hex is not marked stale by the old run',
-          t and t.get('txid') == txid_of(new_hex) and (t.get('release') or {}).get('status') != 'stale',
-          t and (t.get('txid'), t.get('release')))
+    check('26 race: the dry run saw the hex spent', len(one.get('spent', [])) == 1, one)
+    check('26 race: the old run does not bring the deleted tx back', state_tx(race_id) is None, state_tx(race_id))
     for b in (STUB_BASE_P, STUB_BASE_S):
         req('POST', '/__test__/outspend-delay', {'ms': 0}, base=b)
     delete_all_txs()
@@ -874,7 +870,7 @@ def run():
     check('37 fallthrough: second same-funding-tx tx adds', s == 201, (s, r))
     utxo_37b = r['tx']['id'] if s == 201 else None
     for tid in (utxo_37a, utxo_37b):
-        s, r = req('PUT', '/api/bitcoin/txs/' + tid, {'enabled': False})
+        s, r = put_tx(tid, {'enabled': False})
     check('37 fallthrough: both txs disarm', s == 200, (s, r))
     p0, s0, bp0, bs0 = outspend_counts()
     check('37 fallthrough: app restarted (cold shape record, startup tick is the measured evaluation)', restart())
@@ -1042,7 +1038,7 @@ def run():
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(0, 115500), 'label': 'Offline 46', 'trigger': {'type': 'manual', 'params': {}}})
     check('46 offline: tx spending a spent input added (201)', s == 201, (s, r))
     t46 = r['tx']['id'] if s == 201 else None
-    s, r = req('PUT', '/api/bitcoin/txs/' + t46, {'enabled': False})
+    s, r = put_tx(t46, {'enabled': False})
     check('46 offline: disarmed (200)', s == 200, (s, r))
     check('46 offline: not stale yet', ((state_tx(t46) or {}).get('release') or {}).get('status') != 'stale')
 
@@ -1060,7 +1056,7 @@ def run():
     # new disarmed stale-input tx alone.
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(0, 115501), 'label': 'Online 46', 'trigger': {'type': 'manual', 'params': {}}})
     t46b = r['tx']['id'] if s == 201 else None
-    req('PUT', '/api/bitcoin/txs/' + t46b, {'enabled': False})
+    put_tx(t46b, {'enabled': False})
     check('46 online: app restarted after a short gap', restart())
     time.sleep(3)
     check('46 online: no re-check after a short gap (still not stale)',

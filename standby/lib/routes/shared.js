@@ -7,7 +7,7 @@ const NEXT = Symbol('next');
 // The already-satisfied gate for a whole rule set: OR is blocked when any
 // rule is satisfied now, AND when all are; unknown never blocks. Only sets
 // with a price, UTXO, height, date or fee rule get here (a due check-in
-// rule resets the clock instead). verb is 'add', 'import' or 'save'.
+// rule resets the clock instead). verb is 'add' or 'save'.
 // Returns { chk, blocked, message }.
 async function setGateCheck(trgSet, state, now, verb) {
   const hasGatedRule = trgSet.rules.some((r) => r.type === 'price' || r.type === 'utxo' || r.type === 'blockheight' || r.type === 'setdate' || r.type === 'feemarket');
@@ -39,4 +39,12 @@ function alreadySatisfiedMessage(trgSet, verb) {
   return 'This rule set is already satisfied — it would fire on the next evaluation. ' + tail;
 }
 
-module.exports = { NEXT, setGateCheck };
+// Whether a set has gone out the door: one of its transactions was
+// broadcast or is with MARA. Such a set is label-only (a stale one does not
+// count: it will never go out).
+function setOutTheDoor(state, set) {
+  return (state.bitcoin.txs || []).some((t) => (set.txIds || []).includes(t.id)
+    && (t.broadcasted || (t.release && (t.release.status === 'broadcast' || t.release.status === 'submitted-slipstream'))));
+}
+
+module.exports = { NEXT, setGateCheck, setOutTheDoor };

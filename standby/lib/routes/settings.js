@@ -252,7 +252,7 @@ module.exports = async function settingsRoutes(ctx) {
       if ((body.feeLowMultiplier !== undefined || body.feeMediumMultiplier !== undefined)
           && !(f.settings.feeLowMultiplier > f.settings.feeMediumMultiplier)) return false;
       if (body.vacationMode !== undefined) {
-        for (const t of (f.bitcoin.txs || [])) syncCheckinFreeze(t, f, now);
+        for (const s of (f.bitcoin.sets || [])) syncCheckinFreeze(s, f, now);
       }
     });
     if (!fresh) return sendError(res, 400, 'feeLowMultiplier must be greater than feeMediumMultiplier');
