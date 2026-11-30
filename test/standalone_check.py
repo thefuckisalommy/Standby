@@ -192,7 +192,8 @@ check('the check-in port serves nothing of the app', s == 404, s)
 s, r = call('POST', B + '/api/bitcoin/txs', {'txHex': v.craft(1, 100021), 'label': 'Standalone restart', 'notes': '',
                                               'trigger': {'type': 'checkin', 'params': {'thresholdDays': 30}}})
 tx_id = (r or {}).get('tx', {}).get('id') if s == 201 else None
-s2, _ = call('PUT', B + '/api/bitcoin/txs/' + str(tx_id), {'enabled': True}) if tx_id else (None, None)
+set_id = (r or {}).get('set', {}).get('id') if s == 201 else None
+s2, _ = call('PUT', B + '/api/bitcoin/sets/' + str(set_id), {'enabled': True}) if set_id else (None, None)
 s3, _ = call('PUT', B + '/api/settings', {'checkCadenceSeconds': 120, 'graceOfflineDays': 3})
 check('a transaction is added and armed, and settings changed', s == 201 and s2 == 200 and s3 == 200, (s, r, s2, s3))
 _, before = call('GET', B + '/api/state')
