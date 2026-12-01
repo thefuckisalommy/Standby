@@ -274,6 +274,20 @@ let receiver;
   assert.deepEqual(await mod('util').readBody(request('{}' + ' '.repeat(limit - 2)), limit), {});
   await assert.rejects(() => mod('util').readBody(request('{}' + ' '.repeat(limit - 1)), limit), { statusCode: 413 });
   console.log('PASS large plaintext/encrypted backups restore; oversized exports/imports fail without truncation');
+
+  // A node's "already known" answer counts as sent; a conflict does not.
+  const { isAlreadyOut } = mod('bitcoin/broadcast');
+  for (const body of ['sendrawtransaction RPC error: {"code":-26,"message":"txn-already-in-mempool"}',
+    'sendrawtransaction RPC error: {"code":-27,"message":"Transaction already in block chain"}',
+    'sendrawtransaction RPC error: {"code":-27,"message":"Transaction outputs already in utxo set"}',
+    'Transaction already in mempool', 'txn-already-known']) {
+    assert.ok(isAlreadyOut(new Error(body)), body);
+  }
+  for (const body of ['sendrawtransaction RPC error: {"code":-26,"message":"txn-mempool-conflict"}',
+    'bad-txns-inputs-missingorspent', 'insufficient fee, rejecting replacement']) {
+    assert.ok(!isAlreadyOut(new Error(body)), body);
+  }
+  console.log('PASS Core\'s already-known answers count as sent; conflicts and rejections do not');
 })().catch((e) => { console.error(e); process.exitCode = 1; }).finally(async () => {
   if (receiver) await new Promise((resolve) => receiver.close(resolve));
   fs.rmSync(data, { recursive: true, force: true });
