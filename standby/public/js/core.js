@@ -44,11 +44,16 @@ var memToken = null;
 function getToken() {
   try { return window.localStorage.getItem(TOKEN_KEY) || memToken; } catch (e) { return memToken; }
 }
-// Lock in another tab of this browser removes the stored token: this tab
-// locks too (it would otherwise keep its in-memory copy).
+// Lock in another tab of this browser removes the stored token (or the
+// storage is cleared, key null): this tab locks too. That includes a tab
+// opened after login, which read the token from storage and so has no
+// in-memory copy: it counts if a token was there (oldValue) or a password
+// is set.
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('storage', function (e) {
-    if (e.key === TOKEN_KEY && !e.newValue && memToken) { memToken = null; location.reload(); }
+    if ((e.key !== TOKEN_KEY && e.key !== null) || e.newValue) return;
+    var hadToken = !!(e.oldValue || memToken || (typeof authInfo !== 'undefined' && authInfo.required));
+    if (hadToken) { memToken = null; location.reload(); }
   });
 }
 function setToken(t) {

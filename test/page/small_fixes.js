@@ -176,9 +176,21 @@ section('small fixes', async () => {
   check('small fixes: editing a custom source\'s URL drops its old test result', global.priceSourceStatus.source1 === undefined, global.priceSourceStatus.source1);
 
   // Lock in another tab of this browser locks this one too (a reload to
-  // the login screen); last, as it reloads the page.
-  global.memToken = 'token-from-this-tab';
-  const since = appLoads;
-  appWin().dispatchEvent(new (appWin().StorageEvent)('storage', { key: 'standby.sessionToken', newValue: null }));
-  check('small fixes: Lock in another tab reloads this one', await waitForLoad(since), 'loads=' + appLoads);
+  // the login screen); last, as it reloads the page. Another key changing
+  // does not.
+  const storageEvent = (init) => appWin().dispatchEvent(new (appWin().StorageEvent)('storage', init));
+  let since = appLoads;
+  storageEvent({ key: 'standby.something-else', oldValue: 'a', newValue: null });
+  check('small fixes: another stored key changing does not reload', !(await waitForLoad(since, 800)), 'loads=' + appLoads);
+  // A tab opened after login read the token from storage: no in-memory
+  // copy, but the removed token was there.
+  global.memToken = null;
+  since = appLoads;
+  storageEvent({ key: 'standby.sessionToken', oldValue: 'token-from-login', newValue: null });
+  check('small fixes: Lock in another tab reloads a tab opened after login', await waitForLoad(since), 'loads=' + appLoads);
+  // Storage cleared in another tab (key null) with a password set.
+  global.authInfo.required = true;
+  since = appLoads;
+  storageEvent({ key: null, oldValue: null, newValue: null });
+  check('small fixes: storage cleared in another tab reloads this one when a password is set', await waitForLoad(since), 'loads=' + appLoads);
 });
