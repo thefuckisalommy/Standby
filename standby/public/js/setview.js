@@ -94,13 +94,6 @@ function setvMatches(key, q) {
   return text.indexOf(q) !== -1;
 }
 
-function setvEl(tag, cls, text) {
-  var el = document.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
 function renderSetNav() {
   var box = $('setnav-groups');
   if (!box) return;
@@ -111,25 +104,25 @@ function renderSetNav() {
     var keys = g.cards.filter(function (k) { return setvCardShown(k) && setvMatches(k, q); });
     if (!keys.length) return;
     any = true;
-    var grp = setvEl('div', 'setnav-group');
-    grp.appendChild(setvEl('div', 'setnav-k', g.title));
-    var list = setvEl('div', 'setnav-list');
+    var grp = mkEl('div', 'setnav-group');
+    grp.appendChild(mkEl('div', 'setnav-k', g.title));
+    var list = mkEl('div', 'setnav-list');
     keys.forEach(function (k) {
-      var item = setvEl('button', 'setnav-item' + (k === setvCard ? ' on' : ''));
+      var item = mkEl('button', 'setnav-item' + (k === setvCard ? ' on' : ''));
       item.type = 'button';
       var st = setvState(k);
-      if (st.dot) item.appendChild(setvEl('span', 'dot ' + st.dot));
-      item.appendChild(setvEl('span', 'setnav-name', SETV_CARDS[k].name));
-      if (setvDirty[k]) item.appendChild(setvEl('span', 'setnav-dirty', '●'));
-      item.appendChild(setvEl('span', 'setnav-v', st.text));
-      item.appendChild(setvEl('span', 'setnav-chev', '›'));
+      if (st.dot) item.appendChild(mkEl('span', 'dot ' + st.dot));
+      item.appendChild(mkEl('span', 'setnav-name', SETV_CARDS[k].name));
+      if (setvDirty[k]) item.appendChild(mkEl('span', 'setnav-dirty', '●'));
+      item.appendChild(mkEl('span', 'setnav-v', st.text));
+      item.appendChild(mkEl('span', 'setnav-chev', '›'));
       item.addEventListener('click', function () { setvShow(g.id, k); });
       list.appendChild(item);
     });
     grp.appendChild(list);
     box.appendChild(grp);
   });
-  if (!any) box.appendChild(setvEl('p', 'muted setnav-none', 'No setting matches “' + setvQuery.trim() + '”.'));
+  if (!any) box.appendChild(mkEl('p', 'muted setnav-none', 'No setting matches “' + setvQuery.trim() + '”.'));
 }
 
 function setvApply() {

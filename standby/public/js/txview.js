@@ -74,13 +74,6 @@ function txvLeftText(ms) {
 var txvOpenTx = {}; // tx id -> true while its Details are open in the detail
 var txvHistOpen = {};
 
-function txvEl(tag, cls, text) {
-  var el = document.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
 var TXV_TYPE = {
   checkin: ['Check-in', 't-checkin'], price: ['Price', 't-price'], utxo: ['UTXO', 't-utxo'],
   blockheight: ['Block', 't-block'], setdate: ['Date', 't-date'], feemarket: ['Fees', 't-fee'], manual: ['Manual', 't-manual'],
@@ -139,31 +132,31 @@ function txvRuleWords(rule, ts) {
 // The trigger lines: type (with AND / OR before every rule after the
 // first), the words, an inline bar for check-in, and the Met pill.
 function txvRuleLines(holder) {
-  var box = txvEl('div', 'txv-rules');
+  var box = mkEl('div', 'txv-rules');
   var set = triggerSetOf(holder);
   var states = triggerStatesOf(holder);
   set.rules.forEach(function (rule, i) {
     var ty = TXV_TYPE[rule.type] || TXV_TYPE.manual;
-    var line = txvEl('div', 'txv-rl');
-    var tyEl = txvEl('span', 'txv-ty ' + ty[1]);
-    if (i > 0) tyEl.appendChild(txvEl('i', 'txv-op', set.op === 'AND' ? 'AND' : 'OR'));
-    tyEl.appendChild(txvEl('span', '', ty[0]));
+    var line = mkEl('div', 'txv-rl');
+    var tyEl = mkEl('span', 'txv-ty ' + ty[1]);
+    if (i > 0) tyEl.appendChild(mkEl('i', 'txv-op', set.op === 'AND' ? 'AND' : 'OR'));
+    tyEl.appendChild(mkEl('span', '', ty[0]));
     line.appendChild(tyEl);
     var words = txvRuleWords(rule, states[i]);
-    var cr = txvEl('span', 'txv-cr');
+    var cr = mkEl('span', 'txv-cr');
     if (words.frac !== null) {
-      var bar = txvEl('span', 'txv-mini');
-      var fill = txvEl('i');
+      var bar = mkEl('span', 'txv-mini');
+      var fill = mkEl('i');
       fill.style.width = Math.round(Math.max(0, Math.min(1, words.frac)) * 100) + '%';
       bar.appendChild(fill);
       cr.appendChild(bar);
     }
-    var crt = txvEl('span', 'txv-crt', words.text);
+    var crt = mkEl('span', 'txv-crt', words.text);
     crt.title = triggerCondition(rule) + ' · ' + triggerStateLine(rule, states[i] || {});
     cr.appendChild(crt);
     line.appendChild(cr);
     var pill = ruleStatePill(rule, states[i] || {});
-    line.appendChild(pill ? txvEl('span', 'pill txv-st ' + pill.cls, pill.text) : txvEl('span', ''));
+    line.appendChild(pill ? mkEl('span', 'pill txv-st ' + pill.cls, pill.text) : mkEl('span', ''));
     box.appendChild(line);
   });
   return box;
@@ -192,58 +185,58 @@ function txvTxState(t, overlaps) {
 function txvFeeDot(t) {
   var v = txFeeVerdict(t);
   if (!v || typeof t.feeRateSatVb !== 'number' || !isFinite(t.feeRateSatVb)) return null;
-  var el = txvEl('span', 'txv-fr ' + feeVerdictCls(v), fmtRate(t.feeRateSatVb) + ' sat/vB');
+  var el = mkEl('span', 'txv-fr ' + feeVerdictCls(v), fmtRate(t.feeRateSatVb) + ' sat/vB');
   el.title = 'Fee risk: ' + v.replace(' Risk', '');
   return el;
 }
 
 function txvSwitch(it) {
-  var tog = txvEl('label', 'switch small green txv-arm');
+  var tog = mkEl('label', 'switch small green txv-arm');
   tog.title = it.holder.enabled ? 'Armed: will broadcast when it fires' : 'Disarmed: will not broadcast';
-  var cb = txvEl('input');
+  var cb = mkEl('input');
   cb.type = 'checkbox';
   cb.checked = it.holder.enabled !== false;
   cb.addEventListener('change', function () {
     toggleSet(it.holder.id, cb.checked);
   });
   tog.appendChild(cb);
-  tog.appendChild(txvEl('span', 'slider'));
+  tog.appendChild(mkEl('span', 'slider'));
   // Switching never opens the transaction.
   tog.addEventListener('click', function (e) { if (e && e.stopPropagation) e.stopPropagation(); });
   return tog;
 }
 
 function txvRow(it, overlaps) {
-  var row = txvEl('div', 'txv-row');
+  var row = mkEl('div', 'txv-row');
   row.dataset.key = it.key;
   row.dataset.armed = armedAttr(it.holder, it.st);
   row.tabIndex = 0;
   if (it.key === txvSelected) row.classList.add('sel');
-  var r1 = txvEl('div', 'txv-r1');
-  r1.appendChild(txvEl('span', 'txv-name', txvName(it)));
-  r1.appendChild(txvEl('span', 'txv-chev', '›'));
+  var r1 = mkEl('div', 'txv-r1');
+  r1.appendChild(mkEl('span', 'txv-name', txvName(it)));
+  r1.appendChild(mkEl('span', 'txv-chev', '›'));
   if (it.section === 'active') {
-    var arm = txvEl('span', 'txv-armwrap');
-    if (it.holder.enabled === false) arm.appendChild(txvEl('span', 'pill muted txv-st', 'Disarmed'));
+    var arm = mkEl('span', 'txv-armwrap');
+    if (it.holder.enabled === false) arm.appendChild(mkEl('span', 'pill muted txv-st', 'Disarmed'));
     arm.appendChild(txvSwitch(it));
     r1.appendChild(arm);
   }
   row.appendChild(r1);
   row.appendChild(txvRuleLines(it.holder));
-  var txs = txvEl('div', 'txv-txs');
+  var txs = mkEl('div', 'txv-txs');
   it.members.forEach(function (t, i) {
-    var line = txvEl('div', 'txv-tl');
-    line.appendChild(txvEl('span', 'txv-tn', it.members.length > 1 ? 'Tx ' + (i + 1) : 'Tx'));
-    var to = txvEl('span', 'txv-to', txvTxRef(t, 6, 4));
+    var line = mkEl('div', 'txv-tl');
+    line.appendChild(mkEl('span', 'txv-tn', it.members.length > 1 ? 'Tx ' + (i + 1) : 'Tx'));
+    var to = mkEl('span', 'txv-to', txvTxRef(t, 6, 4));
     to.title = t.txid || '';
     line.appendChild(to);
-    var right = txvEl('span', 'txv-tr');
+    var right = mkEl('span', 'txv-tr');
     var st = txvTxState(t, overlaps);
-    if (st) right.appendChild(txvEl('span', 'pill ' + st.cls, st.text));
+    if (st) right.appendChild(mkEl('span', 'pill ' + st.cls, st.text));
     var fd = txvFeeDot(t);
     if (fd) right.appendChild(fd);
     line.appendChild(right);
-    line.appendChild(txvEl('span', 'txv-amt', fmtBtc(t.totalOutSats)));
+    line.appendChild(mkEl('span', 'txv-amt', fmtBtc(t.totalOutSats)));
     txs.appendChild(line);
   });
   row.appendChild(txs);
@@ -280,17 +273,17 @@ function txvActions(it) {
 }
 
 function txvSec(title, right) {
-  var sec = txvEl('div', 'txv-sec');
-  var h = txvEl('div', 'txv-sh');
-  h.appendChild(txvEl('span', 'txv-k', title));
+  var sec = mkEl('div', 'txv-sec');
+  var h = mkEl('div', 'txv-sh');
+  h.appendChild(mkEl('span', 'txv-k', title));
   if (right) h.appendChild(right);
   sec.appendChild(h);
   return sec;
 }
 
 function txvKv(box, k, v, onClick) {
-  box.appendChild(txvEl('span', 'txv-dk', k));
-  var vv = txvEl('span', 'txv-dv', v);
+  box.appendChild(mkEl('span', 'txv-dk', k));
+  var vv = mkEl('span', 'txv-dv', v);
   if (onClick) { vv.classList.add('txv-link'); vv.addEventListener('click', onClick); }
   box.appendChild(vv);
 }
@@ -299,22 +292,22 @@ function txvKv(box, k, v, onClick) {
 // (inputs, outputs, fee and risk, txid, route, locktime, when added); any
 // problem or warning at the bottom.
 function txvTxBlock(it, t, i, overlaps) {
-  var b = txvEl('div', 'txv-txb');
-  var l1 = txvEl('div', 'txv-txb1');
-  l1.appendChild(txvEl('b', '', it.members.length > 1 ? 'Tx ' + (i + 1) : 'Tx'));
-  var tid = txvEl('span', 'mono txv-link', t.txid.slice(0, 16) + '…');
+  var b = mkEl('div', 'txv-txb');
+  var l1 = mkEl('div', 'txv-txb1');
+  l1.appendChild(mkEl('b', '', it.members.length > 1 ? 'Tx ' + (i + 1) : 'Tx'));
+  var tid = mkEl('span', 'mono txv-link', t.txid.slice(0, 16) + '…');
   tid.title = 'Show the full TXID';
   tid.addEventListener('click', function () { showTxidPopout(t); });
   l1.appendChild(tid);
-  l1.appendChild(txvEl('span', 'mono txv-v', fmtBtc(t.totalOutSats) + ' BTC'));
+  l1.appendChild(mkEl('span', 'mono txv-v', fmtBtc(t.totalOutSats) + ' BTC'));
   b.appendChild(l1);
   var open = !!txvOpenTx[t.id];
-  var tog = txvEl('button', 'txv-more', (open ? '⌄ ' : '› ') + 'Details');
+  var tog = mkEl('button', 'txv-more', (open ? '⌄ ' : '› ') + 'Details');
   tog.type = 'button';
   tog.addEventListener('click', function () { txvOpenTx[t.id] = !txvOpenTx[t.id]; renderTxIndex(); });
   b.appendChild(tog);
   if (open) {
-    var d = txvEl('div', 'txv-dl');
+    var d = mkEl('div', 'txv-dl');
     var io = t.detail;
     if (io && Array.isArray(io.inputs)) {
       io.inputs.forEach(function (inp, k) {
@@ -329,10 +322,10 @@ function txvTxBlock(it, t, i, overlaps) {
     }
     if (t.feeSats !== null && t.feeSats !== undefined) {
       var fv = txFeeVerdict(t);
-      d.appendChild(txvEl('span', 'txv-dk', 'Fee'));
-      var fee = txvEl('span', 'txv-dv', fmtFeeSats(t.feeSats) + ' sats · ' + fmtRate(t.feeRateSatVb) + ' sat/vB');
+      d.appendChild(mkEl('span', 'txv-dk', 'Fee'));
+      var fee = mkEl('span', 'txv-dv', fmtFeeSats(t.feeSats) + ' sats · ' + fmtRate(t.feeRateSatVb) + ' sat/vB');
       if (fv) {
-        var pill = txvEl('span', 'pill txv-link ' + feeVerdictCls(fv), fv);
+        var pill = mkEl('span', 'pill txv-link ' + feeVerdictCls(fv), fv);
         pill.title = 'How this risk was worked out';
         pill.addEventListener('click', function () { showFeePopout(t, txFeeVerdict(t) || fv); });
         fee.appendChild(pill);
@@ -350,16 +343,16 @@ function txvTxBlock(it, t, i, overlaps) {
   // Problems and warnings last.
   var st = txvTxState(t, overlaps);
   if (st && st.text !== 'Shared input') {
-    var sl = txvEl('div', 'txv-txs-state');
-    sl.appendChild(txvEl('span', 'pill ' + st.cls, st.text));
+    var sl = mkEl('div', 'txv-txs-state');
+    sl.appendChild(mkEl('span', 'pill ' + st.cls, st.text));
     b.appendChild(sl);
   }
-  if (t.release || t.broadcasted) b.appendChild(txvEl('div', broadcastLineCls(t) + ' txv-txl', txReleaseLine(t)));
+  if (t.release || t.broadcasted) b.appendChild(mkEl('div', broadcastLineCls(t) + ' txv-txl', txReleaseLine(t)));
   var dr = dryRunResults[t.id];
-  if (dr && dr.verdict === 'timelocked') b.appendChild(txvEl('div', 'txv-txw', dr.text));
+  if (dr && dr.verdict === 'timelocked') b.appendChild(mkEl('div', 'txv-txw', dr.text));
   (overlaps[t.id] || []).forEach(function (w) {
     var n = String(w.others).split(', ').length;
-    var line = txvEl('div', 'txv-txw', 'Shares an input with ' + (n > 2 ? n + ' other transactions' : w.others) + ': only one of them can confirm.');
+    var line = mkEl('div', 'txv-txw', 'Shares an input with ' + (n > 2 ? n + ' other transactions' : w.others) + ': only one of them can confirm.');
     line.title = 'Input ' + shortInput(w.input) + ' is also spent by ' + w.others;
     b.appendChild(line);
   });
@@ -372,20 +365,20 @@ function renderTxPanel(it, overlaps) {
   panel.innerHTML = '';
   if (!it) { panel.style.display = 'none'; return; }
   panel.style.display = '';
-  var h = txvEl('div', 'txv-dhead');
-  var t1 = txvEl('div', 'txv-dt');
-  t1.appendChild(txvEl('h2', '', txvName(it)));
-  var arm = txvEl('span', 'txv-armwrap');
+  var h = mkEl('div', 'txv-dhead');
+  var t1 = mkEl('div', 'txv-dt');
+  t1.appendChild(mkEl('h2', '', txvName(it)));
+  var arm = mkEl('span', 'txv-armwrap');
   var pillText = setPillText(it.holder, it.st);
   var pillCls = it.st.cls;
   if (pillCls === 'ok' && it.members.some(function (t) { return overlaps[t.id] && overlaps[t.id].length; })) pillCls = 'warn';
-  arm.appendChild(txvEl('span', 'pill ' + pillCls, pillText));
+  arm.appendChild(mkEl('span', 'pill ' + pillCls, pillText));
   if (it.section === 'active') arm.appendChild(txvSwitch(it));
   t1.appendChild(arm);
   h.appendChild(t1);
-  var acts = txvEl('div', 'txv-acts');
+  var acts = mkEl('div', 'txv-acts');
   txvActions(it).forEach(function (a) {
-    var b = txvEl('button', a[1], a[0]);
+    var b = mkEl('button', a[1], a[0]);
     b.type = 'button';
     b.disabled = a[2];
     if (a[3]) b.title = a[3];
@@ -395,18 +388,18 @@ function renderTxPanel(it, overlaps) {
   h.appendChild(acts);
   panel.appendChild(h);
   // Two boxes: what it sends, and what it is made of.
-  var boxes = txvEl('div', 'txv-boxes');
+  var boxes = mkEl('div', 'txv-boxes');
   var sum = txvSum(it);
-  var b1 = txvEl('div', 'txv-box');
-  b1.appendChild(txvEl('span', 'txv-k', it.section === 'active' ? 'Sends' : 'Sent'));
-  b1.appendChild(txvEl('div', 'txv-bv', fmtBtc(sum) + ' BTC'));
-  b1.appendChild(txvEl('div', 'txv-bs', fmtSats(sum) + ' sats'));
+  var b1 = mkEl('div', 'txv-box');
+  b1.appendChild(mkEl('span', 'txv-k', it.section === 'active' ? 'Sends' : 'Sent'));
+  b1.appendChild(mkEl('div', 'txv-bv', fmtBtc(sum) + ' BTC'));
+  b1.appendChild(mkEl('div', 'txv-bs', fmtSats(sum) + ' sats'));
   boxes.appendChild(b1);
   var rs = triggerSetOf(it.holder);
-  var b2 = txvEl('div', 'txv-box');
-  b2.appendChild(txvEl('span', 'txv-k', 'Made of'));
-  b2.appendChild(txvEl('div', 'txv-bv', it.members.length + (it.members.length === 1 ? ' transaction' : ' transactions')));
-  b2.appendChild(txvEl('div', 'txv-bs', rs.rules.length === 1 ? '1 trigger'
+  var b2 = mkEl('div', 'txv-box');
+  b2.appendChild(mkEl('span', 'txv-k', 'Made of'));
+  b2.appendChild(mkEl('div', 'txv-bv', it.members.length + (it.members.length === 1 ? ' transaction' : ' transactions')));
+  b2.appendChild(mkEl('div', 'txv-bs', rs.rules.length === 1 ? '1 trigger'
     : rs.rules.length + ' triggers, ' + (rs.op === 'AND' ? 'all must hold (AND)' : 'any one fires it (OR)')));
   boxes.appendChild(b2);
   panel.appendChild(boxes);
@@ -425,13 +418,13 @@ function renderTxPanel(it, overlaps) {
   if (lastRuns.some(Boolean)) {
     var newest = lastRuns.filter(Boolean).map(function (e) { return e.ts; }).sort().pop();
     var dsec = txvSec('Last dry run · ' + txvDate(newest));
-    var dl = txvEl('div', 'txv-checks');
+    var dl = mkEl('div', 'txv-checks');
     lastRuns.forEach(function (e, i) {
       if (!e) return;
       var item = logsBlogItem(e);
-      var c = txvEl('span', 'txv-ck ' + item.result.cls);
-      c.appendChild(txvEl('i', '', item.result.cls === 'ok' ? '✓' : '!'));
-      c.appendChild(txvEl('span', '', (it.members.length > 1 ? 'Tx ' + (i + 1) + ': ' : '') + item.what));
+      var c = mkEl('span', 'txv-ck ' + item.result.cls);
+      c.appendChild(mkEl('i', '', item.result.cls === 'ok' ? '✓' : '!'));
+      c.appendChild(mkEl('span', '', (it.members.length > 1 ? 'Tx ' + (i + 1) + ': ' : '') + item.what));
       dl.appendChild(c);
     });
     dsec.appendChild(dl);
@@ -439,8 +432,8 @@ function renderTxPanel(it, overlaps) {
   }
   var hist = it.holder.history;
   if (Array.isArray(hist) && hist.length) {
-    var hsec = txvEl('div', 'txv-sec');
-    var htog = txvEl('button', 'txv-more', (txvHistOpen[it.key] ? '⌄ ' : '› ') + 'History');
+    var hsec = mkEl('div', 'txv-sec');
+    var htog = mkEl('button', 'txv-more', (txvHistOpen[it.key] ? '⌄ ' : '› ') + 'History');
     htog.type = 'button';
     var hlist = buildHistoryList(hist.slice().reverse());
     hlist.style.display = txvHistOpen[it.key] ? '' : 'none';
@@ -485,7 +478,7 @@ function renderTxIndex() {
   rowsEl.innerHTML = '';
   inSec.forEach(function (it) { rowsEl.appendChild(txvRow(it, overlaps)); });
   if (!inSec.length) {
-    rowsEl.appendChild(txvEl('p', 'muted txv-none', q ? 'Nothing matches “' + txvQuery.trim() + '”.'
+    rowsEl.appendChild(mkEl('p', 'muted txv-none', q ? 'Nothing matches “' + txvQuery.trim() + '”.'
       : txvSection === 'active' ? 'No transactions yet. Add a pre-signed transaction to get started.'
       : txvSection === 'pending' ? 'Nothing waiting to confirm.' : 'Nothing archived yet.'));
   }

@@ -26,6 +26,14 @@ function setMsg(el, text, ok) {
   // warning, e.g. a timelocked dry run).
   el.style.color = ok === false ? '#f87171' : ok === 'warn' ? '#fbbf24' : '';
 }
+// A new element with an optional class and text (the page's one helper
+// for building DOM).
+function mkEl(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
 
 // With a login required, the session token is kept in localStorage
 // (scoped to this origin, host and port, so no other app on the host can

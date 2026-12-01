@@ -100,10 +100,10 @@ function feeEstimatesToRecommended(estimates) {
   return out;
 }
 
-// Current fees from one node: /api/v1/fees/recommended, or Esplora's /fee-
-// estimates when that 404s. Throws on anything unusable; the caller then
-// skips the Critical check.
-async function fetchCurrentFeesFromNode(base) {
+// Current fees from one node, as { fees, source }: /api/v1/fees/recommended
+// ('mempool'), or Esplora's /fee-estimates when that 404s ('esplora', or
+// 'core' for an RPC node). Throws on anything unusable.
+async function nodeFeesWithSource(base) {
   let res;
   try {
     res = await mempoolReq('/api/v1/fees/recommended', 'GET', undefined, base);
@@ -116,8 +116,8 @@ async function fetchCurrentFeesFromNode(base) {
     const econ = data && data.economyFee;
     if (typeof econ !== 'number' || !Number.isFinite(econ) || econ < 0) throw new Error('fees/recommended has no usable economyFee');
     return {
-      fastestFee: data.fastestFee, halfHourFee: data.halfHourFee,
-      hourFee: data.hourFee, economyFee: econ, minimumFee: data.minimumFee,
+      fees: { fastestFee: data.fastestFee, halfHourFee: data.halfHourFee, hourFee: data.hourFee, economyFee: econ, minimumFee: data.minimumFee },
+      source: 'mempool',
     };
   }
   if (res.status !== 404) throw new Error('fees/recommended answered HTTP ' + res.status);
@@ -131,7 +131,13 @@ async function fetchCurrentFeesFromNode(base) {
   try { data = JSON.parse(res.body); } catch { throw new Error('fee-estimates body is not JSON'); }
   const mapped = feeEstimatesToRecommended(data);
   if (!mapped) throw new Error('fee-estimates has no usable economy rate');
-  return mapped;
+  return { fees: mapped, source: rpc.isRpcBase(base) ? 'core' : 'esplora' };
+}
+
+// Current fees from one node (the tiers). Throws on anything unusable;
+// the caller then skips the Critical check.
+async function fetchCurrentFeesFromNode(base) {
+  return (await nodeFeesWithSource(base)).fees;
 }
 
 // Current fees, primary first; the secondary only when the primary cannot
@@ -165,40 +171,12 @@ function feeVerdict(rate, peak, economyFee, lowMult, medMult) {
   return 'High Risk';
 }
 
-// The economy fee from one node: { fee, source } from
-// /api/v1/fees/recommended, or Esplora's 144-block rate. Throws when the
-// node has no usable fee data. The fee-market trigger, the hourly reading
-// and the node test share this.
+// The economy fee from one node: { fee, source }. The fee-market trigger,
+// the hourly reading and the node test share this. Throws when the node
+// has no usable fee data.
 async function fetchNodeFee(apiBase) {
-  let res;
-  try {
-    res = await mempoolReq('/api/v1/fees/recommended', 'GET', undefined, apiBase);
-  } catch (e) {
-    throw new Error(e.message);
-  }
-  if (res.status === 200) {
-    let data;
-    try { data = JSON.parse(res.body); } catch { throw new Error('fees/recommended body is not JSON'); }
-    const econ = data && data.economyFee;
-    if (typeof econ === 'number' && Number.isFinite(econ) && econ >= 0) {
-      return { fee: econ, source: 'mempool' };
-    }
-    throw new Error('fees/recommended has no usable economyFee');
-  }
-  if (res.status !== 404) throw new Error('fees/recommended answered HTTP ' + res.status);
-  try {
-    res = await mempoolReq('/api/fee-estimates', 'GET', undefined, apiBase);
-  } catch (e) {
-    throw new Error(e.message);
-  }
-  if (res.status !== 200) throw new Error('no fee endpoint (404 on both)');
-  let data;
-  try { data = JSON.parse(res.body); } catch { throw new Error('fee-estimates body is not JSON'); }
-  // The economy fee is the day-scale estimate everywhere, so Esplora's is
-  // the 144-block rate; without it there is no economy fee.
-  const fee = feeEstimateAtTarget(data, ESPLORA_FEE_TARGETS.economy);
-  if (typeof fee !== 'number') throw new Error('fee-estimates has no usable rates');
-  return { fee, source: rpc.isRpcBase(apiBase) ? 'core' : 'esplora' };
+  const f = await nodeFeesWithSource(apiBase);
+  return { fee: f.fees.economyFee, source: f.source };
 }
 
 // Economy fee readings, primary first; the secondary only when the primary

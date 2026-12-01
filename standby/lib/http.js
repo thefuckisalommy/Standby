@@ -5,7 +5,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { DATA_DIR, PUBLIC_DIR, ALLOWED_HOSTS_EXTRA } = require('./config');
-const { sendError } = require('./util');
+const { sendError, MIN_PASSWORD_LENGTH } = require('./util');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -126,7 +126,6 @@ function describeAllowedHosts() {
 // host-side 127.0.0.1 mapping is the boundary); a warning for a password
 // under 12 characters. STANDBY_ALLOWED_HOSTS only widens access, so it
 // never silences a warning.
-const MIN_PASSWORD_LENGTH = 12;
 function startupSecurityNotes({ bind, deployment, password, appPassword }) {
   const warnings = [];
   const info = [];
@@ -180,4 +179,4 @@ function saveMutation(mutator) {
   return fresh;
 }
 
-module.exports = { serveStatic, sendError, hostAllowed, describeAllowedHosts, startupSecurityNotes, MIN_PASSWORD_LENGTH, fetchSiteAllowed, csrfAllowed, saveMutation, setSecurityHeaders, CSP };
+module.exports = { serveStatic, sendError, hostAllowed, describeAllowedHosts, startupSecurityNotes, fetchSiteAllowed, csrfAllowed, saveMutation, setSecurityHeaders, CSP };

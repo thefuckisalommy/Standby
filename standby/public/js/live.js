@@ -282,25 +282,23 @@ async function broadcastArmed() {
       + broadcastRouteText(toSend)
       + (staleN ? ' ' + plural(staleN, 'stale transaction') + ' ' + (staleN === 1 ? 'is' : 'are') + ' skipped.' : '')
       + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
-    function () { runBroadcastAll([], true, 'Broadcast armed', armedSets); },
+    function () { runBroadcastAll('Broadcast armed', armedSets); },
     'Broadcast — I understand');
 }
 
-// The Broadcast Armed run after the confirm: armed txs via armedOnly,
-// armed sets one at a time; results combined in one pop-out.
-async function runBroadcastAll(targets, armedOnly, label, setTargets) {
-  setTargets = setTargets || [];
-  if (!targets.length && !setTargets.length) {
+// The Broadcast Armed run after the confirm: the armed sets one at a time
+// (every transaction is in a set); results combined in one pop-out.
+async function runBroadcastAll(label, setTargets) {
+  if (!setTargets.length) {
     setMsg($('arm-all-msg'), 'Nothing to broadcast — no armed transactions to broadcast.', true);
     return;
   }
-  // Standalone targets only; a label-less one reads its short txid.
-  var names = targets.map(txDisplayName);
+  var names = [];
   setTargets.forEach(function (s) {
     var n = setMembersOf(s).length;
     names.push((s.label || 'Untitled set') + ' (set: ' + n + ' transaction' + (n === 1 ? '' : 's') + ')');
   });
-  var txCount = targets.length + setTargets.reduce(function (n, s) { return n + setSendable(s).toSend.length; }, 0);
+  var txCount = setTargets.reduce(function (n, s) { return n + setSendable(s).toSend.length; }, 0);
   showDetails(label + ' — broadcasting',
     'Attempting to broadcast ' + txCount + ' transaction' + (txCount === 1 ? '' : 's')
       + (setTargets.length ? ' in ' + setTargets.length + ' trigger set' + (setTargets.length === 1 ? '' : 's') : '') + '…',
@@ -309,12 +307,6 @@ async function runBroadcastAll(targets, armedOnly, label, setTargets) {
     }).join('') + '</ul>');
   try {
     var allResults = [];
-    if (targets.length) {
-      var body = { ids: targets.map(function (t) { return t.id; }) };
-      if (armedOnly) body.armedOnly = true;
-      var r = await api('POST', '/api/broadcast/all', body);
-      allResults = allResults.concat(r.results || []);
-    }
     for (var si = 0; si < setTargets.length; si++) {
       var sr = await api('POST', '/api/bitcoin/sets/' + encodeURIComponent(setTargets[si].id) + '/broadcast', {});
       allResults = allResults.concat(sr.results || []);
@@ -537,7 +529,7 @@ function patchReadinessRows() {
       var ment = readinessEls[m.id];
       if (!ment) return;
       fillMemberLeft(ment.left, m, i + 1);
-      ment.amt.textContent = readinessMemberParts(m, i + 1).amt;
+      ment.amt.textContent = readinessMemberAmt(m);
       syncMemberFeePill(ment, m);
     });
   });

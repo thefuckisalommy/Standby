@@ -579,8 +579,7 @@ function bech32Encode(hrp, witver, program) {
 // An output's destination: { type, address }, address null for OP_RETURN
 // and unknown scripts. No hashing needed.
 function scriptPubKeyInfo(scriptHex) {
-  let script;
-  try { script = Buffer.from(scriptHex || '', 'hex'); } catch { return { type: 'nonstandard', address: null }; }
+  const script = Buffer.from(scriptHex || '', 'hex');
   // P2PKH: OP_DUP OP_HASH160 <20> OP_EQUALVERIFY OP_CHECKSIG
   if (script.length === 25 && script[0] === 0x76 && script[1] === 0xa9 && script[2] === 0x14 && script[23] === 0x88 && script[24] === 0xac) {
     return { type: 'P2PKH', address: base58checkEncode(0x00, script.subarray(3, 23)) };

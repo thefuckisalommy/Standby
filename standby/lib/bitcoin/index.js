@@ -52,7 +52,6 @@ module.exports = {
   fetchPriceFromProvider: prices.fetchPriceFromProvider,
   fetchPriceReadings: prices.fetchPriceReadings,
   combinePriceReadings: prices.combinePriceReadings,
-  priceConsensus: prices.priceConsensus,
   normalizePriceSourceValue: prices.normalizePriceSourceValue,
   priceSourceKey: prices.priceSourceKey,
   resolvePriceSource: prices.resolvePriceSource,
@@ -66,4 +65,5 @@ module.exports = {
   nodeCheckedAt: nodes.nodeCheckedAt,
   clearOutspendCache: outspends.clearOutspendCache,
   DEFAULT_PUBLIC_API_URL: nodes.DEFAULT_PUBLIC_API_URL,
+  DEFAULT_SECONDARY_API_URL: nodes.DEFAULT_SECONDARY_API_URL,
 };

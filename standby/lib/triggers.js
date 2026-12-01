@@ -40,6 +40,12 @@ function toTriggerSet(input) {
   return r.trigger ? { op: 'OR', rules: [r.trigger] } : store.defaultTriggerSet();
 }
 
+// A set-date rule's date as shown ("Jan 1, 2030, 9:00 AM").
+function setDateShown(fireAt) {
+  const d = new Date(fireAt);
+  return Number.isFinite(d.getTime()) ? d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : String(fireAt);
+}
+
 // One rule's condition without the "Fires when" lead — the piece a
 // multi-rule condition joins with AND / OR.
 function ruleConditionShort(rule) {
@@ -51,6 +57,8 @@ function ruleConditionShort(rule) {
       return 'BTC price ' + (t.params.op === '>=' ? '≥' : '≤') + ' $' + t.params.value.toLocaleString('en-US');
     case 'utxo': {
       const parts = String(t.params.outpoint || '').split(':');
+      // The UTXO confirmation mode in words: the default (1) reads "is
+      // spent"; 0 and N > 1 say so.
       const confs = (t.params.confirmations === 0) ? 0 : (t.params.confirmations || 1);
       const suffix = confs === 0 ? ' (unconfirmed)' : (confs === 1 ? '' : ' (' + confs + ' confirmations)');
       return 'UTXO ' + (parts[0] || '').slice(0, 4) + '…:' + (parts[1] || '') + ' is spent' + suffix;
@@ -59,11 +67,8 @@ function ruleConditionShort(rule) {
       return 'never — manual only';
     case 'blockheight':
       return 'the chain reaches block ' + Number(t.params.targetHeight).toLocaleString('en-US');
-    case 'setdate': {
-      const d = new Date(t.params.fireAt);
-      const shown = Number.isFinite(d.getTime()) ? d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : String(t.params.fireAt);
-      return 'the date ' + shown + ' is reached';
-    }
+    case 'setdate':
+      return 'the date ' + setDateShown(t.params.fireAt) + ' is reached';
     case 'feemarket':
       return 'tx fees are ' + (t.params.direction === 'above' ? '>= ' : '<= ') + Number(t.params.maxFeeRate).toLocaleString('en-US') + ' sat/vB';
     default:
@@ -71,36 +76,14 @@ function ruleConditionShort(rule) {
   }
 }
 
-// One rule's condition in full.
+// One rule's condition in full: "Fires when" and the short form, except
+// Manual and set-date, which read on their own.
 function singleTriggerConditionText(trigger) {
   const t = (trigger && trigger.type) ? trigger : store.defaultTrigger();
-  switch (t.type) {
-    case 'checkin':
-      return "Fires when you don't check in for " + t.params.thresholdDays + (t.params.thresholdDays === 1 ? ' day' : ' days');
-    case 'price':
-      return 'Fires when BTC price ' + (t.params.op === '>=' ? '≥' : '≤') + ' $' + t.params.value.toLocaleString('en-US');
-    case 'utxo': {
-      const parts = String(t.params.outpoint || '').split(':');
-      // The UTXO confirmation mode in words: the default (1) reads "is
-      // spent"; 0 and N > 1 say so.
-      const confs = (t.params.confirmations === 0) ? 0 : (t.params.confirmations || 1);
-      const suffix = confs === 0 ? ' (unconfirmed)' : (confs === 1 ? '' : ' (' + confs + ' confirmations)');
-      return 'Fires when UTXO ' + (parts[0] || '').slice(0, 4) + '…:' + (parts[1] || '') + ' is spent' + suffix;
-    }
-    case 'manual':
-      return 'Never fires — manual only';
-    case 'blockheight':
-      return 'Fires when the chain reaches block ' + Number(t.params.targetHeight).toLocaleString('en-US');
-    case 'setdate': {
-      const d = new Date(t.params.fireAt);
-      const shown = Number.isFinite(d.getTime()) ? d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : String(t.params.fireAt);
-      return 'Fires on ' + shown;
-    }
-    case 'feemarket':
-      return 'Fires when tx fees are ' + (t.params.direction === 'above' ? '>= ' : '<= ') + Number(t.params.maxFeeRate).toLocaleString('en-US') + ' sat/vB';
-    default:
-      return '';
-  }
+  if (t.type === 'manual') return 'Never fires — manual only';
+  if (t.type === 'setdate') return 'Fires on ' + setDateShown(t.params.fireAt);
+  const short = ruleConditionShort(t);
+  return short ? 'Fires when ' + short : '';
 }
 
 // The rule types stamped on a release record: those that fired, or the

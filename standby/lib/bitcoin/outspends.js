@@ -131,7 +131,7 @@ async function mempoolOutspend(prevTxid, prevVout, apiBase, ttlMs, skipBatch) {
       if (shape === 'batch') {
         // Cache only the requested outpoint: caching its siblings would
         // plant answers nobody asked for.
-        const arr = await mempoolOutspends(prevTxid, apiBase, ttlMs, prevVout);
+        const arr = await mempoolOutspends(prevTxid, apiBase, prevVout);
         if (arr === null) continue; // batch cannot answer — try the singular
         // The batch answered, so this base serves it. A missing entry for
         // this vout still gets the singular, which may know an output the
@@ -169,7 +169,7 @@ async function mempoolOutspend(prevTxid, prevVout, apiBase, ttlMs, skipBatch) {
 // caller can try the singular. With cacheVout only that output is cached,
 // so a batch fetched for one outpoint never plants answers for its
 // siblings.
-async function mempoolOutspends(prevTxid, apiBase, ttlMs, cacheVout) {
+async function mempoolOutspends(prevTxid, apiBase, cacheVout) {
   const key = apiBase + '|' + prevTxid;
   const inflight = outspendsInflight.get(key);
   if (inflight) return inflight;
@@ -196,12 +196,12 @@ async function mempoolOutspends(prevTxid, apiBase, ttlMs, cacheVout) {
 // Batch outspend check, primary first: { txid, results, unknown,
 // checkedVia, checkedBase, error? } (results null when unknown). A 404 is
 // inconclusive, so the next endpoint is asked.
-async function checkOutspends(prevTxid, endpoints, ttlMs) {
+async function checkOutspends(prevTxid, endpoints) {
   const errors = [];
   let first404 = null;
   for (const ep of endpoints) {
     try {
-      const arr = await mempoolOutspends(prevTxid, ep.base, ttlMs);
+      const arr = await mempoolOutspends(prevTxid, ep.base);
       if (arr === null) {
         if (!first404) first404 = ep;
         continue;
@@ -252,7 +252,7 @@ async function checkOutspendsCached(prevTxid, endpoints, ttlMs, watched) {
       return { txid: prevTxid, results, unknown: false, checkedVia: primary.label, checkedBase: primary.base };
     }
   }
-  return checkOutspends(prevTxid, endpoints, ttlMs);
+  return checkOutspends(prevTxid, endpoints);
 }
 
 // One outspend answer as checkOutspend returns it. A missing entry is

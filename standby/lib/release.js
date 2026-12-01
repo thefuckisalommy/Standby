@@ -86,15 +86,9 @@ async function evaluateRelease(options) {
 // count as unknown); tells whether it was already due, for the 'fired'
 // transition.
 function storedRuleOutcomes(tx) {
-  const set = store.triggerOf(tx);
-  return set.rules.map((rule, i) => {
+  return store.triggerOf(tx).rules.map((rule, i) => {
     const s = rules.ruleTriggerState(tx, i);
-    const status = s ? (s.status || 'not-evaluated') : 'not-evaluated';
-    const held = status === 'grace' ? 'grace' : status === 'vacation' ? 'vacation' : status === 'held' ? 'held' : null;
-    const cls = (status === 'due' || status === 'release-due') ? 'satisfied'
-      : (status === 'unknown' || status === 'not-evaluated') ? 'unknown'
-      : held ? 'held' : 'not';
-    return { index: i, rule, fire: cls === 'satisfied', status, reason: s ? (s.reason || '') : '', held, skipped: false, cls };
+    return rules.outcomeFromStatus(i, rule, s ? (s.status || 'not-evaluated') : 'not-evaluated', s ? (s.reason || '') : '');
   });
 }
 function storedCombinedDue(tx) {

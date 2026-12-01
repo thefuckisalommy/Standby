@@ -11,13 +11,6 @@ var logsOpenKey = null; // the expanded activity entry
 var logsData = { checkins: [], blog: [] };
 var appLog = { lines: [], file: null, max: 500, level: 'all', query: '', loaded: false, boot: null };
 
-function logsEl(tag, cls, text) {
-  var el = document.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
 function logsDayLabel(d) {
   var today = new Date();
   var y = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
@@ -99,26 +92,26 @@ function renderActivity() {
   var shown = matched.filter(function (it) { return logsFilter === 'all' || it.group === logsFilter; });
   list.innerHTML = '';
   if (!shown.length) {
-    list.appendChild(logsEl('p', 'muted logs-none', items.length ? 'Nothing matches.' : 'Nothing logged yet. Dry runs, broadcasts and check-ins show here.'));
+    list.appendChild(mkEl('p', 'muted logs-none', items.length ? 'Nothing matches.' : 'Nothing logged yet. Dry runs, broadcasts and check-ins show here.'));
     return;
   }
   var lastDay = '';
   shown.forEach(function (it) {
     var d = new Date(it.ts);
     var day = isFinite(d.getTime()) ? logsDayLabel(d) : '';
-    if (day !== lastDay) { list.appendChild(logsEl('div', 'logs-day', day)); lastDay = day; }
-    var row = logsEl('div', 'logs-ev' + (it.key === logsOpenKey ? ' open' : ''));
+    if (day !== lastDay) { list.appendChild(mkEl('div', 'logs-day', day)); lastDay = day; }
+    var row = mkEl('div', 'logs-ev' + (it.key === logsOpenKey ? ' open' : ''));
     row.tabIndex = 0;
-    row.appendChild(logsEl('span', 'logs-t', isFinite(d.getTime()) ? logsTime(d) : ''));
-    row.appendChild(logsEl('span', 'logs-kind ' + it.kcls, it.kind));
-    var what = logsEl('span', 'logs-what');
-    what.appendChild(logsEl('b', '', it.name));
-    what.appendChild(logsEl('span', '', ' · ' + it.what));
+    row.appendChild(mkEl('span', 'logs-t', isFinite(d.getTime()) ? logsTime(d) : ''));
+    row.appendChild(mkEl('span', 'logs-kind ' + it.kcls, it.kind));
+    var what = mkEl('span', 'logs-what');
+    what.appendChild(mkEl('b', '', it.name));
+    what.appendChild(mkEl('span', '', ' · ' + it.what));
     row.appendChild(what);
-    var res = logsEl('span', 'logs-res');
-    res.appendChild(logsEl('span', 'pill ' + it.result.cls, it.result.text));
+    var res = mkEl('span', 'logs-res');
+    res.appendChild(mkEl('span', 'pill ' + it.result.cls, it.result.text));
     row.appendChild(res);
-    row.appendChild(logsEl('span', 'logs-chev', it.key === logsOpenKey ? '⌄' : '›'));
+    row.appendChild(mkEl('span', 'logs-chev', it.key === logsOpenKey ? '⌄' : '›'));
     row.addEventListener('click', function () {
       logsOpenKey = logsOpenKey === it.key ? null : it.key;
       renderActivity();
@@ -129,10 +122,10 @@ function renderActivity() {
 }
 
 function logsDetail(it, d) {
-  var box = logsEl('div', 'logs-evd');
+  var box = mkEl('div', 'logs-evd');
   function kv(k, v, mono) {
-    box.appendChild(logsEl('span', 'k2', k));
-    var vv = logsEl('span', mono ? 'mono' : '', v);
+    box.appendChild(mkEl('span', 'k2', k));
+    var vv = mkEl('span', mono ? 'mono' : '', v);
     box.appendChild(vv);
     return vv;
   }
@@ -150,12 +143,12 @@ function logsDetail(it, d) {
     var t = kv('TXID', e.txid, true);
     t.classList.add('logs-txid');
   }
-  var hex = logsEl('span', '');
-  var a = logsEl('button', 'linkbtn', 'Show the signed transaction');
+  var hex = mkEl('span', '');
+  var a = mkEl('button', 'linkbtn', 'Show the signed transaction');
   a.type = 'button';
   a.addEventListener('click', function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); showBroadcastDetails(e); });
   hex.appendChild(a);
-  box.appendChild(logsEl('span', 'k2', 'Signed hex'));
+  box.appendChild(mkEl('span', 'k2', 'Signed hex'));
   box.appendChild(hex);
   return box;
 }
@@ -180,24 +173,24 @@ function renderAppLog() {
     return (appLog.level === 'all' || appLogLevelKey(l.level) === appLog.level) && (!q || l.msg.toLowerCase().indexOf(q) !== -1);
   });
   box.innerHTML = '';
-  if (!appLog.loaded) { box.appendChild(logsEl('p', 'muted', 'Loading…')); return; }
-  if (!shown.length) box.appendChild(logsEl('p', 'muted', appLog.lines.length ? 'No lines match.' : 'No log lines yet.'));
+  if (!appLog.loaded) { box.appendChild(mkEl('p', 'muted', 'Loading…')); return; }
+  if (!shown.length) box.appendChild(mkEl('p', 'muted', appLog.lines.length ? 'No lines match.' : 'No log lines yet.'));
   var lastDay = '';
   shown.forEach(function (l) {
     var d = new Date(l.t);
     var day = d.toDateString();
     if (day !== lastDay) {
-      var sep = logsEl('div', 'ln date');
-      sep.appendChild(logsEl('span', 'ts', ''));
-      sep.appendChild(logsEl('span', 'lv', ''));
-      sep.appendChild(logsEl('span', 'msg', '— ' + logsDayLabel(d) + ' —'));
+      var sep = mkEl('div', 'ln date');
+      sep.appendChild(mkEl('span', 'ts', ''));
+      sep.appendChild(mkEl('span', 'lv', ''));
+      sep.appendChild(mkEl('span', 'msg', '— ' + logsDayLabel(d) + ' —'));
       box.appendChild(sep);
       lastDay = day;
     }
-    var row = logsEl('div', 'ln ' + appLogLevelKey(l.level));
-    row.appendChild(logsEl('span', 'ts', d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })));
-    row.appendChild(logsEl('span', 'lv', l.level));
-    row.appendChild(logsEl('span', 'msg', l.msg.replace(/^Standby: /, '')));
+    var row = mkEl('div', 'ln ' + appLogLevelKey(l.level));
+    row.appendChild(mkEl('span', 'ts', d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })));
+    row.appendChild(mkEl('span', 'lv', l.level));
+    row.appendChild(mkEl('span', 'msg', l.msg.replace(/^Standby: /, '')));
     box.appendChild(row);
   });
   var foot = $('logs-app-foot');
@@ -226,7 +219,7 @@ async function loadAppLog() {
     renderAppLog();
   } catch (e) {
     var box = $('logs-console');
-    if (box) { box.innerHTML = ''; box.appendChild(logsEl('p', 'muted', 'Could not load the log: ' + e.message)); }
+    if (box) { box.innerHTML = ''; box.appendChild(mkEl('p', 'muted', 'Could not load the log: ' + e.message)); }
   }
 }
 

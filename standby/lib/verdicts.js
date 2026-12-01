@@ -27,7 +27,7 @@ function findingFor(tx, r, { staleOnly = false } = {}) {
   if (r.spent && r.spent.length) {
     f.stale = { method, error: 'inputs spent: ' + outpoints(r.spent) };
   } else if (staleOnly) {
-    return f.stale ? f : null;
+    return null;
   } else if (r.own && r.own.length) {
     f.own = { method, blockHeight: r.own[0].blockHeight != null ? r.own[0].blockHeight : null };
   } else if (r.conflict && r.conflict.length) {

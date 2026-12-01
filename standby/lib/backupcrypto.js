@@ -22,8 +22,7 @@ const KDF_DEFAULT = { N: 2 ** 17, r: 8, p: 1 }; // ~128 MB, about a second on a 
 // bytes, held to 256 MiB as for the login (N=2^18 with r=8 at most).
 const N_MIN = 2 ** 14, N_MAX = 2 ** 18, R_MIN = 1, R_MAX = 16, P_MIN = 1, P_MAX = 4;
 const MAX_KDF_BYTES = 256 * 1024 * 1024;
-const MIN_PASSWORD_LENGTH = 12;
-const MAX_PASSWORD_LENGTH = 1024;
+const { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } = require('./util');
 
 class BackupCryptoError extends Error {}
 
@@ -130,6 +129,6 @@ async function decryptBackup(doc, password) {
 }
 
 module.exports = {
-  VERSION, MIN_PASSWORD_LENGTH, BackupCryptoError,
+  VERSION, BackupCryptoError,
   passwordProblem, encryptBackup, decryptBackup, isEncryptedBackup,
 };

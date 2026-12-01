@@ -660,18 +660,23 @@ function wouldFireFor(state, tx, set, statuses, now) {
 // Tx-level status for the UI: a one-rule set reads as its rule; a multi-
 // rule set uses the evaluator's combine and lists each rule under rules.
 // Never-evaluated rules count as unknown.
+// A rule's outcome, for combineOutcomes, from a status it already has
+// (served or stored): due counts as satisfied, unknown or not evaluated as
+// unknown, grace / vacation / held as held.
+function outcomeFromStatus(index, rule, status, reason) {
+  const held = status === 'grace' ? 'grace' : status === 'vacation' ? 'vacation' : status === 'held' ? 'held' : null;
+  const cls = (status === 'due' || status === 'release-due') ? 'satisfied'
+    : (status === 'unknown' || status === 'not-evaluated') ? 'unknown'
+    : held ? 'held' : 'not';
+  return { index, rule, fire: cls === 'satisfied', status, reason, held, skipped: false, cls };
+}
+
 function triggerStatusFor(state, tx, now) {
   const set = store.triggerOf(tx);
   const statuses = set.rules.map((rule, i) => ruleStatusFor(state, tx, rule, ruleTriggerState(tx, i), now));
   const wouldFire = wouldFireFor(state, tx, set, statuses, now);
   if (set.rules.length === 1) return { ...statuses[0], wouldFire };
-  const outcomes = statuses.map((s, i) => {
-    const held = s.status === 'grace' ? 'grace' : s.status === 'vacation' ? 'vacation' : s.status === 'held' ? 'held' : null;
-    const cls = (s.status === 'due' || s.status === 'release-due') ? 'satisfied'
-      : (s.status === 'unknown' || s.status === 'not-evaluated') ? 'unknown'
-      : held ? 'held' : 'not';
-    return { index: i, rule: set.rules[i], fire: cls === 'satisfied', status: s.status, reason: s.reason, held, skipped: false, cls };
-  });
+  const outcomes = statuses.map((s, i) => outcomeFromStatus(i, set.rules[i], s.status, s.reason));
   const combined = combineOutcomes(set, outcomes);
   return {
     type: 'ruleset', op: set.op,
@@ -993,4 +998,4 @@ function summaryAction(results) {
   return 'skipped';
 }
 
-module.exports = { summaryAction, freshTriggerState, ruleTriggerState, setRuleTriggerState, combineOutcomes, evaluateTrigger, triggerStatusFor, checkTriggerNow, preBroadcastCheck, broadcastOne };
+module.exports = { summaryAction, outcomeFromStatus, freshTriggerState, ruleTriggerState, setRuleTriggerState, combineOutcomes, evaluateTrigger, triggerStatusFor, checkTriggerNow, preBroadcastCheck, broadcastOne };

@@ -487,12 +487,9 @@ function syncMemberFeePill(entry, tx) {
   entry.feePill.className = 'pill fee-pill ' + feeVerdictCls(fv);
   entry.feePill.textContent = feePillText(fv);
 }
-function readinessMemberParts(tx, index) {
-  var short = (tx.txid || '').slice(0, 16);
-  var left = 'Tx ' + index + (short ? ' \u2014 ' + short + '\u2026' : '');
+function readinessMemberAmt(tx) {
   var sats = (tx.totalOutSats === null || tx.totalOutSats === undefined) ? '' : String(tx.totalOutSats);
-  var amt = /^\d+$/.test(sats) ? fmtBtc(sats) + ' BTC' : '';
-  return { left: left, amt: amt };
+  return /^\d+$/.test(sats) ? fmtBtc(sats) + ' BTC' : '';
 }
 
 // How a tx is named elsewhere: a set member as '"<set label>" - Tx N'
@@ -643,7 +640,7 @@ function renderDashboard(status) {
         fillMemberLeft(mleft, m, i + 1);
         var mamt = document.createElement('span');
         mamt.className = 'readiness-tx-member-amt';
-        mamt.textContent = readinessMemberParts(m, i + 1).amt;
+        mamt.textContent = readinessMemberAmt(m);
         mrow.appendChild(mleft);
         mrow.appendChild(mamt);
         item.appendChild(mrow);

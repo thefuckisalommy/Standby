@@ -371,12 +371,13 @@ function txStatus(tx) {
   if (dr && dr.unknown) return { label: 'Unverified', cls: 'muted', settled: false, pending: false };
   // Unarmed: the pill reads just "unarmed".
   if (!tx.enabled) return { label: 'unarmed', cls: 'muted', settled: false, pending: false };
-  // During a grace, an armed active tx with a held rule type reads Grace
-  // (amber); manual txs are not held.
-  if (graceActive()) {
-    if (hasRuleType(tx, 'price') || hasRuleType(tx, 'utxo') || hasRuleType(tx, 'blockheight') || hasRuleType(tx, 'setdate') || hasRuleType(tx, 'feemarket') || hasRuleType(tx, 'checkin')) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
-  }
+  if (heldByGrace(tx)) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
   return { label: 'Ready', cls: 'ok', settled: false, pending: false };
+}
+// During a grace, an armed active tx or set with any rule but Manual reads
+// Grace (amber); a manual one is not held.
+function heldByGrace(holder) {
+  return graceActive() && ['price', 'utxo', 'blockheight', 'setdate', 'feemarket', 'checkin'].some(function (t) { return hasRuleType(holder, t); });
 }
 
 // 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16:1'
@@ -469,7 +470,7 @@ function setStatus(set) {
   }
   if (sts.some(function (s) { return s.pending; })) return { label: 'Broadcast', cls: 'warn', settled: false, pending: true };
   if (!set.enabled) return { label: 'unarmed', cls: 'muted', settled: false, pending: false };
-  if (graceActive() && (hasRuleType(set, 'price') || hasRuleType(set, 'utxo') || hasRuleType(set, 'blockheight') || hasRuleType(set, 'setdate') || hasRuleType(set, 'feemarket') || hasRuleType(set, 'checkin'))) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
+  if (heldByGrace(set)) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
   return { label: 'Ready', cls: 'ok', settled: false, pending: false };
 }
 // The set card's pill text — the txPillText rule, at set level (a set of
