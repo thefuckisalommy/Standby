@@ -4,6 +4,13 @@ What changed in each Standby release, newest first. The newest few also appear i
 
 Code comments describe how the app works now; the history of why it changed lives here and in git.
 
+## 0.8.32
+
+- Safety release from a full audit. A fully signed P2WSH PSBT (multisig or single key) now finalizes correctly; before, its witness lacked the script and nodes would have rejected it.
+- No unexpected broadcasts: an unreadable trigger loads as Manual and disarmed, a trigger changed during a check is not acted on, a shortened check-in rule asks and resets instead of firing, a repeated id cannot drop a sent transaction, and a second container cannot run beside the first.
+- Outages, check-ins and backups: a quick stop after an outage keeps its grace, a revoked key cannot hide a valid check-in, a restored backup cannot hold a transaction back, and backup key derivation is capped. Also: unconfirmed-parent spends, RPC on ports 443/80, Windows program paths, grace bars that turned red.
+- Tests: the regression suite is folded into the main groups, page tests run in a real browser, and a new safety group checks that nothing is sent when it should not be.
+
 ## 0.8.30
 
 - Cleanup release: removes unused and duplicate code, making the app about 1,370 lines smaller. Every transaction now belongs to one trigger set, so there is a single code path instead of separate ones for transactions and sets.
