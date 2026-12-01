@@ -4,6 +4,7 @@
 // every lookup.
 
 const { mempoolHostLabel, mempoolReq, mempoolTxStatus } = require('./nodes');
+const { within } = require('../util');
 
 // One outspend cache for every lookup, keyed by endpoint and outpoint,
 // with the check cadence as TTL (default 60 s), so the trigger and
@@ -42,7 +43,7 @@ function outspendCacheTtlMs(ttlMs) {
 function outspendCacheGet(apiBase, prevTxid, prevVout, ttlMs) {
   const e = outspendCache.get(outspendCacheKey(apiBase, prevTxid, prevVout));
   if (!e) return undefined;
-  if (Date.now() - e.fetchedAtMs >= outspendCacheTtlMs(ttlMs)) {
+  if (!within(e.fetchedAtMs, outspendCacheTtlMs(ttlMs))) {
     outspendCache.delete(outspendCacheKey(apiBase, prevTxid, prevVout));
     return undefined;
   }
@@ -74,6 +75,12 @@ function outspendCachePut(apiBase, prevTxid, prevVout, result) {
 const PREVOUTS_MAX = 100; // the route's per-request limit
 function isBareSpent(entry) {
   return !!entry && typeof entry === 'object' && entry.spent === true && !entry.txid;
+}
+// An outspend entry as mempool serves it: an object with a boolean
+// spent. Anything else (null, false, [], an error string) is a bad reply,
+// never read as unspent.
+function validOutspend(e) {
+  return !!e && typeof e === 'object' && !Array.isArray(e) && typeof e.spent === 'boolean';
 }
 async function resolveBareSpends(prevTxid, entries, apiBase) {
   const bare = entries.filter(([, e]) => isBareSpent(e));
@@ -134,7 +141,7 @@ async function mempoolOutspend(prevTxid, prevVout, apiBase, ttlMs, skipBatch) {
         const entry = Array.isArray(arr) ? arr[prevVout] : null;
         // Cache this outpoint here: a shared in-flight batch only caches
         // its own cacheVout.
-        if (entry && typeof entry === 'object') { outspendCachePut(apiBase, prevTxid, prevVout, entry); return entry; }
+        if (validOutspend(entry)) { outspendCachePut(apiBase, prevTxid, prevVout, entry); return entry; }
         continue;
       }
       const res = await mempoolReq('/api/tx/' + prevTxid + '/outspend/' + prevVout, 'GET', undefined, apiBase);
@@ -142,6 +149,7 @@ async function mempoolOutspend(prevTxid, prevVout, apiBase, ttlMs, skipBatch) {
       if (res.status === 405 || res.status === 501) continue; // singular route missing here — try the batch
       if (res.status !== 200) throw new Error('mempool outspend check failed (HTTP ' + res.status + ')');
       const parsed = JSON.parse(res.body);
+      if (!validOutspend(parsed)) throw new Error('mempool outspend reply is not usable');
       await resolveBareSpends(prevTxid, [[prevVout, parsed]], apiBase);
       // The singular answered while the batch did not, so the
       // batch route is missing on this base — remember it.
@@ -170,11 +178,12 @@ async function mempoolOutspends(prevTxid, apiBase, ttlMs, cacheVout) {
     if (res.status === 404 || res.status === 405 || res.status === 501) return null; // unknown, or route missing — NEVER cached
     if (res.status !== 200) throw new Error('mempool outspends check failed (HTTP ' + res.status + ')');
     const arr = JSON.parse(res.body);
+    if (!Array.isArray(arr) || !arr.every(validOutspend)) throw new Error('mempool outspends reply is not usable');
     if (Array.isArray(arr)) await resolveBareSpends(prevTxid, arr.map((e, i) => [i, e]), apiBase);
     if (Array.isArray(arr)) {
       const only = (cacheVout === undefined || cacheVout === null) ? null : Number(cacheVout);
       arr.forEach((entry, i) => {
-        if (entry && typeof entry === 'object' && (only === null || i === only)) outspendCachePut(apiBase, prevTxid, i, entry);
+        if (validOutspend(entry) && (only === null || i === only)) outspendCachePut(apiBase, prevTxid, i, entry);
       });
     }
     return arr;

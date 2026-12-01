@@ -52,8 +52,12 @@ async function call(route, pathname, body, state, method) {
 let receiver;
 (async () => {
   let s = seed();
-  await assert.rejects(() => call(broadcastRoute, '/api/broadcast/all', '{"ids":', s), { statusCode: 400 });
-  for (const body of ['null', '[]', '{"ids":"bad"}', '{"armedOnly":"false"}']) {
+  // A body that is not a JSON object is a 400 from readBody (the server
+  // answers it), the rest from the route.
+  for (const body of ['{"ids":', 'null', '[]']) {
+    await assert.rejects(() => call(broadcastRoute, '/api/broadcast/all', body, s), { statusCode: 400 });
+  }
+  for (const body of ['{"ids":"bad"}', '{"armedOnly":"false"}']) {
     assert.equal((await call(broadcastRoute, '/api/broadcast/all', body, s)).status, 400);
   }
   assert.equal(sent.length, 0);
@@ -288,6 +292,74 @@ let receiver;
     assert.ok(!isAlreadyOut(new Error(body)), body);
   }
   console.log('PASS Core\'s already-known answers count as sent; conflicts and rejections do not');
+
+  // A failed Slipstream submission is in the broadcast log (the public
+  // route logs its own failures).
+  s = seed();
+  s.bitcoin.txs[0].broadcastVia = 'slipstream';
+  store.saveState(data, s);
+  const realSlip = bitcoin.broadcastViaSlipstream;
+  bitcoin.broadcastViaSlipstream = async () => { throw new Error('MARA said no'); };
+  const logBefore = store.readBroadcastLog(data, 200).length;
+  const rs = await rules.broadcastOne(store.loadState(data), store.loadState(data).bitcoin.txs[0], [], new Date(), 'broadcast');
+  bitcoin.broadcastViaSlipstream = realSlip;
+  const logged = store.readBroadcastLog(data, 200);
+  assert.equal(rs.action, 'failed');
+  assert.equal(logged.length, logBefore + 1, 'the failed Slipstream attempt is logged');
+  assert.equal(logged[logged.length - 1].method, 'slipstream');
+  console.log('PASS a failed Slipstream submission is in the broadcast log');
+
+  // A backward clock step: the clock re-check is asked for again, not
+  // held until the clock catches up.
+  const clock = mod('clock');
+  clock.reset();
+  const realNow = Date.now;
+  assert.equal(clock.shouldAsk(), true);
+  Date.now = () => realNow() - 3600000;
+  const askedAfterStepBack = clock.shouldAsk();
+  Date.now = realNow;
+  assert.equal(askedAfterStepBack, true, 'a backward step does not freeze the clock re-check');
+  assert.equal(mod('util').within(realNow() + 5000, 60000), false, 'a future stamp counts as expired');
+  console.log('PASS a backward clock step does not freeze timers');
+
+  // Node replies that are not what they claim: a portal page is not a
+  // height, and an outspend that is not an object with a boolean spent
+  // is not "unspent". Run in its own process (this one forbids requests).
+  const script = `
+    const http = require('http');
+    const lib = (p) => require(${JSON.stringify(path.join(__dirname, '..', 'standby', 'lib'))} + '/' + p);
+    const parent = 'bb'.repeat(32);
+    const bodies = { '/api/blocks/tip/height': '502 Bad Gateway', ['/api/tx/' + parent + '/outspends']: '"error"', ['/api/tx/' + parent + '/outspend/0']: '{}' };
+    const srv = http.createServer((q, r) => { r.writeHead(200); r.end(bodies[q.url] || ''); });
+    srv.listen(0, '127.0.0.1', async () => {
+      const base = 'http://127.0.0.1:' + srv.address().port;
+      const out = {};
+      try { out.tip = await lib('bitcoin/nodes').mempoolTipHeight(base); } catch (e) { out.tip = 'error'; }
+      try {
+        const c = await lib('bitcoin/outspends').checkInputsUnspent({ txid: 'cc'.repeat(32), inputs: [{ prevTxid: parent, prevVout: 0 }] }, [{ base, label: 'primary' }], 1);
+        out.unspent = c.unspent.length;
+      } catch (e) { out.unspent = 'error'; }
+      console.log(JSON.stringify(out));
+      srv.close();
+    });`;
+  const got = JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, DATA_DIR: data } }).trim());
+  assert.equal(got.tip, 'error', 'a "502 Bad Gateway" page is not block height 502: ' + JSON.stringify(got));
+  assert.notEqual(got.unspent, 1, 'a bad outspend reply is not read as unspent: ' + JSON.stringify(got));
+  console.log('PASS a portal page is not a block height; a bad outspend reply is not unspent');
+
+  // The instance lock keeps its 0600 mode when it is written again.
+  if (process.platform !== 'win32') {
+    const instance = mod('instance');
+    const lockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'standby-lock-'));
+    assert.equal(instance.acquire(lockDir, 0o600).ok, true);
+    fs.unlinkSync(path.join(lockDir, 'standby.lock'));
+    instance.assertOwner(); // puts the missing lock back
+    const mode = fs.statSync(path.join(lockDir, 'standby.lock')).mode & 0o777;
+    instance.release();
+    fs.rmSync(lockDir, { recursive: true, force: true });
+    assert.equal(mode.toString(8), '600', 'the rewritten lock keeps mode 0600');
+    console.log('PASS the instance lock keeps mode 0600 when rewritten');
+  }
 })().catch((e) => { console.error(e); process.exitCode = 1; }).finally(async () => {
   if (receiver) await new Promise((resolve) => receiver.close(resolve));
   fs.rmSync(data, { recursive: true, force: true });

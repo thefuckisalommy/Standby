@@ -25,7 +25,7 @@ description: |-
 
   Standby. Ready when you need it.
 releaseNotes: |-
-  0.8.32 — Safety fixes from a full audit: signed P2WSH PSBTs now broadcast correctly; unreadable triggers, trigger edits during a check and second containers can no longer cause an unexpected broadcast; the last check before a send uses fresh data; outages, check-ins, backups and data files are handled more safely.
+  0.8.32 — Safety fixes from a full audit: signed P2WSH PSBTs now broadcast correctly; unreadable triggers, trigger edits during a check and second containers can no longer cause an unexpected broadcast; once a set's conditions are met it keeps sending until every transaction is out; outages, check-ins, backups and data files are handled more safely.
 
   0.8.30 — Cleanup release: removes unused and duplicate code, making the app about 1,370 lines smaller. Every transaction now belongs to one trigger set, so there is a single code path instead of separate ones for transactions and sets. Add and Edit are now one pop-up. The Dashboard shows every set the same way, with each transaction's fee risk and amount. Unused server routes were removed. Data from before 0.8.20 is no longer upgraded: install 0.8.29 first.
 

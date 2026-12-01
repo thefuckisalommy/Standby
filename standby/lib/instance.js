@@ -21,6 +21,7 @@ const STALE_MS = 3 * REFRESH_MS;
 
 const ID = crypto.randomBytes(8).toString('hex');
 let lockPath = null;
+let lockMode; // the file mode acquire was given, kept on every refresh
 let timer = null;
 
 function alive(pid) {
@@ -99,6 +100,7 @@ function clearLeftovers(dataDir) {
 // the file atomically and then confirms it kept it.
 function acquire(dataDir, fileMode) {
   const file = path.join(dataDir, LOCK_FILE);
+  lockMode = fileMode;
   try {
     fs.writeFileSync(file, body(), { flag: 'wx', mode: fileMode });
     own(file);
@@ -120,7 +122,7 @@ function stillOwner() {
   if (!lockPath) return true; // no lock taken (library use, scripts)
   const cur = readLock(lockPath);
   if (cur === null) { // gone, so nobody else holds it: put ours back
-    try { writeLock(lockPath); } catch { /* the next refresh retries */ }
+    try { writeLock(lockPath, lockMode); } catch { /* the next refresh retries */ }
     return true;
   }
   return cur.id === ID;
@@ -138,7 +140,7 @@ function assertOwner() {
 function refresh() {
   if (!lockPath) return;
   assertOwner();
-  try { writeLock(lockPath); } catch (e) { console.warn('Standby: could not refresh ' + lockPath + ': ' + e.message); }
+  try { writeLock(lockPath, lockMode); } catch (e) { console.warn('Standby: could not refresh ' + lockPath + ': ' + e.message); }
 }
 
 function release() {

@@ -83,7 +83,8 @@ async function testNodeHeight(apiBase) {
   try {
     const res = await mempoolReq('/api/blocks/tip/height', 'GET', undefined, apiBase);
     if (res.status !== 200) return { ok: false, detail: 'answered HTTP ' + res.status, value: 'answered HTTP ' + res.status };
-    const height = parseInt(res.body.trim(), 10);
+    const body = res.body.trim();
+    const height = /^\d{1,9}$/.test(body) ? Number(body) : NaN;
     return Number.isFinite(height)
       ? { ok: true, detail: 'tip height ' + height, value: 'Height ' + height.toLocaleString('en-US') }
       : { ok: false, detail: 'answered 200 with an unparseable height', value: 'unparseable height' };

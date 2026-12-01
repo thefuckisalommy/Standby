@@ -8,8 +8,8 @@ Code comments describe how the app works now; the history of why it changed live
 
 - Safety release from a full audit. A fully signed P2WSH PSBT (multisig or single key) now finalizes correctly; before, its witness lacked the script and nodes would have rejected it.
 - No unexpected broadcasts: an unreadable trigger loads as Manual and disarmed, a trigger changed during a check is not acted on, a shortened check-in rule asks and resets instead of firing, a repeated id cannot drop a sent transaction, and a second container cannot run beside the first.
-- Outages, check-ins and backups: a quick stop after an outage keeps its grace, a revoked key cannot hide a valid check-in, a restored backup cannot hold a transaction back, a damaged data file cannot replace a good backup, and backup key derivation is capped. The last check before a send reads fresh spend data, and a node outage no longer overwrites a pending or stale record. Also: unconfirmed-parent spends, very large parent transactions, RPC on ports 443/80, Windows program paths, grace bars that turned red, a limit on price-source tests.
-- Tests: the regression suite is folded into the main groups, page tests run in a real browser, and a new safety group checks that nothing is sent when it should not be.
+- No missed broadcasts: once a set's conditions are met it keeps sending until every transaction is out. A rule no longer met, a check-in or vacation does not stop it; disarming does, while nothing has gone out. The last check before a send reads fresh spend data, a backward clock step no longer delays a retry, and a node outage or odd node reply no longer overwrites a record or reads as unspent.
+- Outages and backups: a quick stop after an outage keeps its grace, a revoked key cannot hide a valid check-in, a restored backup cannot hold a transaction back, a damaged data file cannot replace a good backup, backup key derivation is capped; plus smaller fixes (unconfirmed-parent spends, large parent transactions, RPC on ports 443/80, Windows paths, grace bars). Tests: page tests run in a real browser, and a new safety group checks what is and is not sent.
 
 ## 0.8.30
 

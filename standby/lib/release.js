@@ -10,7 +10,7 @@ const { firedDetail, forwardMemberHistory, noteSetMemberStale, pushHistory, shor
 const { checkCadenceSecondsOf, fetchTipHeightsCached, refreshPriceIfStale } = require('./prices');
 const rules = require('./rules');
 const { fallbackDeadline, releaseTriggerFor, setMembers, triggerTypesLabel } = require('./triggers');
-const { validPublicFallbackDays } = require('./util');
+const { validPublicFallbackDays, within } = require('./util');
 const { dryRunAndRecord, findingFor, recordFindings } = require('./verdicts');
 
 // Single flight: only one release evaluation runs at a time (the tick and
@@ -174,11 +174,23 @@ async function evaluateReleaseInner(automatic) {
       results.push({ id: set.id, kind: 'set', txIds: [...set.txIds], txid: '', label: set.label || '', action: 'skipped', reason: 'disarmed — ' + sev.reason, trigger: triggerTypesLabel(set), triggerStatus: sev.status });
       continue;
     }
+    // A set that has fired keeps sending its remaining members on every
+    // tick: the conditions being met once is the point of no return. A
+    // rule no longer met, a check-in, vacation or a grace does not stop
+    // it; disarming or editing the trigger or members (owner actions)
+    // clears the mark.
+    let latched = false;
+    if (!sev.fire && typeof set.firedAt === 'string' && set.firedAt) {
+      latched = true;
+      sev = { ...sev, fire: true, status: 'release-due', reason: 'fired ' + set.firedAt + ' — sending the rest',
+        firedRuleTypes: Array.isArray(set.firedRuleTypes) ? set.firedRuleTypes : [] };
+      evBySetId.set(set.id, sev);
+    }
     if (!sev.fire) {
       results.push({ id: set.id, kind: 'set', txIds: [...set.txIds], txid: '', label: set.label || '', action: 'skipped', reason: sev.reason, trigger: triggerTypesLabel(set), triggerStatus: sev.status });
       continue;
     }
-    firingSets.push({ set, ev: sev });
+    firingSets.push({ set, ev: sev, latched });
   }
   // Whether the backoff held a firing tx back, so the reason says so.
   let backedOff = false;
@@ -197,9 +209,15 @@ async function evaluateReleaseInner(automatic) {
       if (fset && JSON.stringify(fset.trigger) !== JSON.stringify(set.trigger)) continue;
       if (fset && set.triggerState) fset.triggerState = set.triggerState;
       if (fset && firingSetIds.has(set.id)
-        && (!wasDueBySetId.get(set.id) || !(fset.history || []).some((e) => e.type === 'fired'))) {
+        && (!wasDueBySetId.get(set.id) || !(fset.history || []).some((e) => e.type === 'fired'))
+        && !fset.firedAt) {
         const sev = evBySetId.get(set.id);
         pushHistory(fset, 'fired', firedDetail(store.triggerOf(set), sev.ruleResults, sev.firedIndexes));
+      }
+      // The point of no return: marked once, on the first firing.
+      if (fset && firingSetIds.has(set.id) && fset.enabled && !fset.firedAt) {
+        fset.firedAt = now.toISOString();
+        fset.firedRuleTypes = evBySetId.get(set.id).firedRuleTypes || [];
       }
     }
     mergeNodeStamps(fresh);
@@ -242,22 +260,20 @@ async function evaluateReleaseInner(automatic) {
       if (automatic && m.release && m.release.status === 'failed'
           && typeof m.release.lastAttemptAt === 'string') {
         const last = Date.parse(m.release.lastAttemptAt);
-        if (Number.isFinite(last) && (now - last) < BROADCAST_BACKOFF_MS) {
+        if (Number.isFinite(last) && within(last, BROADCAST_BACKOFF_MS, now.getTime())) {
           backedOff = true;
           results.push({ id: m.id, txid: m.txid, label: m.label || '', action: 'skipped', reason: 'broadcast backoff — last failed attempt was less than an hour ago' });
           continue;
         }
       }
-      const r = await rules.broadcastOne(state, m, endpoints, now, 'release', { firedRuleTypes: fs.ev.firedRuleTypes, setId: set.id, firedTrigger: set.trigger });
+      const r = await rules.broadcastOne(state, m, endpoints, now, 'release', { firedRuleTypes: fs.ev.firedRuleTypes, setId: set.id, firedTrigger: set.trigger, latched: fs.latched });
       results.push(r);
       // A member that went stale mid-run marks only itself; the rest carry
       // on.
     }
   }
 
-  const action = results.some((r) => r.action === 'broadcast') ? 'broadcast'
-    : results.some((r) => r.action === 'failed') ? 'failed'
-    : results.some((r) => r.action === 'stale') ? 'stale' : 'skipped';
+  const action = rules.summaryAction(results);
   const out = { action, results };
   if (action === 'skipped') out.reason = backedOff ? 'broadcast backoff — retry after an hour' : disarmedFired ? 'trigger fired — transaction disarmed' : 'no trigger fired';
   return out;
@@ -301,7 +317,7 @@ async function refreshConfirmations(state, maxAgeSec) {
       continue;
     }
     const ageSec = b.checkedAt ? (nowMs - new Date(b.checkedAt).getTime()) / 1000 : Infinity;
-    if (ageSec < maxAgeSec && b.confirmations !== null) {
+    if (ageSec >= 0 && ageSec < maxAgeSec && b.confirmations !== null) {
       out.push({ id: tx.id, txid: tx.txid, confirmations: b.confirmations, blockHeight: b.blockHeight ?? null, found: b.found !== false, checkedAt: b.checkedAt, staleInput: b.staleInput || null, conflictInput: b.conflictInput || null });
       continue;
     }
@@ -609,7 +625,7 @@ const FEE_CURRENT_REFRESH_MS = 60 * 60 * 1000; // refresh once an hour
 const FEE_CURRENT_MAX_AGE_MS = 2 * 60 * 60 * 1000; // older than this: no Critical check
 
 async function refreshCurrentFeesIfStale() {
-  if (caches.currentFees.fetchedAt && (Date.now() - caches.currentFees.fetchedAt) < FEE_CURRENT_REFRESH_MS) return;
+  if (caches.currentFees.fetchedAt && within(caches.currentFees.fetchedAt, FEE_CURRENT_REFRESH_MS)) return;
   try {
     const st = store.loadState(DATA_DIR);
     const endpoints = bitcoin.endpointsFor(st.settings);
@@ -624,7 +640,7 @@ async function refreshCurrentFeesIfStale() {
 // old; fetchedAt keeps them labelled.
 function currentFeesForState() {
   if (!caches.currentFees.fees || !caches.currentFees.fetchedAt) return { fees: null, fetchedAt: null };
-  if ((Date.now() - caches.currentFees.fetchedAt) > FEE_CURRENT_MAX_AGE_MS) return { fees: null, fetchedAt: null };
+  if (!within(caches.currentFees.fetchedAt, FEE_CURRENT_MAX_AGE_MS)) return { fees: null, fetchedAt: null };
   return { fees: caches.currentFees.fees, fetchedAt: new Date(caches.currentFees.fetchedAt).toISOString() };
 }
 

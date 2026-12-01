@@ -776,6 +776,8 @@ function loadState(dataDir) {
       if (unreadableTrigger(s)) {
         console.error('Standby: set ' + s.id + ' has a trigger this version cannot read; it is set to Manual and disarmed');
         s.enabled = false;
+        delete s.firedAt;
+        delete s.firedRuleTypes;
         if (!Array.isArray(s.history)) s.history = [];
         s.history.push({ ts: new Date().toISOString(), type: 'disarmed', detail: 'Its trigger could not be read (written by a newer Standby?), so it was set to Manual and disarmed' });
         setsNormalized = true;

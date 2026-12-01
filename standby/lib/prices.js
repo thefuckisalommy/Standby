@@ -4,7 +4,7 @@ const store = require('./store');
 const bitcoin = require('./bitcoin');
 const { caches } = require('./caches');
 const { DATA_DIR } = require('./config');
-const { CHECK_CADENCE_SECONDS_DEFAULT, CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_MIN, PRICE_AGREEMENT_PCT_DEFAULT, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_MIN } = require('./util');
+const { within, CHECK_CADENCE_SECONDS_DEFAULT, CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_MIN, PRICE_AGREEMENT_PCT_DEFAULT, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_MIN } = require('./util');
 
 
 // The configured price sources: provider ids or custom { id: 'custom',
@@ -53,7 +53,7 @@ async function fetchPriceCached(sources, cadenceSeconds) {
   const k1 = bitcoin.priceSourceKey(src.source1), k2 = bitcoin.priceSourceKey(src.source2);
   if (caches.price.fetchedAt && caches.price.source1Key === k1 && caches.price.source2Key === k2
       && caches.price.readings && Object.keys(caches.price.readings).length
-      && (nowMs - new Date(caches.price.fetchedAt).getTime()) < ttlMs) {
+      && within(new Date(caches.price.fetchedAt).getTime(), ttlMs, nowMs)) {
     return caches.price.readings;
   }
   const readings = await bitcoin.fetchPriceReadings(src.source1, src.source2);
@@ -77,7 +77,7 @@ async function fetchNodeFeesCached(endpoints) {
   const nowMs = Date.now();
   if (caches.nodeFee.fetchedAt && caches.nodeFee.primary === primary && caches.nodeFee.secondary === secondary
       && caches.nodeFee.readings && Object.keys(caches.nodeFee.readings).length
-      && (nowMs - new Date(caches.nodeFee.fetchedAt).getTime()) < ttlMs) {
+      && within(new Date(caches.nodeFee.fetchedAt).getTime(), ttlMs, nowMs)) {
     return caches.nodeFee.readings;
   }
   const readings = await bitcoin.fetchNodeFeeReadings(eps);
@@ -97,7 +97,7 @@ async function fetchTipHeightsCached(endpoints, cadenceSeconds) {
   const nowMs = Date.now();
   if (caches.nodeTip.fetchedAt && caches.nodeTip.primary === primary && caches.nodeTip.secondary === secondary
       && caches.nodeTip.readings && Object.keys(caches.nodeTip.readings).length
-      && (nowMs - new Date(caches.nodeTip.fetchedAt).getTime()) < ttlMs) {
+      && within(new Date(caches.nodeTip.fetchedAt).getTime(), ttlMs, nowMs)) {
     return caches.nodeTip.readings;
   }
   const readings = await bitcoin.fetchTipHeights(eps);

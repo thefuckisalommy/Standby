@@ -619,9 +619,10 @@ function txIoDetail(parsed) {
   };
 }
 
-// Archived: broadcast, or a release record whose fate is decided (keep in
-// sync with RELEASE_STATUSES in lib/routes/backup.js).
-const ARCHIVED_RELEASE_STATUSES = new Set(['stale', 'failed', 'broadcast', 'conflict', 'submitted-slipstream']);
+// Decided, so left out of the shared-input warning: out (broadcast) or
+// never sendable (stale). Failed, conflict and Slipstream-pending
+// transactions can still go out, so they still count.
+const ARCHIVED_RELEASE_STATUSES = new Set(['stale', 'broadcast']);
 function isArchivedTx(tx) {
   return !!(tx && (tx.broadcasted || (tx.release && ARCHIVED_RELEASE_STATUSES.has(tx.release.status))));
 }

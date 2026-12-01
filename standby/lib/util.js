@@ -34,8 +34,12 @@ function readBody(req, maxBytes = MAX_BODY) {
       chunks.push(c);
     });
     req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
-      catch { reject(clientError(400, 'invalid JSON')); }
+      let parsed;
+      try { parsed = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; }
+      catch { reject(clientError(400, 'invalid JSON')); return; }
+      // Every route takes an object: null, an array or a bare value is a 400.
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) reject(clientError(400, 'body must be a JSON object'));
+      else resolve(parsed);
     });
     req.on('error', reject);
   });
@@ -99,4 +103,12 @@ function winSystem32(rel) {
   return path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', rel);
 }
 
-module.exports = { winSystem32, sendJson, sendError, readBody, clampInt, asStr, validBroadcastVia, validPublicFallbackDays, GRACE_OFFLINE_DAYS, GRACE_DURATION_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MIN, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_DEFAULT, CHECK_CADENCE_SECONDS_MIN, CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_DEFAULT, FEE_LOW_MULT_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_DEFAULT, FEE_MED_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_DEFAULT, days };
+// Whether less than ttlMs has passed since sinceMs. A negative elapsed
+// time (the clock stepped backward) counts as expired, so a timer or cache
+// never freezes until the clock catches up.
+function within(sinceMs, ttlMs, nowMs = Date.now()) {
+  const elapsed = nowMs - sinceMs;
+  return Number.isFinite(elapsed) && elapsed >= 0 && elapsed < ttlMs;
+}
+
+module.exports = { within, winSystem32, sendJson, sendError, readBody, clampInt, asStr, validBroadcastVia, validPublicFallbackDays, GRACE_OFFLINE_DAYS, GRACE_DURATION_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MIN, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_DEFAULT, CHECK_CADENCE_SECONDS_MIN, CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_DEFAULT, FEE_LOW_MULT_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_DEFAULT, FEE_MED_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_DEFAULT, days };

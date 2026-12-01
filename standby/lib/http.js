@@ -15,6 +15,7 @@ const MIME = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.json': 'application/json; charset=utf-8',
+  '.ico': 'image/x-icon',
 };
 
 // A standalone build (a Node single executable) carries the page files
@@ -45,7 +46,9 @@ function serveStatic(req, res, pathname) {
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) { sendError(res, 404, 'not found'); return; }
   setSecurityHeaders(res);
   res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-  fs.createReadStream(resolved).pipe(res);
+  // A read error after the headers went out (the file removed or locked)
+  // ends this response; it must not crash the server.
+  fs.createReadStream(resolved).on('error', () => res.destroy()).pipe(res);
 }
 
 // Security headers on every response: X-Frame-Options, nosniff and a

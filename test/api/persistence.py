@@ -387,6 +387,13 @@ def run():
             tx.pop('broadcasted', None)
             tx['release'] = None
             tx['history'] = [e for e in (tx.get('history') or []) if e.get('type') != 'broadcast']
+    # The set's fired mark too: with it, the next tick sends again (a
+    # fired set keeps sending; the node's "already known" heals it). This
+    # section checks the other healer, the dry run's own-txid check.
+    for st_set in stj.get('bitcoin', {}).get('sets', []):
+        if crash_id in (st_set.get('txIds') or []):
+            st_set.pop('firedAt', None)
+            st_set.pop('firedRuleTypes', None)
     save_state_file(stj)
     # The trigger no longer holds: stub price below the threshold
     # on both stubs (agreement still holds).

@@ -157,6 +157,27 @@ def run():
     check('S6 the armed tx is recorded as broadcast, its route now public',
           bool(t6.get('broadcasted')) and t6.get('broadcastVia') == 'public', (t6.get('broadcasted'), t6.get('broadcastVia')))
     delete_all_txs()
+    # S6b: vacation does not hold the fallback of a check-in set either:
+    # the send was decided when it fired.
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, 120304), 'label': 'S6b vacation', 'enabled': True,
+                                            'trigger': {'type': 'checkin', 'params': {'thresholdDays': 35}},
+                                            'broadcastVia': 'slipstream', 'publicFallbackDays': 1})
+    vac6 = r['tx']['id'] if s == 201 else None
+    if vac6:
+        stj = load_state_file()
+        for tx in stj['bitcoin']['txs']:
+            if tx['id'] == vac6:
+                tx['slipstreamFirstAttemptAt'] = iso_ago(days=2)
+                tx['release'] = {'status': 'failed', 'kind': 'release', 'trigger': 'checkin', 'txid': tx['txid'],
+                                 'method': 'slipstream', 'lastAttemptAt': iso_ago(days=2), 'error': 'MARA unreachable'}
+        save_state_file(stj)
+    check('S6b a check-in set whose Slipstream submit failed two days ago (1-day fallback)', bool(vac6), (s, r))
+    setting({'vacationMode': True})
+    s, r = req('POST', '/api/release/check', {})
+    fb = {x.get('id'): x for x in r.get('fallbacks') or []}
+    check('S6b vacation mode does not hold the public fallback', fb.get(vac6, {}).get('action') == 'broadcast', r.get('fallbacks'))
+    setting({'vacationMode': False})
+    delete_all_txs()
     # --- S7. an unreadable trigger never fires ------------------------
     # A set armed on a rule type this version cannot read (as after a
     # downgrade), with the check-in clock 40 days old: it must not become a
@@ -283,6 +304,80 @@ def run():
     check('S11 the stale record stands', rel.get('status') == 'stale', rel)
     setting({'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S, 'checkCadenceSeconds': 60})
     set_outspend(FINNEY, 1, None)
+    delete_all_txs()
+
+    # --- S12. a set that fired keeps sending -------------------------
+    # Two price sets fire while both nodes refuse every broadcast. The price
+    # then falls back below the rule. The first set still sends on the
+    # next check (fired once is the point of no return); the second was
+    # disarmed and re-armed by the owner, which clears the mark, so it
+    # waits for its rule again.
+    # Each spends its own unspent parent (earlier sections spent FINNEY:1).
+    price_rule = {'type': 'price', 'params': {'op': '>=', 'value': 90000}}
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': v.craft_prev('a1' * 32, 0, 120800), 'label': 'S12 keeps going',
+                                            'notes': '', 'trigger': price_rule, 'triggerConfirmed': True})
+    keep12 = r['tx']['id'] if s == 201 else None
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': v.craft_prev('a2' * 32, 0, 120802), 'label': 'S12 owner stopped',
+                                            'notes': '', 'trigger': price_rule, 'triggerConfirmed': True})
+    stop12 = r['tx']['id'] if s == 201 else None
+    check('S12 two armed, met price sets add', bool(keep12 and stop12))
+    for b in (STUB_BASE_P, STUB_BASE_S):
+        req('POST', '/__test__/broadcast-fail', {'fail': True}, base=b)
+    s, r = req('POST', '/api/release/check', {})
+    sets12 = {x.get('id'): x for x in (req('GET', '/api/state')[1].get('bitcoin') or {}).get('sets', [])}
+    check('S12 both fire, both sends fail, both sets are marked fired',
+          all(((state_tx(t) or {}).get('release') or {}).get('status') == 'failed' and sets12.get(set_of(t), {}).get('firedAt')
+              for t in (keep12, stop12)), [((state_tx(t) or {}).get('release'), sets12.get(set_of(t), {}).get('firedAt')) for t in (keep12, stop12)])
+    for b in (STUB_BASE_P, STUB_BASE_S):
+        req('POST', '/__test__/broadcast-fail', {'fail': False}, base=b)
+    set_price(usd=80000)
+    clear_caches()
+    s, r = put_set(set_of(stop12), {'enabled': False})
+    s2, r2 = put_set(set_of(stop12), {'enabled': True})
+    check('S12 the owner disarms and re-arms the second set', s == 200 and s2 == 200, (s, r, s2, r2))
+    sent = broadcast_counts()
+    s, r = req('POST', '/api/release/check', {})
+    check('S12 with the price back below, the first set still sends its transaction',
+          bool((state_tx(keep12) or {}).get('broadcasted')), (state_tx(keep12) or {}).get('release'))
+    check('S12 the re-armed set waits for its rule again', not (state_tx(stop12) or {}).get('broadcasted'), (state_tx(stop12) or {}).get('release'))
+    now = broadcast_counts()
+    check('S12 exactly one send', now == (sent[0] + 1, sent[1]), 'before=%s after=%s' % (sent, now))
+    set_price(usd=98200)
+    clear_caches()
+    delete_all_txs()
+
+    # --- S13. "Arm all" leaves a set that has partly gone out alone ----
+    # One member is out (confirmed), the other failed: the set's arm is
+    # locked, as on its own edit.
+    s, r, ids13 = add_set('S13 partly out', [craft(1, 120900), craft(1, 120902)], {'type': 'manual', 'params': {}})
+    check('S13 a two-transaction set adds', s == 201 and all(ids13), (s, r))
+    stj = load_state_file()
+    for tx in stj['bitcoin']['txs']:
+        if tx['id'] == ids13[0]:
+            tx['broadcasted'] = {'txid': tx['txid'], 'broadcastedAt': iso_ago(hours=2), 'method': 'primary',
+                                 'confirmations': 1, 'blockHeight': STUB_TIP, 'found': True, 'checkedAt': iso_ago(hours=1)}
+            tx['release'] = {'status': 'broadcast', 'kind': 'broadcast', 'trigger': 'manual', 'txid': tx['txid'], 'method': 'primary', 'broadcastedAt': iso_ago(hours=2)}
+        if tx['id'] == ids13[1]:
+            tx['release'] = {'status': 'failed', 'kind': 'broadcast', 'trigger': 'manual', 'txid': tx['txid'], 'method': 'primary',
+                             'lastAttemptAt': iso_ago(hours=2), 'error': 'test'}
+    save_state_file(stj)
+    s, r = req('POST', '/api/bitcoin/txs/arm-all', {'enabled': False})
+    st13 = next((x for x in (req('GET', '/api/state')[1].get('bitcoin') or {}).get('sets', []) if x.get('id') == set_of(ids13[1])), {})
+    check('S13 Disarm all leaves the partly sent set armed', s == 200 and st13.get('enabled') is True, (s, r, st13.get('enabled')))
+    delete_all_txs()
+
+    # --- S14. a failed transaction still counts for the shared-input warning
+    s, r = add_tx('S14 a', {'type': 'manual', 'params': {}}, 121000)
+    a14 = r['tx']['id'] if s == 201 else None
+    s, r = add_tx('S14 b', {'type': 'manual', 'params': {}}, 121002)
+    b14 = r['tx']['id'] if s == 201 else None
+    setting({'primaryApiUrl': 'http://127.0.0.1:9', 'secondaryApiUrl': 'http://127.0.0.1:9'})
+    broadcast_set(set_of(a14))
+    setting({'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S})
+    check('S14 one of two transactions on FINNEY:1 failed to send', ((state_tx(a14) or {}).get('release') or {}).get('status') == 'failed',
+          (state_tx(a14) or {}).get('release'))
+    overlaps = (req('GET', '/api/state')[1].get('bitcoin') or {}).get('overlaps') or []
+    check('S14 the shared-input warning still names both', any(a14 in json.dumps(o) and b14 in json.dumps(o) for o in overlaps), overlaps)
     delete_all_txs()
 
     s, r = set_outspend(FINNEY, 0, None)

@@ -4,7 +4,7 @@ const bitcoin = require('../bitcoin');
 const { checkinLiveOffsetMs, inDangerZone, resetCheckin, syncCheckinFreeze } = require('../checkin');
 const { pushHistory } = require('../history');
 const { saveMutation } = require('../http');
-const { broadcastOne } = require('../rules');
+const { broadcastOne, summaryAction } = require('../rules');
 const { serveSet, setMembers, triggerConditionText } = require('../triggers');
 const { asStr, readBody, sendError, sendJson, validBroadcastVia, validPublicFallbackDays } = require('../util');
 const { NEXT, setGateCheck, setOutTheDoor } = require('./shared');
@@ -139,6 +139,12 @@ module.exports = async function setsRoutes(ctx) {
       for (const k of ['label', 'txIds', 'trigger', 'triggerState', 'enabled', 'history']) {
         if (JSON.stringify(set[k]) !== JSON.stringify(orig[k])) fset[k] = set[k];
       }
+      // Disarming or editing the trigger or members clears the fired mark
+      // (see the release loop): these are the owner's explicit stops.
+      if (fset.firedAt && (!fset.enabled || triggerEdited || JSON.stringify(orig.txIds) !== JSON.stringify(set.txIds))) {
+        delete fset.firedAt;
+        delete fset.firedRuleTypes;
+      }
       // A removed member is deleted.
       if (removedIds.length) f.bitcoin.txs = (f.bitcoin.txs || []).filter((t) => !removedIds.includes(t.id));
       if (viaChanged || fbChanged) {
@@ -187,9 +193,7 @@ module.exports = async function setsRoutes(ctx) {
       }
       results.push(await broadcastOne(state, tx, endpoints, now, 'broadcast', { setId: set.id }));
     }
-    const action = results.some((r) => r.action === 'broadcast') ? 'broadcast'
-      : results.some((r) => r.action === 'failed') ? 'failed'
-      : results.some((r) => r.action === 'stale') ? 'stale' : 'skipped';
+    const action = summaryAction(results);
     return sendJson(res, 200, { ok: true, action, results });
   }
   return NEXT;

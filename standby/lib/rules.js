@@ -767,10 +767,13 @@ function preBroadcastCheck(tx, logKind, opts) {
     // any check-in rule is held.
     const firedTypes = (opts && Array.isArray(opts.firedRuleTypes)) ? opts.firedRuleTypes : null;
     const holdsOnCheckin = firedTypes ? firedTypes.includes('checkin') : store.hasTriggerType(fset, 'checkin');
-    if (fresh.settings.vacationMode && holdsOnCheckin) return { ok: false, reason: 'vacation mode' };
+    // A set that already fired (opts.latched) and a public fallback
+    // (forcePublic: its set fired when it first went to Slipstream) are
+    // past the point of no return: vacation does not hold them.
+    if (fresh.settings.vacationMode && holdsOnCheckin && !(opts && (opts.latched || opts.forcePublic))) return { ok: false, reason: 'vacation mode' };
     // All-or-none: once a release run has decided, a check-in landing mid-
     // run is recorded (and resets the next cycle) but does not stop it.
-    // Disarm and vacation still apply: they are explicit owner actions.
+    // Disarm still applies: it is an explicit owner action.
   }
   return { ok: true, state: fresh, tx: ftx };
 }
@@ -969,11 +972,25 @@ async function broadcastOneInner(state, tx, endpoints, now, logKind, opts) {
       if (ftx && ftx.hex === tx.hex) {
         pushHistory(ftx, 'failed', String(e.message || '').slice(0, 120));
         forwardMemberHistory(fresh, ftx, 'failed', String(e.message || '').slice(0, 120));
-        recordRelease(fresh, ftx, record, null); // broadcastTx already logged the failure
+        // The public route's broadcastTx already logged the failure; a
+        // Slipstream attempt is logged here.
+        recordRelease(fresh, ftx, record, via !== 'slipstream' ? null : {
+          ts: now.toISOString(), kind: logKind, status: 'failed', method: 'slipstream', txid: tx.txid,
+          hexPreview: tx.hex.slice(0, 64), note: 'Slipstream submission failed: ' + String(e.message || ''),
+        });
       }
     }
     return { id: tx.id, txid: tx.txid, label: tx.label || '', action: 'failed', error: e.message };
   }
 }
 
-module.exports = { freshTriggerState, ruleTriggerState, setRuleTriggerState, combineOutcomes, evaluateTrigger, triggerStatusFor, checkTriggerNow, preBroadcastCheck, broadcastOne };
+// One action for a run's per-transaction results: broadcast, then a
+// Slipstream submission, then failed, stale, skipped.
+function summaryAction(results) {
+  for (const a of ['broadcast', 'submitted-slipstream', 'failed', 'stale']) {
+    if (results.some((r) => r.action === a)) return a;
+  }
+  return 'skipped';
+}
+
+module.exports = { summaryAction, freshTriggerState, ruleTriggerState, setRuleTriggerState, combineOutcomes, evaluateTrigger, triggerStatusFor, checkTriggerNow, preBroadcastCheck, broadcastOne };

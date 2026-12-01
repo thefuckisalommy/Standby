@@ -244,6 +244,21 @@ def run():
     check('45b net: a 3 MB reply is read, a 9 MB one refused',
           rr.stdout.strip() == '[3000000,"CAPPED"]', rr.stdout + rr.stderr)
 
+    # --- 45c. Request and settings checks ---
+    # A JSON null body is a 400, not a 500; vacation settings must be real
+    # values; the icon is served as an icon.
+    s, r = raw_req('PUT', '/api/settings', BASE, host=BASE.split('//', 1)[1], headers={'Content-Type': 'application/json'}, body=b'null')
+    check('45c a null body is a 400', s == 400, (s, r))
+    for bad in ({'vacationMode': 'false'}, {'vacationUntil': '2026-99-99'}, {'vacationUntil': 'soon'}):
+        s, r = req('PUT', '/api/settings', bad)
+        check('45c settings %s is a 400' % json.dumps(bad), s == 400, (s, r))
+    s, r = req('PUT', '/api/settings', {'vacationUntil': '2026-12-24'})
+    s2, r2 = req('PUT', '/api/settings', {'vacationUntil': None})
+    check('45c a real vacation date and null are accepted', s == 200 and s2 == 200, (s, r, s2, r2))
+    with urllib.request.urlopen(BASE + '/standby.ico', timeout=10) as resp:
+        ctype = resp.headers.get('Content-Type')
+    check('45c the icon is served as image/x-icon', ctype == 'image/x-icon', ctype)
+
     # --- 45. Bitcoin Core RPC node ---
     # The primary node is the RPC stub (a tiny chain: FINNEY vout 0
     # spent in a block, vout 1 unspent). Own app instance.

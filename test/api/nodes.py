@@ -499,6 +499,7 @@ def run():
     mara23 = (r.get('tx') or {}).get('id')
     check('23 mara: a Slipstream transaction adds', s == 201 and bool(mara23), (s, r))
     s, r = broadcast_set(set_of(mara23))
+    check('23 mara: the summary says submitted to Slipstream, not skipped', s == 200 and r.get('action') == 'submitted-slipstream', (s, r))
     r = result_for(r, mara23)
     check('23 mara: Broadcast submits it to Slipstream', s == 200 and state_tx(mara23).get('release', {}).get('status') == 'submitted-slipstream', (s, r))
     s, r = req('POST', '/api/broadcast/test', {})
