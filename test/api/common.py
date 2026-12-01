@@ -194,11 +194,26 @@ def set_clock(days_back, online_days=0):
     """Backdate the check-in clock by N days plus 30 s (so floored days land
     exactly), keeping lastOnlineAt fresh so no grace sets; a backdated
     lastOnlineAt gets the same margin.
+
+    Verify the backdate stuck: a handler that loaded the old state first
+    and saves after this write (a background tick mid-evaluation) restores
+    the fresh clock, so rewrite until the app's own /api/state shows it.
+    Skipped while the app is down (restart seeds with the app stopped).
     """
-    stj = load_state_file()
-    stj['checkin']['lastCheckinAt'] = iso_ago(days=days_back, seconds=30)
-    stj['checkin']['lastOnlineAt'] = iso_ago(days=online_days, seconds=30) if online_days else iso_ago(days=0)
-    save_state_file(stj)
+    want = iso_ago(days=days_back, seconds=30)
+    online = iso_ago(days=online_days, seconds=30) if online_days else iso_ago(days=0)
+    for _ in range(10):
+        stj = load_state_file()
+        stj['checkin']['lastCheckinAt'] = want
+        stj['checkin']['lastOnlineAt'] = online
+        save_state_file(stj)
+        if port_closed(PORT):
+            return
+        if checkin_last() == want:
+            return
+        time.sleep(0.2)
+    raise AssertionError('set_clock(%d): backdated lastCheckinAt never stuck '
+                         '(app shows %s, want %s)' % (days_back, checkin_last(), want))
 
 
 def checkin_last(base=BASE):
