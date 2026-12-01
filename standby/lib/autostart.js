@@ -15,6 +15,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { STANDALONE } = require('./config');
+const { winSystem32 } = require('./util');
 
 const RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const AVAILABLE = STANDALONE && (process.platform === 'win32' || process.platform === 'linux');
@@ -37,7 +38,7 @@ function linuxFile() {
 function enable() {
   const exe = process.execPath;
   if (process.platform === 'win32') {
-    execFileSync('reg', ['add', RUN_KEY, '/v', 'Standby', '/t', 'REG_SZ', '/d', '"' + exe + '" --background', '/f'], { stdio: 'ignore', windowsHide: true });
+    execFileSync(winSystem32('reg.exe'), ['add', RUN_KEY, '/v', 'Standby', '/t', 'REG_SZ', '/d', '"' + exe + '" --background', '/f'], { stdio: 'ignore', windowsHide: true });
   } else {
     const file = linuxFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -56,7 +57,7 @@ function enable() {
 
 function disable() {
   if (process.platform === 'win32') {
-    try { execFileSync('reg', ['delete', RUN_KEY, '/v', 'Standby', '/f'], { stdio: 'ignore', windowsHide: true }); } catch { /* not there */ }
+    try { execFileSync(winSystem32('reg.exe'), ['delete', RUN_KEY, '/v', 'Standby', '/f'], { stdio: 'ignore', windowsHide: true }); } catch { /* not there */ }
   } else {
     try { fs.unlinkSync(linuxFile()); } catch { /* not there */ }
   }

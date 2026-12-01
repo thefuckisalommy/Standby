@@ -91,4 +91,12 @@ function days(from, to) {
   return Math.floor((to - from) / 86400000);
 }
 
-module.exports = { sendJson, sendError, readBody, clampInt, asStr, validBroadcastVia, validPublicFallbackDays, GRACE_OFFLINE_DAYS, GRACE_DURATION_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MIN, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_DEFAULT, CHECK_CADENCE_SECONDS_MIN, CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_DEFAULT, FEE_LOW_MULT_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_DEFAULT, FEE_MED_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_DEFAULT, days };
+// A Windows system program by its full path. Run by bare name, Windows
+// looks in the program's own folder first (often Downloads), where a
+// planted reg.exe or powershell.exe would run instead.
+function winSystem32(rel) {
+  const path = require('path');
+  return path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', rel);
+}
+
+module.exports = { winSystem32, sendJson, sendError, readBody, clampInt, asStr, validBroadcastVia, validPublicFallbackDays, GRACE_OFFLINE_DAYS, GRACE_DURATION_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MIN, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_DEFAULT, CHECK_CADENCE_SECONDS_MIN, CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_DEFAULT, FEE_LOW_MULT_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_DEFAULT, FEE_MED_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_DEFAULT, days };

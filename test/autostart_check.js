@@ -53,5 +53,16 @@ for (const exe of [
   const args = readExec(line);
   check('round-trips ' + JSON.stringify(exe), args.length === 2 && args[0] === exe && args[1] === '--background', line + ' -> ' + JSON.stringify(args));
 }
+// Windows programs run by full path only: by bare name Windows looks in
+// the program's own folder first, where a planted copy would run.
+{
+  const fs = require('fs');
+  const path = require('path');
+  for (const f of ['desktop.js', 'autostart.js']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'standby', 'lib', f), 'utf8');
+    const bare = src.match(/(?:spawn|execFileSync|execFile|exec)\(\s*'(?:reg|cmd|powershell|explorer)(?:\.exe)?'/g) || [];
+    check(f + ' runs no Windows program by bare name', bare.length === 0, bare.join(', '));
+  }
+}
 console.log('FAILURES: ' + failures.length + (failures.length ? '' : ' (none)'));
 process.exit(failures.length ? 1 : 0);
