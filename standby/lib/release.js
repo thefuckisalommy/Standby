@@ -639,6 +639,11 @@ function feePeakForState(state) {
 // The stamp block (grace, vacation expiry, liveness) runs first, judging
 // the grace on the stamp as it was before this tick. Housekeeping stays in
 // runHourlyTick.
+// Whether a tick has judged the grace yet: until then the shutdown flush
+// must not stamp liveness (it would hide an outage it never looked at).
+let livenessJudged = false;
+function hasJudgedLiveness() { return livenessJudged; }
+
 async function runFullTick() {
   const now = new Date();
   // Judge the grace on the liveness stamp before this tick refreshes it
@@ -651,13 +656,19 @@ async function runFullTick() {
     // A dated vacation ends at the end of its last day; checked on every
     // tick and evaluation.
     expireVacation(st0, now);
-    // Liveness is recorded in the heartbeat file (at most every 5 minutes)
-    // and merged on read, so applyGrace sees a fresh stamp; the save below
-    // is skipped when nothing meaningful changed.
-    store.touchHeartbeat(DATA_DIR, now.toISOString());
+    // The grace is saved first, then liveness is stamped in the heartbeat
+    // file (at most every 5 minutes; merged on read). The other way round,
+    // a failed save after a fresh stamp would lose the gap and the grace.
     mergeNodeStamps(st0);
     store.saveState(DATA_DIR, st0);
-  } catch (e) { console.error('grace / lastOnlineAt update failed:', e); }
+    store.touchHeartbeat(DATA_DIR, now.toISOString());
+    livenessJudged = true;
+  } catch (e) {
+    // Fail closed: no evaluation on a grace that could not be saved; the
+    // next tick tries again.
+    console.error('grace / lastOnlineAt update failed — skipping this evaluation:', e);
+    return;
+  }
   try { await runOfflineRefresh(now); } catch (e) { console.error('offline refresh failed:', e); }
   // Merge a receiver check-in before evaluating, and refresh prices first
   // so the "currently $X" line stays fresh even under a grace.
@@ -834,4 +845,4 @@ function rearmFullTick() {
   fullTickTimer = setInterval(runFullTick, seconds * 1000);
 }
 
-module.exports = { evaluateRelease, refreshConfirmations, refreshMaraWaiting, refreshPublicFallbacks, refreshCurrentFeesIfStale, currentFeesForState, feePeakForState, runFullTick, runHourlyTick, mergeNodeStamps, testNodes, recomputeStoredFees, rearmFullTick };
+module.exports = { hasJudgedLiveness, evaluateRelease, refreshConfirmations, refreshMaraWaiting, refreshPublicFallbacks, refreshCurrentFeesIfStale, currentFeesForState, feePeakForState, runFullTick, runHourlyTick, mergeNodeStamps, testNodes, recomputeStoredFees, rearmFullTick };

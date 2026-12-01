@@ -18,7 +18,7 @@ const instance = require('./lib/instance');
 const { requireWritable } = require('./lib/startup');
 const store = require('./lib/store');
 const { verifyCheckinKeyStore } = require('./lib/checkin');
-const { runFullTick, runHourlyTick, refreshCurrentFeesIfStale, recomputeStoredFees, rearmFullTick } = require('./lib/release');
+const { runFullTick, runHourlyTick, refreshCurrentFeesIfStale, recomputeStoredFees, rearmFullTick, hasJudgedLiveness } = require('./lib/release');
 const { refreshPriceIfStale } = require('./lib/prices');
 const { handleApi } = require('./lib/api');
 const { serveStatic, sendError, setSecurityHeaders, hostAllowed, describeAllowedHosts, startupSecurityNotes } = require('./lib/http');
@@ -78,7 +78,11 @@ process.on('uncaughtExceptionMonitor', (e) => {
 // that returns without exiting makes Node ignore the signal, and Umbrel
 // then SIGKILLs it, stalling updates.
 function flushHeartbeatAndExit() {
-  try { store.writeHeartbeat(DATA_DIR, new Date().toISOString()); } catch (e) { console.error('heartbeat flush failed:', e); }
+  // Only once a tick has judged the grace: a stop in the first seconds
+  // after an outage must not stamp it away.
+  if (hasJudgedLiveness()) {
+    try { store.writeHeartbeat(DATA_DIR, new Date().toISOString()); } catch (e) { console.error('heartbeat flush failed:', e); }
+  }
   process.exit(0);
 }
 process.on('SIGTERM', flushHeartbeatAndExit);
