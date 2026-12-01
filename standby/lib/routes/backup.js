@@ -26,7 +26,10 @@ function restoredRelease(rel, via, now) {
   const notFuture = (v) => v === undefined || v === null
     || (typeof v === 'string' && Number.isFinite(Date.parse(v)) && Date.parse(v) <= now.getTime() + 5 * 60000);
   if (!rel.submittedAt || !notFuture(rel.submittedAt) || !notFuture(rel.lastAttemptAt)) return null;
-  return rel;
+  // Known fields only (MARA's queue info is refreshed hourly).
+  const out = { status: rel.status, submittedAt: rel.submittedAt };
+  for (const k of ['kind', 'trigger', 'txid', 'method', 'lastAttemptAt']) if (typeof rel[k] === 'string') out[k] = rel[k];
+  return out;
 }
 // Release record kinds: 'release' (automatic), 'broadcast' (manual),
 // 'dryrun' (a dry-run verdict).
@@ -282,11 +285,13 @@ module.exports = async function backupRoutes(ctx) {
         checkinInactiveSince: (typeof t.checkinInactiveSince === 'string' && t.checkinInactiveSince && !Number.isNaN(new Date(t.checkinInactiveSince).getTime())) ? t.checkinInactiveSince : null,
         // Missing route restores as 'public'.
         broadcastVia: validBroadcastVia(t.broadcastVia),
-        // Missing fallback restores as Never. The first-attempt time rides
-        // along (dropped if unparseable), so a failing Slipstream submit
-        // keeps its deadline.
+        // Missing fallback restores as Never.
         publicFallbackDays: validPublicFallbackDays(t.publicFallbackDays),
-        slipstreamFirstAttemptAt: (typeof t.slipstreamFirstAttemptAt === 'string'
+        // The first-attempt time (a fallback's anchor) only with the record
+        // it belongs to: alone, it would start a fallback for a set that
+        // never fired here.
+        slipstreamFirstAttemptAt: (restoredRelease(t.release, validBroadcastVia(t.broadcastVia), now)
+          && typeof t.slipstreamFirstAttemptAt === 'string'
           && !Number.isNaN(new Date(t.slipstreamFirstAttemptAt).getTime())) ? t.slipstreamFirstAttemptAt : null,
         // A valid trigger (single or set) rides along; a missing one is a
         // 35-day check-in rule and an unreadable one is Manual (disarmed

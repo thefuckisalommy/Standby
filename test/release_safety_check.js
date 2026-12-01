@@ -284,11 +284,12 @@ let receiver;
   for (const body of ['sendrawtransaction RPC error: {"code":-26,"message":"txn-already-in-mempool"}',
     'sendrawtransaction RPC error: {"code":-27,"message":"Transaction already in block chain"}',
     'sendrawtransaction RPC error: {"code":-27,"message":"Transaction outputs already in utxo set"}',
-    'Transaction already in mempool', 'txn-already-known']) {
+    'Transaction already in mempool', 'sendrawtransaction RPC error: Transaction already in mempool', 'txn-already-known']) {
     assert.ok(isAlreadyOut(new Error(body)), body);
   }
   for (const body of ['sendrawtransaction RPC error: {"code":-26,"message":"txn-mempool-conflict"}',
-    'bad-txns-inputs-missingorspent', 'insufficient fee, rejecting replacement']) {
+    'bad-txns-inputs-missingorspent', 'insufficient fee, rejecting replacement',
+    'conflicting transaction already in mempool']) {
     assert.ok(!isAlreadyOut(new Error(body)), body);
   }
   console.log('PASS Core\'s already-known answers count as sent; conflicts and rejections do not');
@@ -346,6 +347,40 @@ let receiver;
   assert.equal(got.tip, 'error', 'a "502 Bad Gateway" page is not block height 502: ' + JSON.stringify(got));
   assert.notEqual(got.unspent, 1, 'a bad outspend reply is not read as unspent: ' + JSON.stringify(got));
   console.log('PASS a portal page is not a block height; a bad outspend reply is not unspent');
+
+  // The release check fails closed when the grace cannot be saved: with
+  // Standby offline 10 days and the check-in overdue, a failed grace save
+  // must not let the set fire.
+  s = seed();
+  s.bitcoin.txs[0].trigger = { op: 'OR', rules: [{ type: 'checkin', params: { thresholdDays: 35 } }] };
+  s.checkin.lastCheckinAt = new Date(Date.now() - 40 * 86400000).toISOString();
+  s.checkin.lastOnlineAt = new Date(Date.now() - 10 * 86400000).toISOString();
+  store.saveState(data, s);
+  const realSave = store.saveState;
+  store.saveState = () => { throw new Error('disk full (test)'); };
+  let rg;
+  try { rg = await release.evaluateRelease(); } finally { store.saveState = realSave; }
+  assert.equal(sent.length, 0, 'nothing is sent when the grace cannot be saved');
+  assert.equal(rg.reason, 'grace could not be saved');
+  console.log('PASS the release check sends nothing when the grace cannot be saved');
+
+  // A lock whose holder exits (and removes it) is taken at once, not after
+  // the full wait.
+  if (process.platform !== 'win32') {
+    const instance2 = mod('instance');
+    const lockDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'standby-lock-'));
+    const lockFile = path.join(lockDir2, 'standby.lock');
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, id: 'another-container', refreshedAt: new Date().toISOString() }) + '\n');
+    require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => require("fs").unlinkSync(' + JSON.stringify(lockFile) + '), 1000)'], { stdio: 'ignore' });
+    const t0 = Date.now();
+    const got2 = instance2.acquire(lockDir2, 0o600);
+    const waited = Date.now() - t0;
+    instance2.release();
+    fs.rmSync(lockDir2, { recursive: true, force: true });
+    assert.equal(got2.ok, true);
+    assert.ok(waited < 10000, 'the lock is taken as soon as it is removed (waited ' + waited + ' ms)');
+    console.log('PASS a removed lock is taken at once');
+  }
 
   // The instance lock keeps its 0600 mode when it is written again.
   if (process.platform !== 'win32') {

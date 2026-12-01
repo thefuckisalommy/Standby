@@ -115,6 +115,10 @@ module.exports = async function txsRoutes(ctx) {
         if (setOutTheDoor(f, set)) { saveError = 'locked'; return false; }
         set.txIds = (set.txIds || []).concat([tx.id]);
         pushHistory(set, 'edited', 'Members changed (+1)');
+        // A member change clears the fired mark, as on a set's own edit: a
+        // new member waits for the rule, it does not ride an old firing.
+        delete set.firedAt;
+        delete set.firedRuleTypes;
       } else {
         set = {
           id: store.newSetId(),

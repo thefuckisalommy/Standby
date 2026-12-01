@@ -198,6 +198,17 @@ def run():
     check('20 rotate: a save leaves the backup alone when the current file is damaged',
           out == 'SAVED' and bak_ok and not any(f.endswith('.tmp') for f in os.listdir(nd)), out + err)
     shutil.rmtree(nd, ignore_errors=True)
+    # (b3) Recovery skips a backup this version would refuse (too old):
+    # the next usable one is recovered, rather than the old one being
+    # written over state.json and then refused.
+    os.makedirs(nd)
+    write_text(os.path.join(nd, 'state.json'), 'GARBAGE{{{not json\n')
+    write_json(os.path.join(nd, 'state.json.bak'), dict(good_doc, recipient={}))
+    write_json(os.path.join(nd, 'state.json.bak.2026-11-30'), good_doc)
+    out, err = node_out("const s=require('./lib/store');try{s.loadState(%s);console.log('LOADED');}catch(e){console.log('REFUSED');}"
+                        % json.dumps(nd))
+    check('20 recover: a too-old backup is skipped for the next usable one', out == 'LOADED', out + err)
+    shutil.rmtree(nd, ignore_errors=True)
     # (c) Startup key sync: state has keys + receiver missing ->
     # rewritten from state.
     s, r = req('POST', '/api/checkin-keys', {'label': '20 sync key'})

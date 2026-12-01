@@ -62,15 +62,19 @@ async function evaluateRelease(options) {
       return { action: 'skipped', reason: 'check-in state unreadable', results: [] };
     }
     // Judge the grace on the stored liveness stamp and set one if due, so
-    // the evaluation sees the held rules. Best-effort: a failure must not
-    // block the evaluation.
+    // the evaluation sees the held rules. If it cannot be judged or saved,
+    // skip this evaluation (as the tick does): evaluating without a grace
+    // that should hold could release on an outage.
     try {
       const stH = store.loadState(DATA_DIR);
       let changed = false;
       if (applyGrace(stH, new Date())) changed = true;
       if (expireVacation(stH, new Date())) changed = true;
       if (changed) store.saveState(DATA_DIR, stH);
-    } catch (e) { console.error('grace apply failed:', e); }
+    } catch (e) {
+      console.error('release withheld: the grace could not be judged or saved:', e);
+      return { action: 'skipped', reason: 'grace could not be saved', results: [] };
+    }
     const _r = await evaluateReleaseInner(automatic);
     return _r;
   } finally {
@@ -210,7 +214,7 @@ async function evaluateReleaseInner(automatic) {
       if (fset && set.triggerState) fset.triggerState = set.triggerState;
       if (fset && firingSetIds.has(set.id)
         && (!wasDueBySetId.get(set.id) || !(fset.history || []).some((e) => e.type === 'fired'))
-        && !fset.firedAt) {
+        && fset.enabled && !fset.firedAt) {
         const sev = evBySetId.get(set.id);
         pushHistory(fset, 'fired', firedDetail(store.triggerOf(set), sev.ruleResults, sev.firedIndexes));
       }

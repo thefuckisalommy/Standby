@@ -12,7 +12,9 @@ const { mempoolHostLabel, mempoolReq } = require('./nodes');
 // Core's "already known" answers count as broadcast: if the reply to an
 // accepted broadcast was lost, the retry sees one of these and must not
 // call it a failure. REST nodes pass Core's own wording through.
-const ALREADY_OUT = /already in mempool|txn-already-in-mempool|txn-already-known|already in block chain|outputs already in utxo set/i;
+// Whole phrases only: "conflicting transaction already in mempool" is a
+// rejection, not ours being out.
+const ALREADY_OUT = /(?<![a-z] )transaction already in mempool|txn-already-in-mempool|txn-already-known|transaction already in block chain|transaction outputs already in utxo set/i;
 function isAlreadyOut(err) {
   return ALREADY_OUT.test(err && err.message ? err.message : String(err || ''));
 }

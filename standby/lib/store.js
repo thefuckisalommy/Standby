@@ -589,14 +589,17 @@ function backupCandidates(dataDir) {
   return out;
 }
 
-// The first backup candidate that parses as a Standby state: { parsed,
-// file }, or null. Unreadable ones are skipped.
+// The first backup candidate that parses as a Standby state this version
+// can load: { parsed, file }, or null. Unreadable ones, and ones too old
+// or from a newer version (loading would refuse them after the recovery
+// had already been written), are skipped.
 function tryBackupCandidates(dataDir, candidates) {
   for (const cand of candidates) {
     let parsed;
     try {
       parsed = JSON.parse(fs.readFileSync(path.join(dataDir, cand), 'utf8'));
-      if (!isPlausibleState(parsed)) continue;
+      if (!isPlausibleState(parsed) || tooOldState(parsed)) continue;
+      if (typeof parsed.version === 'number' && parsed.version > STATE_VERSION) continue;
     } catch { continue; }
     return { parsed, file: cand };
   }

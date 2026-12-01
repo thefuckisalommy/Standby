@@ -339,7 +339,9 @@ function checkinClears(release) {
 function startCheckinCycle(state, now, clearRecords) {
   for (const s of (state.bitcoin.sets || [])) {
     if (!store.hasTriggerType(s, 'checkin')) continue;
-    if (clearRecords) {
+    // A set that has fired keeps its records (and their retry wait): a
+    // check-in does not stop it.
+    if (clearRecords && !s.firedAt) {
       for (const t of (state.bitcoin.txs || [])) {
         if ((s.txIds || []).includes(t.id) && checkinClears(t.release)) t.release = null;
       }
@@ -467,9 +469,12 @@ function checkinStatus(state, now) {
       }
       const clock = checkinClock(state, now, th, off);
       // Past due while a grace is active reads 'grace', not 'release-due'
-      // — the rule is held, it cannot fire.
-      const st = (isGraceActive(state, now) && clock.state === 'release-due') ? 'grace' : clock.state;
-      checkinTxs.push({ id: set.id, txIds: [...set.txIds], label: set.label || '', ruleIndex, thresholdDays: th, daysSince: clock.daysSince, windowDays: clock.windowDays, nextDue: clock.nextDue, state: st, enabled: !!set.enabled });
+      // — the rule is held, it cannot fire. An armed set that has fired is
+      // still sending (see the release loop): due, whatever the clock,
+      // check-in, grace or vacation say.
+      const fired = !!(set.enabled && typeof set.firedAt === 'string' && set.firedAt);
+      const st = fired ? 'release-due' : (isGraceActive(state, now) && clock.state === 'release-due') ? 'grace' : clock.state;
+      checkinTxs.push({ id: set.id, txIds: [...set.txIds], label: set.label || '', ruleIndex, thresholdDays: th, daysSince: clock.daysSince, windowDays: clock.windowDays, nextDue: clock.nextDue, state: st, enabled: !!set.enabled, fired });
     });
   }
   // The top level comes from armed entries only; with none armed, due is
@@ -483,6 +488,7 @@ function checkinStatus(state, now) {
     windowDays: soonest ? soonest.windowDays : null,
     checkinTxs,
   };
+  if (armedEntries.some((c) => c.fired)) return { ...base, state: 'release-due', label: 'Release due' };
   if (s.vacationMode) {
     return { ...base, state: 'vacation', label: 'Vacation mode', vacationUntil: s.vacationUntil || null };
   }

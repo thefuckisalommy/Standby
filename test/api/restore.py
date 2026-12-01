@@ -49,6 +49,12 @@ def run():
         if tx2.get('label') == 'R feemarket':
             tx2['release'] = {'status': 'submitted-slipstream', 'kind': 'release', 'trigger': 'feemarket',
                               'txid': tx2['txid'], 'method': 'slipstream', 'submittedAt': '2026-11-18T00:00:00.000Z'}
+        if tx2.get('label') == 'R setdate':
+            # A fallback anchor with no record: it would start a public
+            # fallback for a set that never fired here.
+            tx2['broadcastVia'] = 'slipstream'
+            tx2['publicFallbackDays'] = 1
+            tx2['slipstreamFirstAttemptAt'] = '2026-11-18T00:00:00.000Z'
     delete_all_txs()
     s, r = req('POST', '/api/restore', bak2)
     check('9 restore: edited backup restores (200)', s == 200, (s, r))
@@ -64,4 +70,6 @@ def run():
           by_label.get('R setdate', {}).get('release') is None, by_label.get('R setdate', {}).get('release'))
     check('9 restore: a Slipstream-pending record on a public transaction is dropped',
           by_label.get('R feemarket', {}).get('release') is None, by_label.get('R feemarket', {}).get('release'))
+    check('9 restore: a Slipstream first-attempt time without its record is dropped',
+          by_label.get('R setdate', {}).get('slipstreamFirstAttemptAt') is None, by_label.get('R setdate', {}).get('slipstreamFirstAttemptAt'))
     delete_all_txs()

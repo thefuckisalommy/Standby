@@ -67,7 +67,8 @@ function holder(file) {
   while (Date.now() < deadline) {
     sleep(Math.min(500, REFRESH_MS / 4));
     const now = readLock(file);
-    if (now && now.refreshedAt !== cur.refreshedAt) return now; // alive and refreshing
+    if (!now) return null; // removed: its holder exited
+    if (now.refreshedAt !== cur.refreshedAt) return now; // alive and refreshing
   }
   return null;
 }

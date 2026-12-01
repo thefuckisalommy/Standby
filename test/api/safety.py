@@ -380,5 +380,81 @@ def run():
     check('S14 the shared-input warning still names both', any(a14 in json.dumps(o) and b14 in json.dumps(o) for o in overlaps), overlaps)
     delete_all_txs()
 
+    def add_on(parent, label, trigger, value, set_id=None):
+        body = {'txHex': v.craft_prev(parent * 32, 0, value), 'label': label, 'notes': '', 'triggerConfirmed': True}
+        if set_id:
+            body['setId'] = set_id
+        else:
+            body['trigger'] = trigger
+        s, r = req('POST', '/api/bitcoin/txs', body)
+        return r['tx']['id'] if s == 201 else None
+    def nodes_refuse(fail):
+        for b in (STUB_BASE_P, STUB_BASE_S):
+            req('POST', '/__test__/broadcast-fail', {'fail': fail}, base=b)
+    def fired_at(tx_id):
+        return next((x for x in (req('GET', '/api/state')[1].get('bitcoin') or {}).get('sets', []) if tx_id in (x.get('txIds') or [])), {}).get('firedAt')
+
+    # --- S15. a new member does not ride an old firing ----------------
+    # A price set fires and fails; the price falls back. Adding a
+    # transaction to the set (an owner edit) clears the fired mark: nothing
+    # is sent until the rule is met again.
+    first15 = add_on('a4', 'S15 fired', price_rule, 121100)
+    nodes_refuse(True)
+    req('POST', '/api/release/check', {})
+    check('S15 the set fires and its send fails', bool(fired_at(first15)), fired_at(first15))
+    nodes_refuse(False)
+    set_price(usd=80000)
+    clear_caches()
+    joined15 = add_on('a5', 'S15 joined', None, 121102, set_id=set_of(first15))
+    check('S15 a transaction joins the fired set', bool(joined15))
+    sent = broadcast_counts()
+    req('POST', '/api/release/check', {})
+    check('S15 joining clears the fired mark', not fired_at(first15), fired_at(first15))
+    check_no_sends('S15 nothing is sent while the rule is not met', sent)
+    set_price(usd=98200)
+    clear_caches()
+    delete_all_txs()
+
+    # --- S16. a check-in does not hide a fired check-in set -----------
+    # A check-in set fires while both nodes refuse. A check-in afterwards
+    # keeps the failed record (and its retry wait) and the status says the
+    # release is due, not on track; the send still goes out.
+    ck16 = add_on('a6', 'S16 fired check-in', {'type': 'checkin', 'params': {'thresholdDays': 35}}, 121200)
+    nodes_refuse(True)
+    check('S16 app restarted with the check-in clock 40 days old', restart(lambda: set_clock(40)))
+    req('POST', '/api/release/check', {})
+    check('S16 the check-in set fires and its send fails',
+          ((state_tx(ck16) or {}).get('release') or {}).get('status') == 'failed' and bool(fired_at(ck16)),
+          ((state_tx(ck16) or {}).get('release'), fired_at(ck16)))
+    s, r = req('POST', '/api/checkin', {'method': 'app'})
+    check('S16 after a check-in the failed record stays', ((state_tx(ck16) or {}).get('release') or {}).get('status') == 'failed',
+          (state_tx(ck16) or {}).get('release'))
+    check('S16 after a check-in the status is release due, not on track',
+          s == 200 and (r.get('status') or {}).get('state') == 'release-due', (s, (r.get('status') or {}).get('state')))
+    nodes_refuse(False)
+    req('POST', '/api/release/check', {})
+    check('S16 the fired set still sends after the check-in', bool((state_tx(ck16) or {}).get('broadcasted')), (state_tx(ck16) or {}).get('release'))
+    delete_all_txs()
+
+    # --- S17. no 'fired' history for a set disarmed during the check ---
+    s, r = add_tx('S17 disarmed mid-check', {'type': 'feemarket', 'params': {'maxFeeRate': 5}}, 121300, trigger_confirmed=True)
+    s17 = set_of(r['tx']['id']) if s == 201 else None
+    for b in (STUB_BASE_P, STUB_BASE_S):
+        req('POST', '/__test__/fee-delay', {'ms': 4000}, base=b)
+    clear_caches()
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(r=req('POST', '/api/release/check', {}, timeout=60)))
+    worker.start()
+    time.sleep(1.5)
+    s, r = put_set(s17, {'enabled': False})
+    worker.join(60)
+    for b in (STUB_BASE_P, STUB_BASE_S):
+        req('POST', '/__test__/fee-delay', {'ms': 0}, base=b)
+    st17 = next((x for x in (req('GET', '/api/state')[1].get('bitcoin') or {}).get('sets', []) if x.get('id') == s17), {})
+    check('S17 the set disarmed during the check has no fired entry or mark',
+          s == 200 and not any(e.get('type') == 'fired' for e in st17.get('history') or []) and not st17.get('firedAt'),
+          [e.get('type') for e in st17.get('history') or []])
+    delete_all_txs()
+
     s, r = set_outspend(FINNEY, 0, None)
     check('S cleanup: FINNEY:0 override cleared', s == 200, (s, r))
