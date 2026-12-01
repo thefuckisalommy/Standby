@@ -813,8 +813,15 @@ async function broadcastOneInner(state, tx, endpoints, now, logKind, opts) {
   const trigType = releaseTriggerFor(state, tx, opts && opts.firedRuleTypes);
   let check;
   try {
-    check = await bitcoin.checkInputsUnspent(bitcoin.parseTx(tx.hex), endpoints, checkCadenceSecondsOf(state.settings) * 1000);
+    // Fresh spend data (1 ms cache), not the tick's: this is the last look
+    // before a send.
+    check = await bitcoin.checkInputsUnspent(bitcoin.parseTx(tx.hex), endpoints, 1);
   } catch (e) {
+    // A tx the send would skip anyway (already with MARA, broadcast,
+    // stale, deleted, replaced) is skipped, its record untouched: a node
+    // being down must not overwrite it with 'failed'.
+    const pre = preBroadcastCheck(tx, logKind, opts);
+    if (!pre.ok) return { id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: pre.reason };
     // forcePublic writes no 'failed' record if the inputs cannot be
     // checked: the tx stays Slipstream-pending and the owner sees the
     // error.

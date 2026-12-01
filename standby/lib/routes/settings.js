@@ -11,6 +11,9 @@ const updates = require('../updates');
 const desktop = require('../desktop');
 const { STANDALONE } = require('../config');
 const { CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_MIN, GRACE_DURATION_DAYS, GRACE_OFFLINE_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_MIN, asStr, readBody, sendError, sendJson } = require('../util');
+
+// One "test all" request tests at most this many price sources.
+const MAX_TEST_ALL = 10;
 const { NEXT } = require('./shared');
 
 module.exports = async function settingsRoutes(ctx) {
@@ -86,6 +89,7 @@ module.exports = async function settingsRoutes(ctx) {
     const body = await readBody(req);
     const ids = (body && Array.isArray(body.providers)) ? body.providers : [];
     if (!ids.length) return sendError(res, 400, 'providers must be a non-empty array');
+    if (ids.length > MAX_TEST_ALL) return sendError(res, 400, 'at most ' + MAX_TEST_ALL + ' price sources can be tested at once');
     const results = await Promise.all(ids.map(async (src) => {
       const prov = bitcoin.resolvePriceSource(src);
       if (!prov) {

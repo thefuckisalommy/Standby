@@ -18,6 +18,9 @@ def run():
         return [x.get('code') for x in (w or [])]
     def data_files():
         return os.listdir(DATA)
+    def node_out(script):
+        rr = subprocess.run(['node', '-e', script], cwd=APP, capture_output=True, text=True, timeout=20)
+        return rr.stdout.strip(), rr.stderr.strip()
     today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
     check('20 warnings: /api/state carries a warnings array',
           isinstance(state_warnings(), list))
@@ -166,6 +169,35 @@ def run():
           not os.path.exists(os.path.join(DATA, 'state.json')))
     write_text(os.path.join(DATA, 'state.json'), good2, mode='wb')
     check('20 missing: app recovers once a good state file is restored', restart())
+    # (b3) On lib/store.js directly: a null settings or checkin section is
+    # damage, recovered from the backup; a save never copies a damaged
+    # state file over the backup.
+    nd = TMP + '/standby-test-nullsec'
+    good_doc = json.loads(good2)
+    for sec in ('settings', 'checkin'):
+        shutil.rmtree(nd, ignore_errors=True)
+        os.makedirs(nd)
+        write_json(os.path.join(nd, 'state.json.bak'), good_doc)
+        write_json(os.path.join(nd, 'state.json'), dict(good_doc, **{sec: None}))
+        out, err = node_out("const s=require('./lib/store');const st=s.loadState(%s);"
+                            "console.log(typeof st.%s === 'object' && st.%s !== null ? 'OBJECT' : 'NULL');"
+                            % (json.dumps(nd), sec, sec))
+        check('20 null %s: recovered from the backup, not loaded as null' % sec,
+              out == 'OBJECT' and any(f.startswith('state.json.corrupt.') for f in os.listdir(nd)), out + err)
+    shutil.rmtree(nd, ignore_errors=True)
+    os.makedirs(nd)
+    write_json(os.path.join(nd, 'state.json.bak'), good_doc)
+    write_text(os.path.join(nd, 'state.json'), 'GARBAGE{{{not json\n')
+    out, err = node_out("const s=require('./lib/store');s.saveState(%s, %s);console.log('SAVED');"
+                        % (json.dumps(nd), json.dumps(good_doc)))
+    bak_ok = False
+    try:
+        bak_ok = read_json(os.path.join(nd, 'state.json.bak')).get('version') == good_doc.get('version')
+    except Exception:
+        pass
+    check('20 rotate: a save leaves the backup alone when the current file is damaged',
+          out == 'SAVED' and bak_ok and not any(f.endswith('.tmp') for f in os.listdir(nd)), out + err)
+    shutil.rmtree(nd, ignore_errors=True)
     # (c) Startup key sync: state has keys + receiver missing ->
     # rewritten from state.
     s, r = req('POST', '/api/checkin-keys', {'label': '20 sync key'})
@@ -696,9 +728,6 @@ def run():
     write_json(os.path.join(hb_dir, 'state.json'), hb_seed, indent=2)
     write_text(os.path.join(hb_dir, 'heartbeat.json'), '{not json')
 
-    def node_out(script):
-        rr = subprocess.run(['node', '-e', script], cwd=APP, capture_output=True, text=True, timeout=20)
-        return rr.stdout.strip(), rr.stderr.strip()
     node_load = ("const s=require('./lib/store');"
                  "console.log(s.loadState(%s).checkin.lastOnlineAt);" % json.dumps(hb_dir))
     out, err = node_out(node_load)

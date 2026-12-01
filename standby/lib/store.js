@@ -526,18 +526,29 @@ function pruneDailyBackups(dataDir) {
   }
 }
 
-// Rotate backups before the new state is written (saveState only).
-// Failures are logged, never thrown: a backup must not block the save.
+// Rotate backups before the new state is written (saveState only). Only
+// a current file that reads as a state is copied (a damaged one left in
+// place must not replace a good backup), each copy written whole (temp
+// file, then rename). Failures are logged, never thrown: a backup must
+// not block the save.
 function rotateStateBackups(dataDir) {
   const file = path.join(dataDir, STATE_FILE);
   if (!fs.existsSync(file)) return; // first save ever — nothing to back up
+  let content;
   try {
-    fs.copyFileSync(file, path.join(dataDir, BACKUP_FILE));
+    content = fs.readFileSync(file, 'utf8');
+    if (!isPlausibleState(JSON.parse(content))) throw new Error('not a Standby state document');
+  } catch (e) {
+    console.error('Standby: state backup skipped — the current state file is damaged (' + e.message + ')');
+    return;
+  }
+  try {
+    writeFileDurable(path.join(dataDir, BACKUP_FILE), content, DATA_FILE_MODE);
   } catch (e) { console.error('Standby: state backup rotation failed:', e.message); }
   try {
     const daily = path.join(dataDir, DAILY_BACKUP_PREFIX + todayStamp());
     if (!fs.existsSync(daily)) {
-      fs.copyFileSync(file, daily);
+      writeFileDurable(daily, content, DATA_FILE_MODE);
       pruneDailyBackups(dataDir);
     }
   } catch (e) { console.error('Standby: daily state snapshot failed:', e.message); }
@@ -560,6 +571,11 @@ function isPlausibleState(parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
   if (typeof parsed.version !== 'number') return false;
   if (!parsed.bitcoin || typeof parsed.bitcoin !== 'object' || Array.isArray(parsed.bitcoin)) return false;
+  // A settings or checkin section that is there but not an object (null
+  // included) is damage: merging defaults would keep it as it is.
+  for (const k of ['settings', 'checkin']) {
+    if (k in parsed && (!parsed[k] || typeof parsed[k] !== 'object' || Array.isArray(parsed[k]))) return false;
+  }
   return Array.isArray(parsed.bitcoin.txs)
     || (parsed.bitcoin.tx && typeof parsed.bitcoin.tx === 'object');
 }

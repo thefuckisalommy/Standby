@@ -3,7 +3,7 @@
 const http = require('http');
 const https = require('https');
 
-const MAX_RESPONSE_BYTES = 1024 * 1024; // node and price replies are small; anything bigger is a faulty endpoint
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024; // room for the outspends of a parent with tens of thousands of outputs; anything bigger is a faulty endpoint
 // Reads give up after 8 s, so a hung node fails over to the secondary
 // quickly; a broadcast waits longer (cutting one short only forces a retry).
 const NET_TIMEOUT_MS = 8000;

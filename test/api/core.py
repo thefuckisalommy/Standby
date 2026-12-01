@@ -231,6 +231,19 @@ def run():
         check('45a RPC address %s is saved as %s' % (typed, want), s == 200 and got == want, (s, got))
     setting({'primaryRpc': {'enabled': False, 'url': '', 'user': '', 'password': ''}})
 
+    # --- 45b. Response size cap ---
+    # A 3 MB reply (the outspends of a parent with ~15,000 outputs) is
+    # read; a 9 MB one is refused as a faulty endpoint.
+    cap_js = ("const http=require('http');const {requestText}=require('./lib/net');"
+              "const srv=http.createServer((q,r)=>{r.end('x'.repeat(Number(q.url.slice(1))));});"
+              "srv.listen(0,'127.0.0.1',async()=>{const port=srv.address().port;const out=[];"
+              "for(const n of [3e6,9e6]){try{const r=await requestText({protocol:'http:',hostname:'127.0.0.1',port,path:'/'+n,method:'GET'});"
+              "out.push(r.body.length);}catch(e){out.push(e.message.includes('exceeded')?'CAPPED':e.message);}}"
+              "console.log(JSON.stringify(out));srv.close();});")
+    rr = subprocess.run(['node', '-e', cap_js], cwd=APP, capture_output=True, text=True, timeout=30)
+    check('45b net: a 3 MB reply is read, a 9 MB one refused',
+          rr.stdout.strip() == '[3000000,"CAPPED"]', rr.stdout + rr.stderr)
+
     # --- 45. Bitcoin Core RPC node ---
     # The primary node is the RPC stub (a tiny chain: FINNEY vout 0
     # spent in a block, vout 1 unspent). Own app instance.

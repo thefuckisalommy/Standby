@@ -248,5 +248,42 @@ def run():
     check('S9 the set keeps its new trigger', (st9.get('trigger') or {}).get('type') == 'manual', st9.get('trigger'))
     delete_all_txs()
 
+    # --- S10. the last check before a send reads fresh spend data -----
+    # With an hour's cadence, a dry run caches FINNEY:1 as unspent; it is
+    # then spent elsewhere. A Broadcast must see the spend (stale), not
+    # send on the cached answer.
+    setting({'checkCadenceSeconds': 3600})
+    s, r = add_tx('S10 fresh', {'type': 'manual', 'params': {}}, 120700)
+    s10 = r['tx']['id'] if s == 201 else None
+    check('S10 a manual transaction on FINNEY:1 adds', bool(s10), (s, r))
+    s, r = add_tx('S11 kept', {'type': 'manual', 'params': {}}, 120702)
+    s11 = r['tx']['id'] if s == 201 else None
+    check('S11 a second transaction on FINNEY:1 adds', bool(s11), (s, r))
+    s, r = req('POST', '/api/broadcast/test', {'id': s10})
+    check('S10 a dry run reads FINNEY:1 as unspent', s == 200, (s, r))
+    set_outspend(FINNEY, 1, STUB_TIP - 1)
+    sent = broadcast_counts()
+    s, r = broadcast_set(set_of(s10))
+    check('S10 Broadcast finds the input spent (stale)', s == 200 and result_for(r, s10).get('action') == 'stale', (s, r))
+    check_no_sends('S10 nothing was sent on the cached answer', sent)
+
+    # --- S11. a node being down does not overwrite a record ------------
+    # A dry run on cold caches marks the second transaction stale. With
+    # both nodes unreachable, Broadcast skips it and keeps the stale record
+    # (not 'failed').
+    clear_caches()
+    s, r = req('POST', '/api/broadcast/test', {'id': s11})
+    rel = (state_tx(s11) or {}).get('release') or {}
+    check('S11 a dry run marks the second transaction stale', s == 200 and rel.get('status') == 'stale', (s, rel))
+    setting({'primaryApiUrl': 'http://127.0.0.1:9', 'secondaryApiUrl': 'http://127.0.0.1:9'})
+    s, r = broadcast_set(set_of(s11))
+    check('S11 Broadcast with the nodes down skips the stale transaction',
+          s == 200 and result_for(r, s11).get('action') == 'skipped', (s, r))
+    rel = (state_tx(s11) or {}).get('release') or {}
+    check('S11 the stale record stands', rel.get('status') == 'stale', rel)
+    setting({'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S, 'checkCadenceSeconds': 60})
+    set_outspend(FINNEY, 1, None)
+    delete_all_txs()
+
     s, r = set_outspend(FINNEY, 0, None)
     check('S cleanup: FINNEY:0 override cleared', s == 200, (s, r))
