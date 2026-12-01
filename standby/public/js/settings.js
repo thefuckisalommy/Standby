@@ -522,6 +522,11 @@ async function copyNewKey() {
 }
 
 $('btn-api-key-create').addEventListener('click', async function () {
+  // One key per click: a double click must not make a second key (whose
+  // plaintext would replace the first one's before it is copied).
+  var btn = this;
+  if (btn.disabled) return;
+  btn.disabled = true;
   try {
     var r = await api('POST', '/api/checkin-keys', { label: $('api-key-label').value });
     apiKeys.push(r.key);
@@ -531,6 +536,7 @@ $('btn-api-key-create').addEventListener('click', async function () {
     renderApiKeys();
     setMsg($('api-keys-msg'), 'Key created — copy it now. It will not be shown again.', true);
   } catch (e) { setMsg($('api-keys-msg'), e.message, false); }
+  finally { btn.disabled = false; }
 });
 
 // ---------- data backup ----------
@@ -551,8 +557,7 @@ function syncBackupMode() {
 }
 function closeBackupModal() {
   $('backup-modal').classList.remove('open');
-  $('backup-password').value = '';
-  $('backup-password2').value = '';
+  clearFields(['backup-password', 'backup-password2']);
   useTypedPassword();
   setMsg($('backup-modal-msg'), '', true);
 }
@@ -726,7 +731,7 @@ function newPasswordFrom(id1, id2) {
   if (a !== b) throw new Error('The two passwords do not match.');
   return a;
 }
-function clearFields(ids) { ids.forEach(function (id) { $(id).value = ''; }); }
+function clearFields(ids) { ids.forEach(function (id) { $(id).value = ''; hidePassword(id); }); }
 // Set, change or remove the app password; this browser stays logged in
 // with the fresh token (other sessions end).
 async function setAppPassword(body) {

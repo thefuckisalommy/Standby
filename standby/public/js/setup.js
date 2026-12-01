@@ -318,7 +318,7 @@ function openFreshModal(withBackup) {
   $('btn-fresh-go').disabled = false;
   $('fresh-modal').classList.add('open');
 }
-function closeFreshModal() { $('fresh-modal').classList.remove('open'); }
+function closeFreshModal() { $('fresh-modal').classList.remove('open'); clearFields(['fresh-confirm', 'fresh-password']); }
 $('btn-fresh-delete').addEventListener('click', function () { openFreshModal(true); });
 $('btn-fresh-backup').addEventListener('click', function () { $('btn-backup-download').click(); });
 $('btn-fresh-modal-backup').addEventListener('click', function () { $('btn-backup-download').click(); });

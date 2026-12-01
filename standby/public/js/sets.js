@@ -683,7 +683,10 @@ async function checkNewTxs(newTxs, base) {
   }
   return { shared: shared };
 }
+// One save at a time: a second click while one runs does nothing.
+var setSaving = false;
 $('btn-set-save').addEventListener('click', async function () {
+  if (setSaving) return;
   var adding = setAdding;
   var verb = adding ? 'Add' : 'Save';
   var sres = ruleSetFromForm('set');
@@ -709,6 +712,12 @@ $('btn-set-save').addEventListener('click', async function () {
   var label = $('set-label').value;
   var armed = $('set-enabled').checked;
   function doSave(triggerConfirmed) {
+    if (setSaving) return Promise.resolve();
+    setSaving = true;
+    $('btn-set-save').disabled = true;
+    return doSaveOnce(triggerConfirmed).finally(function () { setSaving = false; $('btn-set-save').disabled = false; });
+  }
+  function doSaveOnce(triggerConfirmed) {
     return (async function () {
       var created = [];
       var setId = editingSetId;
@@ -724,7 +733,6 @@ $('btn-set-save').addEventListener('click', async function () {
         if (r && r.triggerWarning) triggerWarning = r.triggerWarning;
       }
       try {
-        if (adding) await saveBitcoinSettings();
         if (!adding) {
           var body = setEditLocked ? { label: label } : { label: label, trigger: trig, enabled: armed && !replaceAll };
           if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
@@ -937,8 +945,20 @@ $('btn-btc-test-conn').addEventListener('click', async function () {
 // nodes.
 $('btc-secondary-enabled').addEventListener('change', syncSecondaryEnabled);
 // Show/hide on every password box.
-['btc-primary-rpc-password', 'btc-secondary-rpc-password', 'login-password', 'backup-password', 'backup-password2', 'restore-password',
-  'setup-pw1', 'setup-pw2', 'login-new1', 'login-new2', 'login-cur', 'login-chg1', 'login-chg2', 'fresh-password'].forEach(function (id) {
+var PASSWORD_BOXES = ['btc-primary-rpc-password', 'btc-secondary-rpc-password', 'login-password', 'backup-password', 'backup-password2', 'restore-password',
+  'setup-pw1', 'setup-pw2', 'login-new1', 'login-new2', 'login-cur', 'login-chg1', 'login-chg2', 'fresh-password'];
+// Back to hidden (when its pop-up closes or the box is cleared), so a
+// shown password does not stay shown next time.
+function hidePassword(id) {
+  var input = $(id);
+  var btn = $(id + '-show');
+  if (!input || !btn || input.type === 'password') return;
+  input.type = 'password';
+  btn.classList.remove('on');
+  btn.title = 'Show password';
+  btn.setAttribute('aria-label', btn.title);
+}
+PASSWORD_BOXES.forEach(function (id) {
   var btn = $(id + '-show');
   if (!btn) return;
   btn.addEventListener('click', function () {

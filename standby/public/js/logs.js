@@ -9,7 +9,7 @@ var logsFilter = 'all';
 var logsQuery = '';
 var logsOpenKey = null; // the expanded activity entry
 var logsData = { checkins: [], blog: [] };
-var appLog = { lines: [], file: null, max: 500, level: 'all', query: '', loaded: false };
+var appLog = { lines: [], file: null, max: 500, level: 'all', query: '', loaded: false, boot: null };
 
 function logsEl(tag, cls, text) {
   var el = document.createElement(tag);
@@ -213,6 +213,12 @@ async function loadAppLog() {
   try {
     var last = appLog.lines.length ? appLog.lines[appLog.lines.length - 1].n : 0;
     var r = await api('GET', '/api/logs/app' + (last ? '?after=' + last : ''));
+    // Standby restarted: its line numbers started over, so start over.
+    if (appLog.boot && r.boot && r.boot !== appLog.boot) {
+      appLog.lines = [];
+      r = await api('GET', '/api/logs/app');
+    }
+    appLog.boot = r.boot || null;
     appLog.file = r.file || null;
     appLog.max = r.max || 500;
     appLog.lines = appLog.lines.concat(r.lines || []).slice(-appLog.max);

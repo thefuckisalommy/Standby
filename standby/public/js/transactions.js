@@ -460,7 +460,13 @@ function setStatus(set) {
   // Only all-stale makes the set Stale; one stale member just carries
   // its own pill.
   if (sts.every(function (s) { return s.label === 'Stale'; })) return { label: 'Stale', cls: 'bad', settled: true, pending: false };
-  if (sts.every(function (s) { return s.settled; })) return { label: 'Broadcasted', cls: 'ok', settled: true, pending: false };
+  // All settled: green only if none failed (a failed one is not found on
+  // the network after its broadcast).
+  if (sts.every(function (s) { return s.settled; })) {
+    return sts.some(function (s) { return s.label === 'Failed'; })
+      ? { label: 'Failed', cls: 'bad', settled: true, pending: false }
+      : { label: 'Broadcasted', cls: 'ok', settled: true, pending: false };
+  }
   if (sts.some(function (s) { return s.pending; })) return { label: 'Broadcast', cls: 'warn', settled: false, pending: true };
   if (!set.enabled) return { label: 'unarmed', cls: 'muted', settled: false, pending: false };
   if (graceActive() && (hasRuleType(set, 'price') || hasRuleType(set, 'utxo') || hasRuleType(set, 'blockheight') || hasRuleType(set, 'setdate') || hasRuleType(set, 'feemarket') || hasRuleType(set, 'checkin'))) return { label: 'Grace', cls: 'warn', settled: false, pending: false };

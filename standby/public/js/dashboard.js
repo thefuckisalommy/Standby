@@ -46,7 +46,7 @@ function readFileText(file) {
 var restorePwPending = null;
 function closeRestorePw(err) {
   $('restore-pw-modal').classList.remove('open');
-  $('restore-password').value = '';
+  clearFields(['restore-password']);
   var p = restorePwPending;
   restorePwPending = null;
   if (p && err) p.reject(err);
@@ -220,7 +220,8 @@ function triggerCondition(trigger) {
   if (trigger.type === 'utxo') {
     var ucf = (trigger.params.confirmations === 0) ? 0 : (trigger.params.confirmations || 1);
     var usuffix = ucf === 0 ? ' (unconfirmed)' : (ucf === 1 ? '' : ' (' + ucf + ' confirmations)');
-    return 'Fires when UTXO ' + trigger.params.outpoint.slice(0, 6) + '…' + trigger.params.outpoint.slice(-2) + ' is spent' + usuffix;
+    var uparts = String(trigger.params.outpoint).split(':');
+    return 'Fires when UTXO ' + uparts[0].slice(0, 6) + '…:' + (uparts[1] || '') + ' is spent' + usuffix;
   }
   if (trigger.type === 'blockheight') return 'Fires when the chain reaches block ' + Number(trigger.params.targetHeight).toLocaleString('en-US');
   if (trigger.type === 'setdate') {

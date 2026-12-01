@@ -8,6 +8,9 @@ const util = require('util');
 const MAX_LINES = 500;
 const lines = [];
 let seq = 0;
+// This process's start: line numbers start over with it, so the page
+// starts over too when it changes.
+const BOOT = new Date().toISOString();
 
 function push(level, args) {
   try {
@@ -30,4 +33,4 @@ function recent(after) {
   return a ? lines.filter((l) => l.n > a) : lines.slice();
 }
 
-module.exports = { install, recent, MAX_LINES };
+module.exports = { install, recent, MAX_LINES, BOOT };

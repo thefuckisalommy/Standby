@@ -56,6 +56,8 @@ function checkHideAgain() {
   if (!st || st.hideAmounts || !st.hideAgainMinutes || !st.amountsShownAt || amountsHiding) return;
   var at = new Date(st.amountsShownAt).getTime();
   if (!isFinite(at) || Date.now() - at < st.hideAgainMinutes * 60000) return;
+  // Hiding redraws the page: wait for a safe moment (checked every 5 s).
+  if (!safeToRestructure()) return;
   amountsHiding = true;
   setAmountsHidden(true).then(function () { amountsHiding = false; });
 }

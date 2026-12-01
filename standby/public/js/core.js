@@ -36,6 +36,13 @@ var memToken = null;
 function getToken() {
   try { return window.localStorage.getItem(TOKEN_KEY) || memToken; } catch (e) { return memToken; }
 }
+// Lock in another tab of this browser removes the stored token: this tab
+// locks too (it would otherwise keep its in-memory copy).
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('storage', function (e) {
+    if (e.key === TOKEN_KEY && !e.newValue && memToken) { memToken = null; location.reload(); }
+  });
+}
 function setToken(t) {
   memToken = t || null;
   try {

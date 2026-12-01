@@ -282,10 +282,13 @@ async function runBroadcastAll(targets, armedOnly, label, setTargets) {
   // Standalone targets only; a label-less one reads its short txid.
   var names = targets.map(txDisplayName);
   setTargets.forEach(function (s) {
-    names.push((s.label || 'Untitled set') + ' (set: ' + setMembersOf(s).length + ' transactions)');
+    var n = setMembersOf(s).length;
+    names.push((s.label || 'Untitled set') + ' (set: ' + n + ' transaction' + (n === 1 ? '' : 's') + ')');
   });
+  var txCount = targets.length + setTargets.reduce(function (n, s) { return n + setSendable(s).toSend.length; }, 0);
   showDetails(label + ' — broadcasting',
-    'Attempting to broadcast ' + targets.length + ' transaction(s)' + (setTargets.length ? ' and ' + setTargets.length + ' trigger set(s)' : '') + '…',
+    'Attempting to broadcast ' + txCount + ' transaction' + (txCount === 1 ? '' : 's')
+      + (setTargets.length ? ' in ' + setTargets.length + ' trigger set' + (setTargets.length === 1 ? '' : 's') : '') + '…',
     '<ul class="plain-list">' + names.map(function (n) {
       return '<li>' + escapeHtml(n) + ' — pending…</li>';
     }).join('') + '</ul>');
@@ -448,15 +451,18 @@ function liveSignature(state, status, keys) {
   });
 }
 // A full re-render is safe only with no popup open and no field focused.
+// Any pop-up open (every one is a .modal-overlay with .open).
 function anyModalOpen() {
-  return ['set-modal', 'confirm-modal'].some(function (id) {
-    var m = $(id);
-    return m && m.classList && m.classList.contains('open');
-  });
+  return typeof document !== 'undefined' && !!document.querySelector('.modal-overlay.open');
 }
+// A full redraw waits while a pop-up is open, Settings has unsaved
+// changes, the setup guide is open or a field has focus; values still
+// update in place.
 function safeToRestructure() {
   if (stateErrorShown) return false;
   if (anyModalOpen()) return false;
+  if (typeof setvDirty !== 'undefined' && Object.keys(setvDirty).some(function (k) { return setvDirty[k]; })) return false;
+  if (typeof setup !== 'undefined' && setup.open) return false;
   var ae = (typeof document !== 'undefined') ? document.activeElement : null;
   if (ae && ae.tagName && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return false;
   return true;
