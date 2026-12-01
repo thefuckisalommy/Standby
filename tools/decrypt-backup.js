@@ -43,7 +43,8 @@ async function main() {
   if (doc.version !== 1) fail('unsupported version ' + doc.version);
   const { kdf, cipher } = doc;
   if (!kdf || kdf.name !== 'scrypt' || !cipher || cipher.name !== 'aes-256-gcm') fail('unsupported algorithm');
-  if (!(kdf.N >= 2 ** 14 && kdf.N <= 2 ** 18 && kdf.r >= 1 && kdf.r <= 16 && kdf.p >= 1 && kdf.p <= 4)) fail('key-derivation settings out of range');
+  if (!(kdf.N >= 2 ** 14 && kdf.N <= 2 ** 18 && kdf.r >= 1 && kdf.r <= 16 && kdf.p >= 1 && kdf.p <= 4
+    && 128 * kdf.N * kdf.r <= 256 * 1024 * 1024)) fail('key-derivation settings out of range');
 
   const password = await readPassword();
   const key = crypto.scryptSync(password, Buffer.from(kdf.salt, 'base64'), 32,

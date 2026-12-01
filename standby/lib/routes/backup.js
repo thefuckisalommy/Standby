@@ -71,7 +71,13 @@ module.exports = async function backupRoutes(ctx) {
     if (Buffer.byteLength(JSON.stringify(backup, null, 2)) > EXPORT_MAX_BYTES) {
       return sendError(res, 413, 'Backup exceeds the 16 MiB restore limit; no partial backup was exported.');
     }
-    const output = encrypted ? await backupcrypto.encryptBackup(backup, password) : backup;
+    let output = backup;
+    if (encrypted) {
+      try { output = await backupcrypto.encryptBackup(backup, password); } catch (e) {
+        if (e instanceof backupcrypto.BackupCryptoError) return sendError(res, 400, e.message);
+        throw e;
+      }
+    }
     if (Buffer.byteLength(JSON.stringify(output, null, 2)) > EXPORT_MAX_BYTES) {
       return sendError(res, 413, 'Backup exceeds the 16 MiB restore limit; no partial backup was exported.');
     }
