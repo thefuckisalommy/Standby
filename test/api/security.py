@@ -159,7 +159,21 @@ def run():
     check('39 warn: receiver 0.0.0.0 logs no warning',
           'WARNING' not in _bind_log_text() and 'listening on 0.0.0.0:3441' in _bind_log_text(),
           _bind_log_text()[-500:])
+    # (i2) Rejected check-ins are limited per address: 20 in a minute are
+    # answered 401 and logged; after that 429, logged once.
+    codes = [req('POST', '/checkin', {}, base='http://127.0.0.1:3441', headers={'Authorization': 'Bearer wrong-key'})[0]
+             for _ in range(23)]
+    check('39 limit: 20 rejected check-ins are 401, then 429', codes == [401] * 20 + [429] * 3, codes)
+    check('39 limit: the flood is logged as 20 rejections and one limit line',
+          _bind_log_text().count('check-in rejected') == 20 and _bind_log_text().count('too many rejected check-ins') == 1,
+          _bind_log_text()[-600:])
     stop(_recv)
+    # (i3) A port setting that is not a port stops the app with the fix,
+    # instead of listening on a random port.
+    rr = subprocess.run(['node', 'server.js'], cwd=APP, capture_output=True, text=True, timeout=20,
+                        env=dict(os.environ, PORT='abc', DATA_DIR=TMP + '/standby-test-badport'))
+    check('39 port: PORT=abc stops the app with the fix',
+          rr.returncode == 1 and 'PORT must be a port number' in rr.stderr, (rr.returncode, rr.stderr[-300:]))
 
     # --- 40. app login ---
     # With STANDBY_PASSWORD set, every /api route but health, auth

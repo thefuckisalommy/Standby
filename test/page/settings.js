@@ -98,9 +98,9 @@ section('settings', async () => {
   els['set-fee-low'].value = '2';
   els['set-fee-medium'].value = '1';
   els['set-fee-low'].fire('input');
-  // A 4.0 sat/vB tx (340 sats over 85 bytes) against the launcher's seeded
+  // A 4.0 sat/vB tx (344 sats over 86 bytes) against the launcher's seeded
   // 2.0 peak: Low at the defaults.
-  const feeTx = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ txHex: craftHex(1, 149660), label: 'Dom Fee 4', trigger: { type: 'manual', params: {} } }) });
+  const feeTx = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ txHex: craftHex(1, 149656), label: 'Dom Fee 4', trigger: { type: 'manual', params: {} } }) });
   check('user controls fee pill: adding the 4.0 sat/vB tx (201)', feeTx.status === 201, 'status=' + feeTx.status);
   const stFee = await (await fetch('/api/state')).json();
   const feeTxState = (stFee.bitcoin.txs || []).find((t) => t.label === 'Dom Fee 4') || {};

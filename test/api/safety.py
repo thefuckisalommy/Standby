@@ -456,5 +456,24 @@ def run():
           [e.get('type') for e in st17.get('history') or []])
     delete_all_txs()
 
+    # --- S18. a set deleted during the check sends nothing ------------
+    s, r = add_tx('S18 deleted mid-check', {'type': 'feemarket', 'params': {'maxFeeRate': 5}}, 121500, trigger_confirmed=True)
+    s18 = set_of(r['tx']['id']) if s == 201 else None
+    for b in (STUB_BASE_P, STUB_BASE_S):
+        req('POST', '/__test__/fee-delay', {'ms': 4000}, base=b)
+    clear_caches()
+    sent = broadcast_counts()
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(r=req('POST', '/api/release/check', {}, timeout=60)))
+    worker.start()
+    time.sleep(1.5)
+    delete_set(s18)
+    worker.join(60)
+    for b in (STUB_BASE_P, STUB_BASE_S):
+        req('POST', '/__test__/fee-delay', {'ms': 0}, base=b)
+    check('S18 the check finishes normally', (out.get('r') or (0,))[0] == 200, out.get('r'))
+    check_no_sends('S18 a set deleted while the check waited sends nothing', sent)
+    check('S18 the set stays deleted', not any(x.get('id') == s18 for x in (req('GET', '/api/state')[1].get('bitcoin') or {}).get('sets', [])))
+
     s, r = set_outspend(FINNEY, 0, None)
     check('S cleanup: FINNEY:0 override cleared', s == 200, (s, r))

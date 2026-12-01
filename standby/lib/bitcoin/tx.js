@@ -83,7 +83,7 @@ function parseTx(hex) {
     if (off + sl.value + 4 > buf.length) throw new Error('truncated input script');
     off += sl.value;
     const sequence = buf.readUInt32LE(off); off += 4;
-    inputs.push({ prevTxid, prevVout, sequence });
+    inputs.push({ prevTxid, prevVout, sequence, scriptSigBytes: sl.value });
   }
 
   const vout = readVarint(buf, off); off += vout.size;
@@ -108,11 +108,14 @@ function parseTx(hex) {
     for (let i = 0; i < vin.value; i++) {
       const n = readVarint(buf, off); off += n.size;
       if (n.value > 10000) throw new Error('implausible witness stack size');
+      let witnessBytes = 0;
       for (let j = 0; j < n.value; j++) {
         const l = readVarint(buf, off); off += l.size;
         if (off + l.value > buf.length) throw new Error('truncated witness data');
         off += l.value;
+        witnessBytes += l.value;
       }
+      inputs[i].witnessBytes = witnessBytes;
     }
   }
 
@@ -649,4 +652,14 @@ function findSharedInputs(txs) {
   return out;
 }
 
-module.exports = { timelockedUntil, parseTx, extractTxFromPsbt, scriptPubKeyInfo, txIoDetail, isArchivedTx, findSharedInputs };
+// Why a parsed transaction cannot be a signed one, or null: an input with
+// neither a scriptSig nor witness data carries no signature (an unsigned
+// export, not the finished transaction), and no node would accept it.
+function unsignedError(parsed) {
+  const idx = parsed.inputs.findIndex((i) => !i.scriptSigBytes && !i.witnessBytes);
+  if (idx === -1) return null;
+  return 'this transaction is not signed (input ' + (idx + 1) + ' of ' + parsed.inputs.length
+    + ' has no signature) — sign it in your wallet and paste the signed transaction';
+}
+
+module.exports = { unsignedError, timelockedUntil, parseTx, extractTxFromPsbt, scriptPubKeyInfo, txIoDetail, isArchivedTx, findSharedInputs };

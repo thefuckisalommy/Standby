@@ -25,7 +25,7 @@ const backupRoute = mod('routes/backup');
 let sent = [];
 bitcoin.checkInputsUnspent = async () => ({ spent: [], own: [], conflict: [], unknown: [], unspent: [{}], checked: 1 });
 bitcoin.broadcastTx = async (_dir, tx) => { sent.push(tx.txid); return { txid: tx.txid, method: 'test' }; };
-const hex = '0100000001' + 'aa'.repeat(32) + '0000000000ffffffff01a0860100000000001976a914' + '00'.repeat(20) + '88ac00000000';
+const hex = '0100000001' + 'aa'.repeat(32) + '00000000' + '0151' + 'ffffffff01a0860100000000001976a914' + '00'.repeat(20) + '88ac00000000';
 const parsed = bitcoin.parseTx(hex);
 const manual = { op: 'OR', rules: [{ type: 'manual', params: {} }] };
 function seed() {
@@ -260,7 +260,7 @@ let receiver;
 
   s = seed();
   s.bitcoin.txs = Array.from({ length: 1600 }, (_, i) => {
-    const raw = Buffer.from(hex, 'hex'); raw.writeBigUInt64LE(100000n + BigInt(i), 47);
+    const raw = Buffer.from(hex, 'hex'); raw.writeBigUInt64LE(100000n + BigInt(i), 48); // the output value
     const uniqueHex = raw.toString('hex');
     return { ...s.bitcoin.txs[0], id: 'tx_' + i, hex: uniqueHex, txid: bitcoin.parseTx(uniqueHex).txid, notes: 'x'.repeat(500) };
   });

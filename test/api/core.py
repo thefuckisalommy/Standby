@@ -255,6 +255,13 @@ def run():
     s, r = req('PUT', '/api/settings', {'vacationUntil': '2026-12-24'})
     s2, r2 = req('PUT', '/api/settings', {'vacationUntil': None})
     check('45c a real vacation date and null are accepted', s == 200 and s2 == 200, (s, r, s2, r2))
+    # An unsigned transaction (an input with no scriptSig or witness) is
+    # refused on Add and in the preview, naming the input.
+    unsigned_hex = v.craft(1, 121400).replace('0151ffffffff', '00ffffffff')
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': unsigned_hex, 'label': '45c unsigned', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
+    check('45c an unsigned transaction is refused on Add', s == 400 and 'not signed' in (r.get('error') or ''), (s, r))
+    s, r = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': unsigned_hex})
+    check('45c an unsigned transaction is refused in the preview', s == 400 and 'not signed' in (r.get('error') or ''), (s, r))
     with urllib.request.urlopen(BASE + '/standby.ico', timeout=10) as resp:
         ctype = resp.headers.get('Content-Type')
     check('45c the icon is served as image/x-icon', ctype == 'image/x-icon', ctype)
@@ -412,6 +419,26 @@ def run():
     check('45 restore: ... and serves no password', 'stubpass' not in json.dumps(r), (r.get('state') or {}).get('settings', {}).get('primaryRpc'))
     with open(os.path.join(_bind_data, 'state.json')) as f:
         check('45 restore: ... with the RPC login stored', json.load(f)['settings']['primaryRpc'] == dict(_rpc_on, url=_rpc_base))
+    # Core before 24 (no gettxspendingprevout): a spend in a block still
+    # reads stale, through txindex.
+    req('POST', '/__test__/old-core', {'enabled': True}, base=_rpc_base)
+    _clear45()
+    s, one = _dry45(_stale45)
+    check('45 old Core: without gettxspendingprevout a spend in a block still reads stale',
+          s == 200 and one.get('verdict') == 'blocked' and len(one.get('spent', [])) == 1, one)
+    req('POST', '/__test__/old-core', {'enabled': False}, base=_rpc_base)
+    # Core's "already known" answers through the RPC route read as sent:
+    # the same transaction sent twice (a fresh stub world, so FINNEY:1 is
+    # unspent).
+    req('POST', '/__test__/reset', {}, base=_rpc_base)
+    known_js = ("const rpc=require('./lib/rpc');const {isAlreadyOut}=require('./lib/bitcoin/broadcast');"
+                "const base='rpc://127.0.0.1:%d';rpc.register(base,'standby','stubpass');(async()=>{"
+                "const a=await rpc.answer('/api/tx','POST',%s,base,5000);const b=await rpc.answer('/api/tx','POST',%s,base,5000);"
+                "console.log(JSON.stringify([a.status,b.status,isAlreadyOut(new Error(b.body))]));})();"
+                % (_rpc_port, json.dumps(v.craft(1, 120008)), json.dumps(v.craft(1, 120008))))
+    rr = subprocess.run(['node', '-e', known_js], cwd=APP, capture_output=True, text=True, timeout=30)
+    check('45 already known: a second send of the same transaction answers 400 and reads as already out',
+          rr.stdout.strip() == '[200,400,true]', rr.stdout + rr.stderr)
     # Back to a mempool node.
     s, r = req('PUT', '/api/settings', {'primaryRpc': dict(_rpc_on, enabled=False)}, base=_ab43)
     s, st = req('GET', '/api/state', base=_ab43)

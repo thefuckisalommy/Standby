@@ -36,6 +36,7 @@ module.exports = {
   getTipHeight: nodes.getTipHeight,
   findSharedInputs: tx.findSharedInputs,
   isArchivedTx: tx.isArchivedTx,
+  unsignedError: tx.unsignedError,
   computeFee: dryrun.computeFee,
   txIoDetail: tx.txIoDetail,
   broadcastViaSlipstream: broadcast.broadcastViaSlipstream,

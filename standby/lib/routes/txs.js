@@ -177,6 +177,8 @@ module.exports = async function txsRoutes(ctx) {
     let parsed;
     try { parsed = bitcoin.parseTx(hex); }
     catch (e) { return sendError(res, 400, 'invalid transaction: ' + e.message); }
+    const unsigned = bitcoin.unsignedError(parsed);
+    if (unsigned) return sendError(res, 400, unsigned);
     const dupErr = duplicateTx(parsed.txid);
     if (dupErr) return sendError(res, 400, dupErr);
     return addTx(body, hex, parsed);
@@ -204,6 +206,8 @@ module.exports = async function txsRoutes(ctx) {
     let parsed;
     try { parsed = bitcoin.parseTx(hex); }
     catch (e) { return sendError(res, 400, 'invalid transaction: ' + e.message); }
+    const unsigned = bitcoin.unsignedError(parsed);
+    if (unsigned) return sendError(res, 400, unsigned);
     const inputs = parsed.inputs.map((i) => i.prevTxid + ':' + i.prevVout);
     const nameOf = (t) => store.memberTag(store.setOfTxId(state, t.id), t);
     const dup = (state.bitcoin.txs || []).find((t) => t.txid === parsed.txid);
