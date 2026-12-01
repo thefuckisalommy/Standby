@@ -259,7 +259,7 @@ module.exports = async function backupRoutes(ctx) {
         feeRateSatVb: (typeof t.feeRateSatVb === 'number' && Number.isFinite(t.feeRateSatVb) && t.feeRateSatVb >= 0) ? t.feeRateSatVb : null,
         locktime: parsed.locktime,
         segwit: parsed.segwit,
-        enabled: typeof t.enabled === 'boolean' ? t.enabled : true,
+        enabled: store.unreadableTrigger(t) ? false : (typeof t.enabled === 'boolean' ? t.enabled : true),
         // Freeze offsets are validated here (missing means 0 / null); they
         // are reset to the new clock below.
         checkinOffsetMs: (typeof t.checkinOffsetMs === 'number' && Number.isFinite(t.checkinOffsetMs) && t.checkinOffsetMs >= 0) ? t.checkinOffsetMs : 0,
@@ -272,9 +272,9 @@ module.exports = async function backupRoutes(ctx) {
         publicFallbackDays: validPublicFallbackDays(t.publicFallbackDays),
         slipstreamFirstAttemptAt: (typeof t.slipstreamFirstAttemptAt === 'string'
           && !Number.isNaN(new Date(t.slipstreamFirstAttemptAt).getTime())) ? t.slipstreamFirstAttemptAt : null,
-        // A valid trigger (single or set) rides along; missing or invalid
-        // falls back to a 35-day check-in rule rather than rejecting the
-        // restore. triggerState is normalized to the rule count.
+        // A valid trigger (single or set) rides along; a missing one is a
+        // 35-day check-in rule and an unreadable one is Manual (disarmed
+        // above), rather than rejecting the restore. triggerState is normalized to the rule count.
         trigger: restoredTrigger,
         triggerState: store.normalizeTriggerState(t.triggerState, restoredTrigger.rules.length),
         // Broadcast and stale claims are not believed from a backup (a
@@ -315,7 +315,8 @@ module.exports = async function backupRoutes(ctx) {
         restoredSets.push({
           id: asStr(bsSet.id, 40),
           label: asStr(bsSet.label || '', 80),
-          enabled: typeof bsSet.enabled === 'boolean' ? bsSet.enabled : true,
+          // An unreadable trigger restores as Manual and disarmed.
+          enabled: store.unreadableTrigger(bsSet) ? false : (typeof bsSet.enabled === 'boolean' ? bsSet.enabled : true),
           txIds: memberIds,
           trigger: restoredSetTrigger,
           triggerState: store.normalizeTriggerState(bsSet.triggerState, restoredSetTrigger.rules.length),

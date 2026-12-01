@@ -157,5 +157,43 @@ def run():
     check('S6 the armed tx is recorded as broadcast, its route now public',
           bool(t6.get('broadcasted')) and t6.get('broadcastVia') == 'public', (t6.get('broadcasted'), t6.get('broadcastVia')))
     delete_all_txs()
+    # --- S7. an unreadable trigger never fires ------------------------
+    # A set armed on a rule type this version cannot read (as after a
+    # downgrade), with the check-in clock 40 days old: it must not become a
+    # 35-day check-in that fires. It loads as Manual and disarmed.
+    s, r = add_tx('S7 unreadable', {'type': 'checkin', 'params': {'thresholdDays': 35}}, 120400)
+    s7 = set_of(r['tx']['id']) if s == 201 else None
+    check('S7 an armed check-in set adds', bool(s7), (s, r))
+
+    def unreadable_rule_and_old_clock():
+        stj = load_state_file()
+        for x in stj['bitcoin']['sets']:
+            if x['id'] == s7:
+                x['trigger'] = {'op': 'OR', 'rules': [{'type': 'futurerule', 'params': {}}]}
+        stj['checkin']['lastCheckinAt'] = iso_ago(days=40)
+        save_state_file(stj)
+    sent = broadcast_counts()
+    check('S7 app restarted with an unreadable rule and a 40-day-old clock', restart(unreadable_rule_and_old_clock))
+    st7 = next((x for x in (req('GET', '/api/state')[1].get('bitcoin') or {}).get('sets', []) if x.get('id') == s7), {})
+    check('S7 the set loads as Manual and disarmed',
+          st7.get('enabled') is False and (st7.get('trigger') or {}).get('type') == 'manual', (st7.get('enabled'), st7.get('trigger')))
+    check('S7 its history says why', any('could not be read' in (e.get('detail') or '') for e in st7.get('history') or []), st7.get('history'))
+    s, r, res = release_results()
+    check_no_sends('S7 nothing reached either node (startup tick and release check)', sent)
+    delete_all_txs()
+    # Data written by a newer version is refused, untouched.
+    def newer_version():
+        stj = load_state_file()
+        stj['version'] = 99
+        save_state_file(stj)
+    check('S7 data from a newer version: the app does not come up healthy', not restart(newer_version))
+    check('S7 the newer data is left as it was', load_state_file().get('version') == 99, load_state_file().get('version'))
+
+    def back_to_current():
+        stj = load_state_file()
+        stj['version'] = 7
+        save_state_file(stj)
+    check('S7 the app comes back with the data version restored', restart(back_to_current))
+
     s, r = set_outspend(FINNEY, 0, None)
     check('S cleanup: FINNEY:0 override cleared', s == 200, (s, r))
