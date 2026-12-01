@@ -256,8 +256,9 @@ function txvRow(it, overlaps) {
 
 // --- The detail ---
 
-// The detail's buttons, each [label, class, disabled, title, action]. A
-// lone transaction waiting on MARA can also go out publicly, by hand.
+// The detail's buttons, each [label, class, disabled, title, action].
+// Transactions waiting on MARA can also go out publicly, by hand (every
+// one of the set that is waiting, after one confirm).
 function txvActions(it) {
   var h = it.holder;
   var st = it.st;
@@ -273,7 +274,7 @@ function txvActions(it) {
     ['Edit', '', false, '', function () { startEditSet(h); }],
     ['Broadcast', 'danger', done, bcTitle, function () { broadcastSetNow(h.id); }],
   ];
-  if (waiting.length === 1) out.push(['Broadcast publicly', 'danger', false, '', function () { broadcastPublic(waiting[0].id); }]);
+  if (waiting.length) out.push(['Broadcast publicly', 'danger', false, '', function () { broadcastPublic(waiting.map(function (t) { return t.id; })); }]);
   out.push(['Delete', 'danger', false, '', function () { confirmDeleteSet(h, it.members); }]);
   return out;
 }

@@ -36,13 +36,16 @@ async function setAmountsHidden(hidden) {
 
 $('btn-amounts').addEventListener('click', function () { setAmountsHidden(!amountsHidden()); });
 
+async function sendAmounts() {
+  S.settings = await api('PUT', '/api/settings', {
+    hideAmounts: $('set-hide-amounts').checked,
+    amountsEyeButton: $('set-amounts-eye').checked,
+    hideAgainMinutes: parseInt($('set-hide-again').value, 10) || 0,
+  });
+}
 $('btn-save-amounts').addEventListener('click', async function () {
   try {
-    await api('PUT', '/api/settings', {
-      hideAmounts: $('set-hide-amounts').checked,
-      amountsEyeButton: $('set-amounts-eye').checked,
-      hideAgainMinutes: parseInt($('set-hide-again').value, 10) || 0,
-    });
+    await sendAmounts();
     setMsg($('amounts-msg'), 'Saved.', true);
     await load();
   } catch (e) { setMsg($('amounts-msg'), e.message, false); }

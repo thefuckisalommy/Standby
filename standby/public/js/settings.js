@@ -178,14 +178,22 @@ function refreshPriceSourceRow(n, resetStatus) {
 }
 $('set-price-source1').addEventListener('change', function () { refreshPriceSourceRow(1, true); refreshPriceSourceCustom(1); });
 $('set-price-source2').addEventListener('change', function () { refreshPriceSourceRow(2, true); refreshPriceSourceCustom(2); });
+// A custom source's URL or path edited: its old test result no longer
+// applies.
+[1, 2].forEach(function (n) {
+  ['url', 'path'].forEach(function (f) {
+    var el = $('set-price-source' + n + '-' + f);
+    if (el) el.addEventListener('input', function () { refreshPriceSourceRow(n, true); });
+  });
+});
 
-async function savePriceSources() {
+async function sendPriceSources() {
   var s = await api('PUT', '/api/settings', { priceSources: { source1: priceSourceValue(1), source2: priceSourceValue(2) } });
   S.settings = s;
 }
 $('btn-save-price-sources').addEventListener('click', async function () {
   try {
-    await savePriceSources();
+    await sendPriceSources();
     setMsg($('price-sources-msg'), 'Price sources saved.', true);
     // Verdicts are per row, so saving keeps a tested source OK; a
     // changed source already lost its verdict to its change listener.
@@ -205,13 +213,15 @@ function syncGraceEnabled() {
 // offer). Turning the toggle off keeps the saved values, and ends an
 // active grace everywhere at once; new values do not change an active
 // grace.
-$('btn-save-grace').addEventListener('click', async function () {
+async function sendGrace() {
   var offline = parseInt($('set-grace-offline').value, 10);
   var durRaw = $('set-grace-duration').value;
   var duration = durRaw === 'indefinite' ? null : parseInt(durRaw, 10);
+  S.settings = await api('PUT', '/api/settings', { graceEnabled: $('grace-enabled').checked, graceOfflineDays: offline, graceDurationDays: duration });
+}
+$('btn-save-grace').addEventListener('click', async function () {
   try {
-    var s = await api('PUT', '/api/settings', { graceEnabled: $('grace-enabled').checked, graceOfflineDays: offline, graceDurationDays: duration });
-    S.settings = s;
+    await sendGrace();
     setMsg($('grace-settings-msg'), 'Grace period saved.', true);
     await load();
   } catch (e) { setMsg($('grace-settings-msg'), e.message, false); }
@@ -223,21 +233,23 @@ $('grace-enabled').addEventListener('change', syncGraceEnabled);
 
 // Each card saves its own fields. parseFloat keeps decimals; a blank
 // field is NaN, sent as null and rejected.
+async function sendPriceAgreement() {
+  S.settings = await api('PUT', '/api/settings', { priceAgreementPct: parseFloat($('set-price-agreement').value) });
+}
 $('btn-save-price-agreement').addEventListener('click', async function () {
-  var v = parseFloat($('set-price-agreement').value);
   try {
-    var s = await api('PUT', '/api/settings', { priceAgreementPct: v });
-    S.settings = s;
+    await sendPriceAgreement();
     setMsg($('price-agreement-msg'), 'Price agreement saved.', true);
     await load();
   } catch (e) { setMsg($('price-agreement-msg'), e.message, false); }
 });
 
+async function sendCheckCadence() {
+  S.settings = await api('PUT', '/api/settings', { checkCadenceSeconds: parseFloat($('set-check-cadence').value) });
+}
 $('btn-save-check-cadence').addEventListener('click', async function () {
-  var v = parseFloat($('set-check-cadence').value);
   try {
-    var s = await api('PUT', '/api/settings', { checkCadenceSeconds: v });
-    S.settings = s;
+    await sendCheckCadence();
     setMsg($('check-cadence-msg'), 'Check cadence saved.', true);
     await load();
   } catch (e) { setMsg($('check-cadence-msg'), e.message, false); }
@@ -271,12 +283,12 @@ function updateFeeZoneBar() {
   if (!el) return;
   el.addEventListener('input', updateFeeZoneBar);
 });
+async function sendFeeVerdict() {
+  S.settings = await api('PUT', '/api/settings', { feeLowMultiplier: parseFloat($('set-fee-low').value), feeMediumMultiplier: parseFloat($('set-fee-medium').value) });
+}
 $('btn-save-fee-verdict').addEventListener('click', async function () {
-  var low = parseFloat($('set-fee-low').value);
-  var med = parseFloat($('set-fee-medium').value);
   try {
-    var s = await api('PUT', '/api/settings', { feeLowMultiplier: low, feeMediumMultiplier: med });
-    S.settings = s;
+    await sendFeeVerdict();
     setMsg($('fee-verdict-msg'), 'Broadcast fee risk saved.', true);
     await load();
   } catch (e) { setMsg($('fee-verdict-msg'), e.message, false); }
@@ -403,14 +415,16 @@ Object.keys(SETTINGS_HELP).forEach(function (key) {
 });
 
 
+async function sendVacation() {
+  var indefinite = $('set-vacation-indefinite').checked;
+  S.settings = await api('PUT', '/api/settings', {
+    vacationMode: $('set-vacation').checked,
+    vacationUntil: indefinite ? null : ($('set-vacation-until').value || null),
+  });
+}
 $('btn-save-vacation').addEventListener('click', async function () {
   try {
-    var indefinite = $('set-vacation-indefinite').checked;
-    var s = await api('PUT', '/api/settings', {
-      vacationMode: $('set-vacation').checked,
-      vacationUntil: indefinite ? null : ($('set-vacation-until').value || null),
-    });
-    S.settings = s;
+    await sendVacation();
     setMsg($('vacation-msg'), 'Vacation settings saved.', true);
     await load();
   } catch (e) { setMsg($('vacation-msg'), e.message, false); }
@@ -741,6 +755,8 @@ async function setAppPassword(body) {
   authInfo.source = r.required ? 'app' : 'none';
   renderLoginCard();
   renderForgot();
+  renderHeaderButtons(); // the Lock button shows once a password is set
+  renderSetNav();
   return r;
 }
 

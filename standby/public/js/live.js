@@ -217,23 +217,38 @@ async function broadcastSetNow(id) {
     'Broadcast — I understand');
 }
 
-// Broadcast a Slipstream-pending tx publicly: manual only, never part of
-// Broadcast Armed or the release. The confirm names the privacy cost. On
-// success it becomes a public pending tx; on failure it stays
-// Slipstream-pending.
-async function broadcastPublic(id) {
-  var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === id; });
-  if (!tx || !(tx.release && tx.release.status === 'submitted-slipstream')) return;
-  var label = txDisplayName(tx);
-  showConfirm('Broadcast this transaction publicly?',
-    'This will broadcast "' + label + '" to the PUBLIC mempool for real — the funds move and it cannot be undone. It is currently waiting on MARA Slipstream, where it stays private until MARA mines it. Broadcasting publicly makes it visible to everyone in the public mempool — it gives up the Slipstream privacy. The inputs are re-checked first (a stale transaction is not sent), then it broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
+// Broadcast Slipstream-pending txs publicly (one id or several, e.g. a
+// set's waiting members): manual only, never part of Broadcast Armed or
+// the release. One confirm names each and the privacy cost; then each is
+// sent in turn. On success one becomes a public pending tx; on failure it
+// stays Slipstream-pending.
+async function broadcastPublic(ids) {
+  ids = Array.isArray(ids) ? ids : [ids];
+  var txs = ids.map(function (id) { return (S.bitcoin.txs || []).find(function (t) { return t.id === id; }); })
+    .filter(function (tx) { return tx && tx.release && tx.release.status === 'submitted-slipstream'; });
+  if (!txs.length) return;
+  var one = txs.length === 1;
+  var names = txs.map(txRefName).join(', ');
+  showConfirm(one ? 'Broadcast this transaction publicly?' : 'Broadcast these ' + txs.length + ' transactions publicly?',
+    'This will broadcast ' + names + ' to the PUBLIC mempool for real — the funds move and it cannot be undone. '
+      + (one ? 'It is' : 'They are') + ' currently waiting on MARA Slipstream, where ' + (one ? 'it stays' : 'they stay') + ' private until MARA mines '
+      + (one ? 'it' : 'them') + '. Broadcasting publicly makes ' + (one ? 'it' : 'them') + ' visible to everyone in the public mempool — it gives up the Slipstream privacy. The inputs are re-checked first (a stale transaction is not sent), then each broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
     async function () {
-      try {
-        var r = await api('POST', '/api/bitcoin/txs/' + encodeURIComponent(id) + '/broadcast-public', {});
-        setMsg($('btc-all-msg'), broadcastResultText(r), r.action === 'broadcast');
-        await load();
-        await refreshConfirmations();
-      } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
+      var sent = 0;
+      var problems = [];
+      var lastText = '';
+      for (var i = 0; i < txs.length; i++) {
+        try {
+          var r = await api('POST', '/api/bitcoin/txs/' + encodeURIComponent(txs[i].id) + '/broadcast-public', {});
+          lastText = broadcastResultText(r);
+          if (r.action === 'broadcast') sent++;
+          else problems.push(txDisplayName(txs[i]) + ': ' + lastText);
+        } catch (e) { lastText = e.message; problems.push(txDisplayName(txs[i]) + ': ' + e.message); }
+      }
+      var text = one ? lastText : sent + ' of ' + txs.length + ' broadcast publicly.' + (problems.length ? ' ' + problems.join(' ') : '');
+      setMsg($('btc-all-msg'), text, !problems.length);
+      await load();
+      await refreshConfirmations();
     },
     'Broadcast publicly — I understand');
 }
@@ -556,6 +571,7 @@ function patchLive(status, checkins, blog) {
   if (agreeSpan) agreeSpan.textContent = ((S.settings && typeof S.settings.priceAgreementPct === 'number') ? S.settings.priceAgreementPct : 5) + '%';
   updateFeeZoneBar();
   renderTxIndex();
+  renderApiKeys(); // a key's "last used" changes without a structural change
   renderSetNav();
   renderAlerts();
 }

@@ -75,6 +75,106 @@ section('small fixes', async () => {
   check('small fixes: after a restart the log starts over (old lines dropped)',
     global.appLog.boot === logReply.boot && !global.appLog.lines.some((l) => l.msg === 'from an earlier start'), global.appLog.boot);
 
+  // Save bar: one section saves, one is refused. The refused one keeps
+  // its value, its message and the bar; the saved one is no longer
+  // unsaved.
+  const st0 = (await (await fetch('/api/state')).json()).settings;
+  els['set-price-agreement'].value = String(st0.priceAgreementPct === 6 ? 7 : 6);
+  fireInput(els['set-price-agreement']);
+  els['set-check-cadence'].value = '1';
+  fireInput(els['set-check-cadence']);
+  els['savebar-save'].click();
+  for (let i = 0; i < 60 && els['savebar-save'].disabled !== false; i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 300));
+  check('small fixes: a refused section keeps its typed value and its message',
+    els['set-check-cadence'].value === '1' && /10 to 3600/.test(els['check-cadence-msg'].textContent), els['check-cadence-msg'].textContent);
+  check('small fixes: the Save bar stays for the refused section only',
+    els['savebar'].style.display !== 'none' && global.setvDirty.cadence === true && !global.setvDirty.agreement, JSON.stringify(global.setvDirty));
+  const st1 = (await (await fetch('/api/state')).json()).settings;
+  check('small fixes: the other section was saved', st1.priceAgreementPct !== st0.priceAgreementPct, st1.priceAgreementPct);
+  await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ priceAgreementPct: st0.priceAgreementPct }) });
+  global.setvDirty = {};
+  await rerender();
+
+  // Broadcast publicly: offered for a set with two transactions at MARA,
+  // one confirm naming both.
+  const mara = (id) => ({ id, txid: id, hex: '', name: 'Dom Mara ' + id, broadcastVia: 'slipstream', release: { status: 'submitted-slipstream' } });
+  const maraSet = { id: 'sm', label: 'Dom Mara set', txIds: ['m1', 'm2'], enabled: true };
+  const realS2 = global.S;
+  try {
+    global.S = { ...realS2, bitcoin: { ...realS2.bitcoin, txs: [mara('m1'), mara('m2')], sets: [maraSet] } };
+    const acts = global.txvActions({ holder: maraSet, st: global.setStatus(maraSet), members: [mara('m1'), mara('m2')] });
+    check('small fixes: a set with two transactions at MARA offers Broadcast publicly', acts.some((a) => a[0] === 'Broadcast publicly'), acts.map((a) => a[0]).join(', '));
+    global.broadcastPublic(['m1', 'm2']);
+    await waitForRender();
+    check('small fixes: one confirm names both transactions',
+      els['confirm-title'].textContent === 'Broadcast these 2 transactions publicly?' && /Dom Mara m1.*Dom Mara m2/.test(els['confirm-body'].textContent),
+      els['confirm-title'].textContent);
+  } finally {
+    global.S = realS2;
+    els['confirm-modal'].classList.remove('open');
+  }
+
+  // Edit pop-up: arming a disarmed check-in set inside its danger zone
+  // asks to reset the check-in first.
+  const addArm = await fetch('/api/bitcoin/txs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ txHex: craftHex(6, 470006), label: 'Dom Arm reset', enabled: false, trigger: { type: 'checkin', params: { thresholdDays: 35 } } }) });
+  const armId = addArm.status === 201 ? (await addArm.json()).tx.id : null;
+  const stArm = await readState();
+  const oldCheckin = stArm.checkin.lastCheckinAt;
+  stArm.checkin.lastCheckinAt = new Date(Date.now() - 33 * 86400000).toISOString();
+  await writeState(stArm);
+  await rerender();
+  const armCard = listCards('active').find((c) => cardTitle(c) === 'Dom Arm reset');
+  if (armCard) cardButton(armCard, 'Edit').click();
+  els['set-enabled'].checked = true;
+  els['btn-set-save'].click();
+  await waitForRender();
+  check('small fixes: arming a set 2 days from due asks to reset the check-in (Arm and reset)',
+    els['confirm-modal'].classList.contains('open') && els['confirm-title'].textContent === 'Reset your check-in?'
+    && els['confirm-proceed'].textContent === 'Arm and reset', els['confirm-title'].textContent + ' / ' + els['confirm-proceed'].textContent);
+  els['confirm-modal'].classList.remove('open');
+  els['set-modal'].classList.remove('open');
+  if (armId) await fetch('/api/bitcoin/sets/' + encodeURIComponent(await setOf(armId)), { method: 'DELETE' });
+  const stArm2 = await readState();
+  stArm2.checkin.lastCheckinAt = oldCheckin;
+  await writeState(stArm2);
+  await rerender();
+
+  // Setting a password shows the Lock button at once (the request is
+  // stubbed: this run has no password).
+  const realApi = global.api;
+  try {
+    global.api = async () => ({ token: 'dom-token', required: true });
+    await global.setAppPassword({ password: 'a long enough password' });
+    check('small fixes: the Lock button shows as soon as a password is set', els['btn-lock'].style.display !== 'none', els['btn-lock'].style.display);
+  } finally {
+    global.api = realApi;
+    global.setToken(null);
+    global.authInfo.required = false;
+    global.authInfo.source = 'none';
+    global.renderHeaderButtons();
+  }
+
+  // Saving the nodes drops dry-run lines checked on the old nodes.
+  global.dryRunResults['dom-old'] = { text: 'Dry-run: from the old nodes', ok: true };
+  await global.saveBitcoinSettings();
+  check('small fixes: saving the nodes drops old dry-run lines', !global.dryRunResults['dom-old'], Object.keys(global.dryRunResults).join(','));
+
+  // A key's "last used" shows without a structural redraw.
+  const realKeys = global.apiKeys;
+  global.apiKeys = [{ id: 'dom-k', label: 'Dom key', createdAt: new Date(Date.now() - 86400000).toISOString(), lastUsedAt: new Date().toISOString() }];
+  global.patchLive(global.lastStatus, [], []);
+  check('small fixes: a key\'s last use shows on the live refresh', els['api-keys-list'].textContent.indexOf('last used never') === -1
+    && els['api-keys-list'].textContent.indexOf('Dom key') !== -1, els['api-keys-list'].textContent.slice(0, 120));
+  global.apiKeys = realKeys;
+  global.renderApiKeys();
+
+  // Editing a custom price source's URL drops its old test result.
+  global.priceSourceStatus.source1 = 'failed';
+  fireInput(els['set-price-source1-url']);
+  check('small fixes: editing a custom source\'s URL drops its old test result', global.priceSourceStatus.source1 === undefined, global.priceSourceStatus.source1);
+
   // Lock in another tab of this browser locks this one too (a reload to
   // the login screen); last, as it reloads the page.
   global.memToken = 'token-from-this-tab';

@@ -101,7 +101,7 @@ section('layout', async () => {
 
   // --- 11d. Settings groups and the Save bar (js/setview.js) ---
   // An edit in a section that saves shows the bar, naming the section;
-  // Save presses that section's own (hidden) Save, once; Discard redraws.
+  // Save sends each changed section once; Discard redraws.
   const navNames = () => els['setnav-groups'].kids.flatMap((g) => (g.kids[1] || { kids: [] }).kids)
     .map((it) => elText(it.kids.find((c) => c.className === 'setnav-name') || {}));
   check('settings nav: lists the sections by group (Vacation mode, Bitcoin nodes, App login)',
@@ -110,16 +110,16 @@ section('layout', async () => {
   els['card-cadence'].fire('input');
   check('settings nav: an edit shows the Save bar naming the section',
     els['savebar'].style.display === '' && els['savebar-what'].textContent === 'Check cadence', els['savebar-what'].textContent);
-  const cadSave = els['btn-save-check-cadence'];
-  // Count the press and stop the section's own handler (a capture
-  // listener on the button runs first).
-  let cadPressed = 0;
-  const cadSpy = (e) => { cadPressed += 1; e.stopImmediatePropagation(); };
-  cadSave.addEventListener('click', cadSpy, true);
+  // The bar sends the section once (its send function, counted here in
+  // place of the real request) and, all saved, redraws without the bar.
+  const realSendCadence = global.sendCheckCadence;
+  let cadSent = 0;
+  global.sendCheckCadence = async () => { cadSent += 1; };
   els['savebar-save'].click();
-  cadSave.removeEventListener('click', cadSpy, true);
-  check('settings nav: Save presses the section’s own Save once and hides the bar',
-    cadPressed === 1 && els['savebar'].style.display === 'none', 'pressed=' + cadPressed);
+  for (let i = 0; i < 60 && els['savebar'].style.display !== 'none'; i++) await new Promise((r) => setTimeout(r, 50));
+  global.sendCheckCadence = realSendCadence;
+  check('settings nav: Save sends the section once and hides the bar',
+    cadSent === 1 && els['savebar'].style.display === 'none', 'sent=' + cadSent);
   els['card-vacation'].fire('change');
   els['savebar-discard'].click();
   check('settings nav: Discard redraws and hides the bar', els['savebar'].style.display === 'none', '');

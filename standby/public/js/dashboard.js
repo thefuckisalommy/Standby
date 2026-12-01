@@ -74,6 +74,8 @@ async function restoreBackupFile(file) {
     backup.password = await askBackupPassword();
   }
   showRestoreProgress();
+  // Old dry-run lines belong to the old data.
+  dryRunResults = {};
   try { return await api('POST', '/api/restore', backup); }
   catch (e) { showRestoreFailed(e.message); throw e; }
 }
