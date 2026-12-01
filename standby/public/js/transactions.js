@@ -552,7 +552,8 @@ async function toggleSet(id, enabled) {
     return (async function () {
       try {
         var r = await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(id), { enabled: enabled });
-        setMsg($('btc-all-msg'), (enabled ? 'Armed.' : 'Unarmed.') + (enabled && r && r.checkinReset ? ' Your check-in was reset to today.' : ''), true);
+        if (enabled && r && r.checkinReset) setMsg($('btc-all-msg'), 'Your check-in was reset to today.', true);
+        else setMsg($('btc-all-msg'), '', true);
         await load();
       } catch (e) { setMsg($('btc-all-msg'), e.message, false); await load(); }
     })();
