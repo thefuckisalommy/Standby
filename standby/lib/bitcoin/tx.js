@@ -396,14 +396,17 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
         if (sigs.length === ms.m) break;
       }
       if (sigs.length < ms.m) throw new Error(at + ' is missing ' + (ms.m - sigs.length) + ' of ' + ms.m + ' signatures (has ' + sigs.length + ' of ' + ms.m + ')');
-      return { scriptSig: Buffer.alloc(0), witness: [Buffer.alloc(0), ...sigs] };
+      // The witness script itself is the last item (BIP 141); the empty
+      // first item is CHECKMULTISIG's extra pop.
+      return { scriptSig: Buffer.alloc(0), witness: [Buffer.alloc(0), ...sigs, wscript] };
     }
-    // Single-key P2WSH: <pubkey> OP_CHECKSIG — the witness is just the signature.
+    // Single-key P2WSH: <pubkey> OP_CHECKSIG — the signature, then the
+    // witness script.
     if (wscript.length === 35 && wscript[0] === 0x21 && wscript[34] === 0xac) {
       const pk = wscript.subarray(1, 34);
       const sig = sigFor(pk);
       if (!sig) throw new Error(at + ' is missing its signature (has 0 of 1)');
-      return { scriptSig: Buffer.alloc(0), witness: [sig] };
+      return { scriptSig: Buffer.alloc(0), witness: [sig, wscript] };
     }
     throw new Error(at + ' has an unsupported witness_script type, so it cannot be finalized');
   }
