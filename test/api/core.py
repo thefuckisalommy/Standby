@@ -219,6 +219,18 @@ def run():
     stop(_app43)
     stop(_stub43u)
 
+    # --- 45a. RPC addresses on standard ports keep them ---
+    # A URL drops a scheme's default port, which made :443 and :80
+    # unusable (both became 8332).
+    for typed, want in (('https://rpc.example.com:443', 'https://rpc.example.com:443'),
+                        ('https://rpc.example.com', 'https://rpc.example.com:443'),
+                        ('http://rpc.example.com:80', 'http://rpc.example.com:80'),
+                        ('http://192.168.1.5', 'http://192.168.1.5:8332')):
+        s, r = req('PUT', '/api/settings', {'primaryRpc': {'enabled': False, 'url': typed, 'user': '', 'password': ''}})
+        got = ((req('GET', '/api/state')[1].get('settings') or {}).get('primaryRpc') or {}).get('url')
+        check('45a RPC address %s is saved as %s' % (typed, want), s == 200 and got == want, (s, got))
+    setting({'primaryRpc': {'enabled': False, 'url': '', 'user': '', 'password': ''}})
+
     # --- 45. Bitcoin Core RPC node ---
     # The primary node is the RPC stub (a tiny chain: FINNEY vout 0
     # spent in a block, vout 1 unspent). Own app instance.
