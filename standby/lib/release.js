@@ -192,6 +192,9 @@ async function evaluateReleaseInner(automatic) {
     const firingSetIds = new Set(firingSets.map((fs) => fs.set.id));
     for (const set of (state.bitcoin.sets || [])) {
       const fset = (fresh.bitcoin.sets || []).find((s) => s.id === set.id);
+      // A set whose trigger was changed meanwhile keeps its own (new)
+      // state: these slices belong to the old trigger.
+      if (fset && JSON.stringify(fset.trigger) !== JSON.stringify(set.trigger)) continue;
       if (fset && set.triggerState) fset.triggerState = set.triggerState;
       if (fset && firingSetIds.has(set.id)
         && (!wasDueBySetId.get(set.id) || !(fset.history || []).some((e) => e.type === 'fired'))) {
@@ -245,7 +248,7 @@ async function evaluateReleaseInner(automatic) {
           continue;
         }
       }
-      const r = await rules.broadcastOne(state, m, endpoints, now, 'release', { firedRuleTypes: fs.ev.firedRuleTypes, setId: set.id });
+      const r = await rules.broadcastOne(state, m, endpoints, now, 'release', { firedRuleTypes: fs.ev.firedRuleTypes, setId: set.id, firedTrigger: set.trigger });
       results.push(r);
       // A member that went stale mid-run marks only itself; the rest carry
       // on.

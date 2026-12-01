@@ -223,5 +223,30 @@ def run():
     check_no_sends('S8 nothing reached either node', sent)
     delete_all_txs()
 
+    # --- S9. a trigger changed mid-evaluation does not fire ----------
+    # A met fee-market set; the fee answers are slowed, and while a release
+    # check waits on them the trigger is changed to Manual. The check must
+    # not send on the old trigger, nor store its state on the new one.
+    s, r = add_tx('S9 edited', {'type': 'feemarket', 'params': {'maxFeeRate': 5}}, 120600, trigger_confirmed=True)
+    s9 = set_of(r['tx']['id']) if s == 201 else None
+    check('S9 an armed, met fee-market set adds', bool(s9), (s, r))
+    for b in (STUB_BASE_P, STUB_BASE_S):
+        req('POST', '/__test__/fee-delay', {'ms': 4000}, base=b)
+    clear_caches()
+    sent = broadcast_counts()
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(r=req('POST', '/api/release/check', {}, timeout=60)))
+    worker.start()
+    time.sleep(1.5)
+    s, r = put_set(s9, {'trigger': {'type': 'manual', 'params': {}}})
+    check('S9 the trigger changes to Manual while the check waits on the fee', s == 200, (s, r))
+    worker.join(60)
+    for b in (STUB_BASE_P, STUB_BASE_S):
+        req('POST', '/__test__/fee-delay', {'ms': 0}, base=b)
+    check_no_sends('S9 the check sent nothing on the old trigger', sent)
+    st9 = next((x for x in (req('GET', '/api/state')[1].get('bitcoin') or {}).get('sets', []) if x.get('id') == s9), {})
+    check('S9 the set keeps its new trigger', (st9.get('trigger') or {}).get('type') == 'manual', st9.get('trigger'))
+    delete_all_txs()
+
     s, r = set_outspend(FINNEY, 0, None)
     check('S cleanup: FINNEY:0 override cleared', s == 200, (s, r))

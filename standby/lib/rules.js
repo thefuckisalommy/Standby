@@ -756,6 +756,11 @@ function preBroadcastCheck(tx, logKind, opts) {
     // when it went out; the arm no longer gates it.
     const authorizedFallback = opts && opts.forcePublic && ftx.release && ftx.release.status === 'submitted-slipstream';
     if (!fset.enabled && !authorizedFallback) return { ok: false, reason: 'trigger set was disabled' };
+    // The trigger that fired must still be the set's: an edit while the
+    // evaluation waited on the network is re-evaluated on the next check.
+    if (opts && opts.firedTrigger && JSON.stringify(fset.trigger) !== JSON.stringify(opts.firedTrigger)) {
+      return { ok: false, reason: 'trigger was changed — it is evaluated again on the next check' };
+    }
     // Vacation holds only the automatic release of a fired check-in rule
     // (a set that fired on price still broadcasts); manual broadcasts
     // bypass it. Without named fired rules (the fallback path), a set with
