@@ -495,6 +495,7 @@ function patchCheckinBars(status) {
     var cap = block.children[2];
     if (cap) cap.textContent = daysSince + ' of ' + windowDays + ' days elapsed' + (frozen ? ' — disarmed, frozen' : b.state === 'grace' ? ' — held by grace' : '');
     block.dataset.nextDue = b.nextDue || '';
+    block.dataset.state = b.state || '';
     fillCkLeft(block.children[3], daysSince, windowDays, b.nextDue, frozen, b.state === 'grace');
   });
 }
@@ -580,15 +581,17 @@ function tickCheckinCountdownLocal() {
       var d = checkinDaysSince(tx, nowMs);
       if (d === null) return;
       var frozen = (block.className || '').split(' ').includes('frozen');
+      // A bar held by grace stays as rendered: amber, "Held by grace".
+      var grace = !!(block.dataset && block.dataset.state === 'grace');
       var fill = block.children[1] && block.children[1].children[0];
       if (fill) {
         fill.style.width = (Math.min(1, Math.max(0, d / windowDays)) * 100) + '%';
         var remaining = (windowDays - d) / windowDays;
-        fill.style.background = frozen ? 'var(--muted)' : remaining > 0.75 ? 'var(--ok)' : remaining > 0.25 ? 'var(--warn)' : 'var(--bad)';
+        fill.style.background = frozen ? 'var(--muted)' : grace ? 'var(--warn)' : remaining > 0.75 ? 'var(--ok)' : remaining > 0.25 ? 'var(--warn)' : 'var(--bad)';
       }
       var cap = block.children[2];
-      if (cap) cap.textContent = d + ' of ' + windowDays + ' days elapsed' + (frozen ? ' — disarmed, frozen' : '');
-      fillCkLeft(block.children[3], d, windowDays, block.dataset && block.dataset.nextDue, frozen, false);
+      if (cap) cap.textContent = d + ' of ' + windowDays + ' days elapsed' + (frozen ? ' — disarmed, frozen' : grace ? ' — held by grace' : '');
+      fillCkLeft(block.children[3], d, windowDays, block.dataset && block.dataset.nextDue, frozen, grace);
     });
   }
 }

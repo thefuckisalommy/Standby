@@ -822,19 +822,20 @@ $('btn-set-save').addEventListener('click', async function () {
   }
   setDeleteConfirmed = false;
   setSharedConfirmed = false;
-  // Adding to an armed set whose check-in rule is inside its danger zone
-  // resets the check-in on the server (it could fire soon), so confirm
-  // first; an unarmed set resets nothing. With several check-in rules,
-  // the soonest measures the window.
-  if (newTxs.length && armed) {
+  // Adding to an armed set, or changing an armed set's trigger, while its
+  // check-in rule is inside its danger zone resets the check-in on the
+  // server (it could fire soon), so confirm first; an unarmed set resets
+  // nothing. With several check-in rules, the soonest measures the window.
+  if (armed && (newTxs.length || (editingSetId && triggerChanged))) {
     var ckTh = minSetCheckinThreshold(trig);
     var dz = ckTh === null ? null : dangerZone(ckTh);
     if (dz) {
+      var doing = newTxs.length ? 'Adding it' : 'Saving this trigger';
       showConfirm('Reset your check-in?',
         dz.overdue
-          ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago, so an armed transaction would broadcast on the next check. Adding it will reset your check-in to today and restart the countdown.'
-          : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. Adding it will reset your check-in to today and restart the countdown.',
-        function () { doSave(); }, 'Add and reset');
+          ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago, so an armed transaction would broadcast on the next check. ' + doing + ' will reset your check-in to today and restart the countdown.'
+          : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. ' + doing + ' will reset your check-in to today and restart the countdown.',
+        function () { doSave(); }, newTxs.length ? 'Add and reset' : 'Save and reset');
       return;
     }
   }

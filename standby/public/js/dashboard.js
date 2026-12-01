@@ -589,6 +589,7 @@ function renderDashboard(status) {
     cap.textContent = daysSince + ' of ' + windowDays + ' days elapsed' + (frozen ? ' — disarmed, frozen' : b.state === 'grace' ? ' — held by grace' : '');
     block.appendChild(cap);
     block.dataset.nextDue = b.nextDue || '';
+    block.dataset.state = b.state || '';
     var leftEl = document.createElement('div');
     leftEl.className = 'ck-tx-left';
     fillCkLeft(leftEl, daysSince, windowDays, b.nextDue, frozen, b.state === 'grace');
