@@ -646,6 +646,10 @@ def run():
     sig_name = 'SIGBREAK' if os.name == 'nt' else 'SIGTERM'
     sig_app = start(['node', 'server.js'], env=sig_env, cwd=APP, log=LOG, signal_group=True)
     check('34 sigterm: instance comes up', wait_up(sig_base))
+    # The flush only follows a tick that judged the grace: wait for the
+    # first one (it writes the heartbeat), then take the file away.
+    check('34 sigterm: the first tick ran (heartbeat written)',
+          wait_until(lambda: os.path.exists(os.path.join(sig_data, 'heartbeat.json')), deadline=10))
     try:
         os.remove(os.path.join(sig_data, 'heartbeat.json'))
     except OSError:
@@ -936,6 +940,40 @@ def run():
     check('47 one copy: a lock left by a dead copy is taken over', wait_up('http://127.0.0.1:3440'))
     stop(one_app)
     check('47 one copy: port 3440 closed again', port_closed(3440))
+    # Containers: every copy runs as pid 1, so a lock with this copy's own
+    # pid but another id is another container's. While that one keeps
+    # refreshing it, this copy refuses; once it stops, this copy takes over.
+    lockf = os.path.join(one_data, 'standby.lock')
+    same_pid = ("const fs = require('fs'); fs.writeFileSync(" + json.dumps(lockf) + ", JSON.stringify({ pid: process.pid, "
+                "id: 'other-container', refreshedAt: new Date().toISOString() })); require('./server.js');")
+    keep = {'on': True}
+
+    def refresh_other():
+        while keep['on']:
+            try:
+                cur = read_json(lockf)
+                if cur.get('id') == 'other-container':
+                    cur['refreshedAt'] = datetime.now(timezone.utc).isoformat()
+                    write_json(lockf, cur)
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.2)
+    refresher = threading.Thread(target=refresh_other, daemon=True)
+    refresher.start()
+    try:
+        pid1 = subprocess.run(['node', '-e', same_pid], env=dict(os.environ, **dict(one_env, STANDBY_TEST_MODE='1', STANDBY_TEST_LOCK_REFRESH_MS='1000')),
+                              cwd=APP, capture_output=True, text=True, timeout=30)
+        pid1_out = (pid1.returncode, pid1.stdout + pid1.stderr)
+    except subprocess.TimeoutExpired:
+        pid1_out = (None, 'still running after 30 s: it took the other container\'s lock')
+    keep['on'] = False
+    refresher.join()
+    check('47 containers: a lock with this pid, refreshed by another container, is not taken (refuses to start)',
+          pid1_out[0] == 1 and 'another copy is already running on this data folder' in pid1_out[1], (pid1_out[0], pid1_out[1][-300:]))
+    one_app = start(['node', '-e', same_pid], env=dict(one_env, STANDBY_TEST_LOCK_REFRESH_MS='1000'), cwd=APP, log=one_log)
+    check('47 containers: once it stops refreshing, the lock is taken over', wait_up('http://127.0.0.1:3440'))
+    stop(one_app)
+    check('47 containers: port 3440 closed again', port_closed(3440))
 
     # --- 47b. the lock under pressure (refresh every second) ---
     fast_env = dict(one_env, STANDBY_TEST_LOCK_REFRESH_MS='1000')

@@ -51,12 +51,17 @@ function writeLock(file, mode) {
 }
 
 // Another live copy's lock, or null when the lock is absent, ours, left by
-// a dead process, or old and not refreshed within one more interval.
+// a dead process, or old and not refreshed within one more interval. Ours
+// means our id: in containers every copy runs as pid 1, so a lock with our
+// pid and another id is another container's (or our own previous run's)
+// and is watched for a refresh like any other.
 function holder(file) {
   const cur = readLock(file);
-  if (!cur || cur.unreadable || !Number.isInteger(cur.pid) || cur.pid === process.pid || !alive(cur.pid)) return null;
+  if (!cur || cur.unreadable || !Number.isInteger(cur.pid) || cur.id === ID) return null;
+  const samePid = cur.pid === process.pid;
+  if (!samePid && !alive(cur.pid)) return null;
   const age = Date.now() - Date.parse(cur.refreshedAt || '');
-  if (age < STALE_MS) return cur;
+  if (age < STALE_MS && !samePid) return cur;
   const deadline = Date.now() + REFRESH_MS + REFRESH_MS / 2;
   while (Date.now() < deadline) {
     sleep(Math.min(500, REFRESH_MS / 4));
