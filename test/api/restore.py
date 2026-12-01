@@ -30,7 +30,9 @@ def run():
           by_label.get('R feemarket', {}).get('trigger'))
     # A backup with a fabricated broadcasted fact and 'broadcast'
     # record (txids matching) restores active: both claims are
-    # dropped. A 'failed' record rides along.
+    # dropped. So are a 'failed' record dated far in the future (it would
+    # hold retries back for good) and a Slipstream-pending record on a
+    # public transaction (it would lock the set).
     bak2 = copy.deepcopy(bak)
     for tx2 in bak2['state']['bitcoin']['txs']:
         if tx2.get('label') == 'R blockheight':
@@ -43,7 +45,10 @@ def run():
         if tx2.get('label') == 'R setdate':
             tx2['release'] = {'status': 'failed', 'kind': 'release', 'trigger': 'setdate',
                               'txid': tx2['txid'], 'method': 'primary',
-                              'lastAttemptAt': '2026-11-18T00:00:00.000Z', 'error': 'test failure'}
+                              'lastAttemptAt': '9999-12-31T23:59:59.000Z', 'error': 'test failure'}
+        if tx2.get('label') == 'R feemarket':
+            tx2['release'] = {'status': 'submitted-slipstream', 'kind': 'release', 'trigger': 'feemarket',
+                              'txid': tx2['txid'], 'method': 'slipstream', 'submittedAt': '2026-11-18T00:00:00.000Z'}
     delete_all_txs()
     s, r = req('POST', '/api/restore', bak2)
     check('9 restore: edited backup restores (200)', s == 200, (s, r))
@@ -55,7 +60,8 @@ def run():
     check('9 restore: fabricated broadcast release record is dropped',
           by_label.get('R blockheight', {}).get('release') is None,
           by_label.get('R blockheight', {}).get('release'))
-    check('9 restore: transient failed record rides along',
-          (by_label.get('R setdate', {}).get('release') or {}).get('status') == 'failed',
-          by_label.get('R setdate', {}).get('release'))
+    check('9 restore: a failed record dated in the future is dropped',
+          by_label.get('R setdate', {}).get('release') is None, by_label.get('R setdate', {}).get('release'))
+    check('9 restore: a Slipstream-pending record on a public transaction is dropped',
+          by_label.get('R feemarket', {}).get('release') is None, by_label.get('R feemarket', {}).get('release'))
     delete_all_txs()
