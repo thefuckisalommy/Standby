@@ -6,8 +6,8 @@ data, then runs its sections in order. Some sections start their own app and
 stub instances on other ports. STANDBY_TEST_PROFILE=umbrel runs the Umbrel
 bind and allowlist.
 
-  python3 test/verify099.py                  every group, one after another
-  python3 test/verify099.py --only nodes,rpc  the named groups
+  python3 test/run_api.py                  every group, one after another
+  python3 test/run_api.py --only nodes,rpc  the named groups
 """
 import argparse
 import importlib
@@ -18,7 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from api import common  # noqa: E402
 import helpers as v  # noqa: E402
 
-GROUPS = ['triggers', 'restore', 'nodes', 'sets', 'persistence', 'fees', 'security', 'core']
+GROUPS = ['triggers', 'restore', 'nodes', 'sets', 'persistence', 'fees', 'security', 'core',
+          'evaluation', 'checkin', 'prices', 'utxo', 'grace', 'safety']
 
 
 def main():

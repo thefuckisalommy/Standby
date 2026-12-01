@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A copy of the app folder whose two entry scripts are replaced by their
 # single-script bundles (tools/bundle.js), for running the test suites
-# against the bundle: STANDBY_TEST_APP_DIR=<copy> python3 test/verify099.py
+# against the bundle: STANDBY_TEST_APP_DIR=<copy> python3 test/run_api.py
 # The copy keeps lib/ (some tests read the sources), but the bundles
 # never load the app's files from disk, so a file missing from a bundle
 # fails instead of being picked up. Default copy: standby-bundled/ at the

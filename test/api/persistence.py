@@ -1,6 +1,5 @@
 """API suite: Persistence, crash recovery, fsync, heartbeat, follow-ups (sections 20-21, 33-36)."""
 from api.common import *  # noqa: F401,F403 (the suite's helpers and constants)
-from api.common import _bind_checkin, _bind_data, _bind_log  # noqa: F401
 
 
 def run():
@@ -26,7 +25,7 @@ def run():
     st_before = load_state_file()
     s, r = add_tx('20 bak marker', {'type': 'manual', 'params': {}}, 120000)
     check('20 bak: manual tx adds (201)', s == 201, (s, r))
-    bak = json.load(open(os.path.join(DATA, 'state.json.bak')))
+    bak = read_json(os.path.join(DATA, 'state.json.bak'))
     check('20 bak: previous version kept (pre-save updatedAt)',
           bak.get('updatedAt') == st_before.get('updatedAt'), (bak.get('updatedAt'), st_before.get('updatedAt')))
     check('20 bak: previous version has no marker tx',
@@ -34,12 +33,12 @@ def run():
     # (a) Daily snapshot: written once per day; 7-day retention.
     daily_today = os.path.join(DATA, 'state.json.bak.' + today)
     check("20 daily: today's snapshot exists and parses",
-          os.path.exists(daily_today) and json.load(open(daily_today)).get('version') == 7)
+          os.path.exists(daily_today) and read_json(daily_today).get('version') == 7)
     # Retention: nine old dailies plus a new day's first save prune to
     # 7.
     for d in ('2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05',
               '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09'):
-        open(os.path.join(DATA, 'state.json.bak.' + d), 'w').write('{}\n')
+        write_text(os.path.join(DATA, 'state.json.bak.' + d), '{}\n')
     os.unlink(daily_today)
     s, r = add_tx('20 prune marker', {'type': 'manual', 'params': {}}, 120002)
     check('20 prune: tx adds (201)', s == 201, (s, r))
@@ -59,7 +58,7 @@ def run():
     check('20 premig: app restarts with legacy state', restart())
     pm = os.path.join(DATA, 'state.json.pre-migration')
     check('20 premig: snapshot exists and holds the legacy shape',
-          os.path.exists(pm) and json.load(open(pm)).get('bitcoin', {}).get('sets') == [])
+          os.path.exists(pm) and read_json(pm).get('bitcoin', {}).get('sets') == [])
     live = load_state_file().get('bitcoin', {})
     check('20 premig: live state has every transaction in a set',
           live.get('txs') and all(any(t['id'] in x.get('txIds', []) for x in live.get('sets', [])) for t in live['txs']), live)
@@ -70,12 +69,12 @@ def run():
     good = json.dumps(st)
     st['settings']['thresholdDays'] = 35
     save_state_file(st)
-    raw = open(os.path.join(DATA, 'state.json')).read()
+    raw = read_text(os.path.join(DATA, 'state.json'))
     check('20 too old: app does NOT come up healthy with pre-0.8.20 data', not restart())
     s, r = req('GET', '/api/state')
     check('20 too old: the API answers with the upgrade message',
           s == 500 and 'older than 0.8.20' in (r.get('error') or '') and '0.8.29' in (r.get('error') or ''), (s, r))
-    check('20 too old: the file is untouched', open(os.path.join(DATA, 'state.json')).read() == raw)
+    check('20 too old: the file is untouched', read_text(os.path.join(DATA, 'state.json')) == raw)
     stop_app()
     save_state_file(json.loads(good))
     check('20 too old: app restarts with the data put back', restart())
@@ -86,7 +85,7 @@ def run():
     s, r = add_tx('20 recover B', {'type': 'manual', 'params': {}}, 120012)
     check('20 recover: tx B adds (201)', s == 201, (s, r))
     stop_app()
-    open(os.path.join(DATA, 'state.json'), 'w').write('GARBAGE{{{not json\n')
+    write_text(os.path.join(DATA, 'state.json'), 'GARBAGE{{{not json\n')
     check('20 recover: app restarts with a corrupt state file', restart())
     s, st = req('GET', '/api/state')
     labels = [t.get('label') for t in st.get('bitcoin', {}).get('txs', [])]
@@ -104,8 +103,8 @@ def run():
     s, r = add_tx('20 daily marker 2', {'type': 'manual', 'params': {}}, 120016)
     check('20 daily: second tx adds (201)', s == 201, (s, r))
     stop_app()
-    open(os.path.join(DATA, 'state.json.bak'), 'w').write('GARBAGE{{{not json\n')
-    open(os.path.join(DATA, 'state.json'), 'w').write('GARBAGE{{{not json\n')
+    write_text(os.path.join(DATA, 'state.json.bak'), 'GARBAGE{{{not json\n')
+    write_text(os.path.join(DATA, 'state.json'), 'GARBAGE{{{not json\n')
     check('20 daily: app restarts with corrupt state + corrupt .bak', restart())
     s, st = req('GET', '/api/state')
     labels = [t.get('label') for t in st.get('bitcoin', {}).get('txs', [])]
@@ -114,11 +113,11 @@ def run():
     check('20 daily: warnings carry state-recovered',
           'state-recovered' in warning_codes(), warning_codes())
     # (b) All backups corrupt -> loud failure, NO silent reset.
-    good_bytes = open(os.path.join(DATA, 'state.json'), 'rb').read()
+    good_bytes = read_bytes(os.path.join(DATA, 'state.json'))
     stop_app()
     for f in data_files():
         if f == 'state.json' or f.startswith('state.json.bak'):
-            open(os.path.join(DATA, f), 'w').write('GARBAGE{{{not json\n')
+            write_text(os.path.join(DATA, f), 'GARBAGE{{{not json\n')
     check('20 noreset: app does NOT come up healthy', not restart())
     s, r = req('GET', '/api/health')
     check('20 noreset: /api/health answers 500 naming the corruption',
@@ -127,8 +126,8 @@ def run():
     check('20 noreset: /api/state answers 500, not a default empty state',
           s == 500, (s, r))
     check('20 noreset: corrupt state file left in place, not reset',
-          open(os.path.join(DATA, 'state.json'), 'rb').read().startswith(b'GARBAGE'))
-    open(os.path.join(DATA, 'state.json'), 'wb').write(good_bytes)
+          read_bytes(os.path.join(DATA, 'state.json')).startswith(b'GARBAGE'))
+    write_text(os.path.join(DATA, 'state.json'), good_bytes, mode='wb')
     check('20 noreset: app recovers once a good state file is restored', restart())
     # (b2) A missing state.json with backups recovers from .bak.
     s, r = add_tx('20 missing A', {'type': 'manual', 'params': {}}, 120020)
@@ -150,11 +149,11 @@ def run():
           os.path.exists(os.path.join(DATA, 'state.json.bak')))
     # (b2) Missing state.json + all backups corrupt -> loud
     # failure, NO silent reset (finding 1's other half).
-    good2 = open(os.path.join(DATA, 'state.json'), 'rb').read()
+    good2 = read_bytes(os.path.join(DATA, 'state.json'))
     stop_app()
     for f in data_files():
         if f.startswith('state.json.bak'):
-            open(os.path.join(DATA, f), 'w').write('GARBAGE{{{not json\n')
+            write_text(os.path.join(DATA, f), 'GARBAGE{{{not json\n')
     os.unlink(os.path.join(DATA, 'state.json'))
     check('20 missing: app does NOT come up healthy (all backups corrupt)', not restart())
     s, r = req('GET', '/api/health')
@@ -165,7 +164,7 @@ def run():
           s == 500, (s, r))
     check('20 missing: no state.json created (no silent reset)',
           not os.path.exists(os.path.join(DATA, 'state.json')))
-    open(os.path.join(DATA, 'state.json'), 'wb').write(good2)
+    write_text(os.path.join(DATA, 'state.json'), good2, mode='wb')
     check('20 missing: app recovers once a good state file is restored', restart())
     # (c) Startup key sync: state has keys + receiver missing ->
     # rewritten from state.
@@ -178,7 +177,7 @@ def run():
     stop_app()
     os.unlink(os.path.join(CHECKIN_DIR, 'keys.json'))
     check('20 keys: app restarts with receiver keys.json missing', restart())
-    recv_keys = json.load(open(os.path.join(CHECKIN_DIR, 'keys.json')))
+    recv_keys = read_json(os.path.join(CHECKIN_DIR, 'keys.json'))
     check('20 keys: receiver file rewritten from state',
           [k.get('id') for k in recv_keys.get('keys', [])] == [sync_id], recv_keys)
     check('20 keys: warnings carry receiver-keys-rewritten',
@@ -191,7 +190,7 @@ def run():
     save_state_file(st)
     check('20 keys: app restarts with state keys emptied', restart())
     check('20 keys: receiver matches the authoritative empty active key list',
-          json.load(open(os.path.join(CHECKIN_DIR, 'keys.json'))).get('keys') == [])
+          read_json(os.path.join(CHECKIN_DIR, 'keys.json')).get('keys') == [])
     check('20 keys: warnings carry receiver-keys-orphaned',
           'receiver-keys-orphaned' in warning_codes(), warning_codes())
     check('20 keys: warnings name the .bak holding the key',
@@ -207,7 +206,7 @@ def run():
     st = load_state_file()
     st['checkinKeys'] = []
     save_state_file(st)
-    open(os.path.join(CHECKIN_DIR, 'keys.json'), 'w').write('{"keys": []}\n')
+    write_text(os.path.join(CHECKIN_DIR, 'keys.json'), '{"keys": []}\n')
     check('20 keys: app restarts with state + receiver both keyless', restart())
     w = state_warnings() or []
     check('20 keys: warnings name the daily backup holding the key',
@@ -216,7 +215,7 @@ def run():
     check('20 keys: no auto-restore — state stays keyless',
           s == 200 and st.get('checkinKeys') == [], st.get('checkinKeys'))
     check('20 keys: no auto-restore — receiver stays keyless',
-          json.load(open(os.path.join(CHECKIN_DIR, 'keys.json'))).get('keys') == [])
+          read_json(os.path.join(CHECKIN_DIR, 'keys.json')).get('keys') == [])
     # (d) Revoke writes a log line; tidy up the test keys.
     s, r = req('POST', '/api/checkin-keys', {'label': '20 log key'})
     check('20 keys: log-test key creates (201)', s == 201, (s, r))
@@ -228,8 +227,8 @@ def run():
           ('check-in key revoked: ' + str(log_id)) in read_log())
     # (b2) No state and no backups: a genuine first boot (a second
     # instance proves it).
-    fresh_data = TMP + '/standby-test099-fresh'
-    fresh_checkin = TMP + '/standby-test099-fresh-checkin'
+    fresh_data = TMP + '/standby-test-fresh'
+    fresh_checkin = TMP + '/standby-test-fresh-checkin'
     shutil.rmtree(fresh_data, ignore_errors=True)
     shutil.rmtree(fresh_checkin, ignore_errors=True)
     check('20 fresh: port 3458 free', port_closed(3458))
@@ -258,10 +257,10 @@ def run():
                      (backup_doc.get('state', {}).get('bitcoin', {}) or {}).get('txs', [])]
     # (a) Restore while broken.
     stop_app()
-    open(os.path.join(DATA, 'state.json'), 'w').write('GARBAGE{{{not json\n')
+    write_text(os.path.join(DATA, 'state.json'), 'GARBAGE{{{not json\n')
     for f in data_files():
         if f.startswith('state.json.bak'):
-            open(os.path.join(DATA, f), 'w').write('GARBAGE{{{not json\n')
+            write_text(os.path.join(DATA, f), 'GARBAGE{{{not json\n')
     check('20 rescue: app does NOT come up healthy (corrupt state + corrupt backups)', not restart())
     s, r = req('POST', '/api/restore', backup_doc)
     check('20 rescue: restore works while broken (200)',
@@ -274,10 +273,10 @@ def run():
           s == 200 and st.get('warnings') == [], (s, st.get('warnings') if s == 200 else st))
     # (c) An invalid backup while broken -> 400, still broken.
     stop_app()
-    open(os.path.join(DATA, 'state.json'), 'w').write('GARBAGE{{{not json\n')
+    write_text(os.path.join(DATA, 'state.json'), 'GARBAGE{{{not json\n')
     for f in data_files():
         if f.startswith('state.json.bak'):
-            open(os.path.join(DATA, f), 'w').write('GARBAGE{{{not json\n')
+            write_text(os.path.join(DATA, f), 'GARBAGE{{{not json\n')
     check('20 rescue: app broken again for the invalid-restore check', not restart())
     s, r = req('POST', '/api/restore', {'format': 'standby-backup', 'version': 1, 'state': {}})
     check('20 rescue: invalid backup rejected while broken (400)',
@@ -294,11 +293,10 @@ def run():
           s == 500, (s, r))
     # Plant a pre-migration snapshot + a preserved corrupt file:
     # the reset must remove those too, not just .bak files.
-    open(os.path.join(DATA, 'state.json.pre-migration'), 'w').write('{}\n')
-    open(os.path.join(DATA, 'state.json.corrupt.2026-01-01T00-00-00-000Z'), 'w').write('GARBAGE\n')
+    write_text(os.path.join(DATA, 'state.json.pre-migration'), '{}\n')
+    write_text(os.path.join(DATA, 'state.json.corrupt.2026-01-01T00-00-00-000Z'), 'GARBAGE\n')
     # Plant a stale receiver check-in: the reset must drop it too.
-    json.dump({'lastCheckinAt': '2026-11-17T21:48:49.883Z', 'keyId': 'key_test'},
-              open(os.path.join(CHECKIN_DIR, 'last.json'), 'w'))
+    write_json(os.path.join(CHECKIN_DIR, 'last.json'), {'lastCheckinAt': '2026-11-17T21:48:49.883Z', 'keyId': 'key_test'})
     s, r = req('POST', '/api/state/reset', {'confirm': True})
     check('20 rescue: reset with confirm succeeds (200)',
           s == 200 and r.get('ok') is True, (s, r))
@@ -313,7 +311,7 @@ def run():
     check('20 rescue: state.json exists again after reset',
           os.path.exists(os.path.join(DATA, 'state.json')))
     check('20 rescue: receiver keys cleared by the reset',
-          json.load(open(os.path.join(CHECKIN_DIR, 'keys.json'))).get('keys') == [])
+          read_json(os.path.join(CHECKIN_DIR, 'keys.json')).get('keys') == [])
     check('20 rescue: warnings cleared by the reset',
           s == 200 and st.get('warnings') == [], (s, st.get('warnings') if s == 200 else st))
     check('20 rescue: receiver last.json dropped by the reset',
@@ -413,7 +411,7 @@ def run():
     s, r = req('POST', '/checkin', {}, base=RBASE, headers={'Authorization': 'Bearer ' + (key_plain or '')})
     check('21 auth: valid key checks in (200)', s == 200 and r.get('ok') is True, (s, r))
     try:
-        _last = json.load(open(os.path.join(CHECKIN_DIR, 'last.json')))
+        _last = read_json(os.path.join(CHECKIN_DIR, 'last.json'))
     except Exception:
         _last = {}
     check('21 auth: last.json written with the key id',
@@ -491,8 +489,8 @@ def run():
           read_log()[-500:])
     # STANDBY_ALLOWED_HOSTS: a second instance with two extra names.
     # They pass, others still 421, IP literals still pass.
-    extra_data = TMP + '/standby-test099-extra'
-    extra_checkin = TMP + '/standby-test099-extra-checkin'
+    extra_data = TMP + '/standby-test-extra'
+    extra_checkin = TMP + '/standby-test-extra-checkin'
     shutil.rmtree(extra_data, ignore_errors=True)
     shutil.rmtree(extra_checkin, ignore_errors=True)
     check('33 hosts: port 3440 free', port_closed(3440))
@@ -541,8 +539,7 @@ def run():
     check('33 fsync: saved value round-trips through state.json',
           _saved.get('settings', {}).get('checkCadenceSeconds') == 33,
           _saved.get('settings', {}).get('checkCadenceSeconds'))
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('33 fsync: cadence restored to 60 (200)', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     # (fsync, receiver) A check-in writes last.json durably:
     # the file parses with the key id, and no .tmp is left.
     s, r = req('POST', '/api/checkin-keys', {'label': '33 fsync'})
@@ -552,7 +549,7 @@ def run():
     s, r = req('POST', '/checkin', {}, base=RBASE, headers={'Authorization': 'Bearer ' + (key_plain or '')})
     check('33 fsync: receiver check-in succeeds (200)', s == 200 and r.get('ok') is True, (s, r))
     try:
-        _last = json.load(open(os.path.join(CHECKIN_DIR, 'last.json')))
+        _last = read_json(os.path.join(CHECKIN_DIR, 'last.json'))
     except Exception:
         _last = {}
     check('33 fsync: last.json written with the key id',
@@ -571,8 +568,7 @@ def run():
     # values leave state.json byte-identical and the heartbeat
     # untouched within its 5-minute throttle.
     delete_all_txs()
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 10})
-    check('34 quiet: cadence set to 10 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 10})
     s, r = add_tx('34 quiet price', {'type': 'price', 'params': {'op': '>=', 'value': 200000}}, 121000, trigger_confirmed=True)
     check('34 quiet: watching price tx adds (201)', s == 201, (s, r))
     q34 = r['tx']['id'] if s == 201 else None
@@ -580,21 +576,20 @@ def run():
           wait_slice(q34, {'status': 'watching'}), rule_slice(state_tx(q34)) if q34 else None)
     s, st = req('GET', '/api/state')
     check('34 quiet: no pending external check-in before the snapshot', s == 200, (s, r))
-    before_bytes = open(os.path.join(DATA, 'state.json'), 'rb').read()
+    before_bytes = read_bytes(os.path.join(DATA, 'state.json'))
     before_mtime = os.path.getmtime(os.path.join(DATA, 'state.json'))
-    hb_before = json.load(open(os.path.join(DATA, 'heartbeat.json')))
+    hb_before = read_json(os.path.join(DATA, 'heartbeat.json'))
     hb_mtime_before = os.path.getmtime(os.path.join(DATA, 'heartbeat.json'))
     time.sleep(25)
     check('34 quiet: state.json byte-identical across two ticks',
-          open(os.path.join(DATA, 'state.json'), 'rb').read() == before_bytes)
+          read_bytes(os.path.join(DATA, 'state.json')) == before_bytes)
     check('34 quiet: state.json mtime untouched across two ticks',
           os.path.getmtime(os.path.join(DATA, 'state.json')) == before_mtime,
           (before_mtime, os.path.getmtime(os.path.join(DATA, 'state.json'))))
     check('34 quiet: heartbeat unrewritten inside its throttle',
           os.path.getmtime(os.path.join(DATA, 'heartbeat.json')) == hb_mtime_before
-          and json.load(open(os.path.join(DATA, 'heartbeat.json'))) == hb_before)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('34 quiet: cadence restored to 60 s', s == 200, (s, r))
+          and read_json(os.path.join(DATA, 'heartbeat.json')) == hb_before)
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
     # (b) A grace activation still writes (clock backdated 10 days,
     # heartbeat and last.json dropped).
@@ -622,12 +617,12 @@ def run():
           (seed_mtime, os.path.getmtime(os.path.join(DATA, 'state.json'))))
     # (c) The heartbeat advances across a restart, and the
     # served lastOnlineAt is the merged heartbeat value.
-    hb1 = json.load(open(os.path.join(DATA, 'heartbeat.json')))
+    hb1 = read_json(os.path.join(DATA, 'heartbeat.json'))
     check('34 heartbeat: heartbeat exists with a recent value after the gap restart',
           isinstance(hb1.get('lastOnlineAt'), str)
           and abs((datetime.now(timezone.utc) - datetime.fromisoformat(hb1['lastOnlineAt'].replace('Z', '+00:00'))).total_seconds()) < 120, hb1)
     check('34 heartbeat: app restarted', restart())
-    hb2 = json.load(open(os.path.join(DATA, 'heartbeat.json')))
+    hb2 = read_json(os.path.join(DATA, 'heartbeat.json'))
     check('34 heartbeat: heartbeat advances across a restart',
           isinstance(hb2.get('lastOnlineAt'), str) and hb2['lastOnlineAt'] > hb1['lastOnlineAt'], (hb1, hb2))
     s, st = req('GET', '/api/state')
@@ -639,8 +634,8 @@ def run():
     delete_all_txs()
     # (d) SIGTERM flush: a fresh instance with its heartbeat deleted
     # must recreate it on SIGTERM and exit 0.
-    sig_data = TMP + '/standby-test099-sigterm'
-    sig_checkin = TMP + '/standby-test099-sigterm-checkin'
+    sig_data = TMP + '/standby-test-sigterm'
+    sig_checkin = TMP + '/standby-test-sigterm-checkin'
     shutil.rmtree(sig_data, ignore_errors=True)
     shutil.rmtree(sig_checkin, ignore_errors=True)
     check('34 sigterm: port 3440 free', port_closed(3440))
@@ -663,7 +658,7 @@ def run():
         stop(sig_app)
     check('34 sigterm: process exits 0 on ' + sig_name, sig_code == 0, sig_code)
     try:
-        hb_sig = json.load(open(os.path.join(sig_data, 'heartbeat.json')))
+        hb_sig = read_json(os.path.join(sig_data, 'heartbeat.json'))
         hb_sig_at = hb_sig.get('lastOnlineAt')
     except Exception:
         hb_sig_at = None
@@ -673,13 +668,13 @@ def run():
     # (e) A missing or corrupt heartbeat falls back to the state's
     # lastOnlineAt; tested directly against lib/store.js (a running
     # server rewrites the heartbeat). Also the save dedupe.
-    hb_dir = TMP + '/standby-test099-heartbeat'
+    hb_dir = TMP + '/standby-test-heartbeat'
     shutil.rmtree(hb_dir, ignore_errors=True)
     os.makedirs(hb_dir)
     hb_seed = load_state_file()
     hb_seed['checkin']['lastOnlineAt'] = iso_ago(days=2)
-    json.dump(hb_seed, open(os.path.join(hb_dir, 'state.json'), 'w'), indent=2)
-    open(os.path.join(hb_dir, 'heartbeat.json'), 'w').write('{not json')
+    write_json(os.path.join(hb_dir, 'state.json'), hb_seed, indent=2)
+    write_text(os.path.join(hb_dir, 'heartbeat.json'), '{not json')
 
     def node_out(script):
         rr = subprocess.run(['node', '-e', script], cwd=APP, capture_output=True, text=True, timeout=20)
@@ -694,11 +689,11 @@ def run():
     check('34 fallback: missing heartbeat falls back to state.lastOnlineAt',
           out == hb_seed['checkin']['lastOnlineAt'], out + err)
     hb_new = iso_ago(minutes=5)
-    json.dump({'lastOnlineAt': hb_new}, open(os.path.join(hb_dir, 'heartbeat.json'), 'w'))
+    write_json(os.path.join(hb_dir, 'heartbeat.json'), {'lastOnlineAt': hb_new})
     out, err = node_out(node_load)
     check('34 fallback: newer heartbeat wins the merge', out == hb_new, out + err)
     hb_old = iso_ago(days=3)
-    json.dump({'lastOnlineAt': hb_old}, open(os.path.join(hb_dir, 'heartbeat.json'), 'w'))
+    write_json(os.path.join(hb_dir, 'heartbeat.json'), {'lastOnlineAt': hb_old})
     out, err = node_out(node_load)
     check('34 fallback: older heartbeat loses to state.lastOnlineAt',
           out == hb_seed['checkin']['lastOnlineAt'], out + err)
@@ -749,7 +744,7 @@ def run():
         stj['checkin']['lastCheckinAt'] = iso_ago(days=20)
         stj['checkin']['lastOnlineAt'] = iso_ago(days=8)
         save_state_file(stj)  # also drops heartbeat.json
-        json.dump({'lastOnlineAt': iso_in(days=2)}, open(os.path.join(DATA, 'heartbeat.json'), 'w'))
+        write_json(os.path.join(DATA, 'heartbeat.json'), {'lastOnlineAt': iso_in(days=2)})
     check('35 clamp: app restarted with a future heartbeat over an 8-day gap', restart(before_start=seed_future_hb_35))
     s, st = req('GET', '/api/state')
     check('35 clamp: the grace is active despite the future heartbeat', st.get('grace', {}).get('active') is True, st.get('grace'))
@@ -762,14 +757,14 @@ def run():
     delete_all_txs()
     # (b) The clamp, on lib/store.js directly: a future heartbeat is
     # ignored, a future state stamp capped, both together capped.
-    cl_dir = TMP + '/standby-test099-clamp'
+    cl_dir = TMP + '/standby-test-clamp'
     shutil.rmtree(cl_dir, ignore_errors=True)
     os.makedirs(cl_dir)
     cl_seed = load_state_file()
     cl_seed['checkin']['lastOnlineAt'] = iso_ago(days=8)
     cl_seed['grace'] = {'graceUntil': None, 'triggeredAt': None, 'offlineGapDays': None}
-    json.dump(cl_seed, open(os.path.join(cl_dir, 'state.json'), 'w'), indent=2)
-    json.dump({'lastOnlineAt': iso_in(days=2)}, open(os.path.join(cl_dir, 'heartbeat.json'), 'w'))
+    write_json(os.path.join(cl_dir, 'state.json'), cl_seed, indent=2)
+    write_json(os.path.join(cl_dir, 'heartbeat.json'), {'lastOnlineAt': iso_in(days=2)})
     node_load = ("const s=require('./lib/store');"
                  "console.log(s.loadState(%s).checkin.lastOnlineAt);" % json.dumps(cl_dir))
     out, err = node_out(node_load)
@@ -782,7 +777,7 @@ def run():
     out, err = node_out(node_grace)
     check('35 clamp: grace activates on the merged 8-day gap', out == 'GRACE', out + err)
     cl_seed['checkin']['lastOnlineAt'] = iso_in(days=1)
-    json.dump(cl_seed, open(os.path.join(cl_dir, 'state.json'), 'w'), indent=2)
+    write_json(os.path.join(cl_dir, 'state.json'), cl_seed, indent=2)
     os.remove(os.path.join(cl_dir, 'heartbeat.json'))
     out, err = node_out(node_load)
     try:
@@ -792,7 +787,7 @@ def run():
     check('35 clamp: future state stamp capped at now + 5 minutes',
           _cap is not None and datetime.now(timezone.utc) < _cap <= datetime.now(timezone.utc) + timedelta(minutes=6),
           out + err)
-    json.dump({'lastOnlineAt': iso_in(days=2)}, open(os.path.join(cl_dir, 'heartbeat.json'), 'w'))
+    write_json(os.path.join(cl_dir, 'heartbeat.json'), {'lastOnlineAt': iso_in(days=2)})
     out, err = node_out(node_load)
     try:
         _cap2 = datetime.fromisoformat(out.replace('Z', '+00:00'))
@@ -813,7 +808,7 @@ def run():
                      "now-=10*24*3600*1000;"
                      "const c=s.touchHeartbeat(d,iso(now))?'WROTE':'SKIP';"
                      "Date.now=real;console.log(a+' '+b+' '+c);"
-                     % json.dumps(TMP + '/standby-test099-throttle'))
+                     % json.dumps(TMP + '/standby-test-throttle'))
     out, err = node_out(node_throttle)
     check('35 throttle: write, throttled re-touch, backward jump writes again',
           out == 'WROTE SKIP WROTE', out + err)
@@ -836,7 +831,7 @@ def run():
     check('35 jsonl: app check-in succeeds (200)', s == 200, (s, r))
     _log = os.path.join(DATA, 'checkins.jsonl')
     try:
-        _rows = [json.loads(x) for x in open(_log).read().split('\n') if x.strip()]
+        _rows = [json.loads(x) for x in read_text(_log).split('\n') if x.strip()]
     except Exception:
         _rows = []
     check('35 jsonl: check-in lands in checkins.jsonl',
@@ -852,7 +847,7 @@ def run():
                   "const b=s.readCheckins(d,50);"
                   "const tmp=!fs.existsSync(d+'/checkins.jsonl.tmp');"
                   "console.log(a.length===2&&a[1].method==='t2'&&b.length===1&&b[0].method==='w'&&tmp?'OK':'FAIL');"
-                  % json.dumps(TMP + '/standby-test099-jsonl'))
+                  % json.dumps(TMP + '/standby-test-jsonl'))
     out, err = node_out(node_jsonl)
     # Each append also writes an app-log line; the verdict is the last line.
     out = out.split('\n')[-1] if out else out
@@ -860,9 +855,9 @@ def run():
     # --- 36. uncaught exception ---
     # The app and the receiver must exit nonzero on an uncaught
     # exception (test-only throw hook), log it, and close their ports.
-    uc_data = TMP + '/standby-test099-uncaught'
-    uc_checkin = TMP + '/standby-test099-uncaught-checkin'
-    uc_log = TMP + '/standby-test099-uncaught.log'
+    uc_data = TMP + '/standby-test-uncaught'
+    uc_checkin = TMP + '/standby-test-uncaught-checkin'
+    uc_log = TMP + '/standby-test-uncaught.log'
     shutil.rmtree(uc_data, ignore_errors=True)
     shutil.rmtree(uc_checkin, ignore_errors=True)
     uc_env = dict(APP_ENV)
@@ -875,11 +870,11 @@ def run():
           wait_until(lambda: uc.poll() is not None, deadline=10), uc.poll())
     check('36 uncaught: app exit code is nonzero',
           uc.poll() not in (None, 0), uc.poll())
-    _uc_log = open(uc_log).read() if os.path.exists(uc_log) else ''
+    _uc_log = read_text(uc_log) if os.path.exists(uc_log) else ''
     check('36 uncaught: app log records the exception',
           'uncaught exception:' in _uc_log, _uc_log[-300:] if _uc_log else None)
     check('36 uncaught: scratch app port is closed again', port_closed(3440))
-    rc_log = TMP + '/standby-test099-uncaught-recv.log'
+    rc_log = TMP + '/standby-test-uncaught-recv.log'
     rc = start(['node', 'server.js'], env={'PORT': '3441', 'CHECKIN_DIR': uc_checkin},
                cwd=os.path.join(APP, 'checkin-receiver'), log=rc_log)
     check('36 uncaught: scratch receiver starts', wait_up('http://127.0.0.1:3441', path='/health'))
@@ -889,15 +884,15 @@ def run():
           wait_until(lambda: rc.poll() is not None, deadline=10), rc.poll())
     check('36 uncaught: receiver exit code is nonzero',
           rc.poll() not in (None, 0), rc.poll())
-    _rc_log = open(rc_log).read() if os.path.exists(rc_log) else ''
+    _rc_log = read_text(rc_log) if os.path.exists(rc_log) else ''
     check('36 uncaught: receiver log records the exception',
           'uncaught exception:' in _rc_log, _rc_log[-300:] if _rc_log else None)
     check('36 uncaught: scratch receiver port is closed again', port_closed(3441))
 
     # --- 47. one copy per data folder; port in use; log file ---
-    one_data = TMP + '/standby-test099-onecopy'
-    one_log = TMP + '/standby-test099-onecopy.log'
-    one_file = TMP + '/standby-test099-onecopy-file.log'
+    one_data = TMP + '/standby-test-onecopy'
+    one_log = TMP + '/standby-test-onecopy.log'
+    one_file = TMP + '/standby-test-onecopy-file.log'
     for pth in (one_data,):
         shutil.rmtree(pth, ignore_errors=True)
     for pth in (one_log, one_file, one_file + '.1'):
@@ -910,7 +905,7 @@ def run():
     check('47 one copy: port 3440 free', port_closed(3440))
     one_app = start(['node', 'server.js'], env=one_env, cwd=APP, log=one_log)
     check('47 one copy: first copy comes up', wait_up('http://127.0.0.1:3440'))
-    lock = json.load(open(os.path.join(one_data, 'standby.lock')))
+    lock = read_json(os.path.join(one_data, 'standby.lock'))
     check('47 one copy: the lock names the running copy', lock.get('pid') == one_app.pid, lock)
     # A second copy on the same data folder (another port) refuses.
     two = subprocess.run(['node', 'server.js'], env=dict(os.environ, **dict(one_env, PORT='3441', STANDBY_TEST_MODE='1')),
@@ -928,7 +923,7 @@ def run():
           (busy.returncode, (busy.stdout + busy.stderr)[-300:]))
     # The log file holds the console lines, timestamped.
     try:
-        log_text = open(one_file).read()
+        log_text = read_text(one_file)
     except OSError:
         log_text = ''
     check('47 log file: STANDBY_LOG_FILE gets the console lines, timestamped',
@@ -948,7 +943,7 @@ def run():
     shutil.rmtree(one_data, ignore_errors=True)
     def lock_now():
         try:
-            return json.load(open(os.path.join(one_data, 'standby.lock')))
+            return read_json(os.path.join(one_data, 'standby.lock'))
         except Exception:
             return {}
     def serving(port):

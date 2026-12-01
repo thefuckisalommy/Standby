@@ -27,11 +27,20 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def read_text(path):
+    """A text file's contents (closed at once; odd bytes replaced)."""
+    with open(path, encoding='utf-8', errors='replace') as f:
+        return f.read()
+
+
 sys.path.insert(0, HERE)
 import helpers as v  # noqa: E402 (a signed test transaction)
 DIST = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '..', 'dist'))
 EXE = '.exe' if os.name == 'nt' else ''
-VERSION = json.load(open(os.path.join(HERE, '..', 'standby', 'package.json')))['version']
+with open(os.path.join(HERE, '..', 'standby', 'package.json')) as _f:
+    VERSION = json.load(_f)['version']
 failures = []
 
 
@@ -110,7 +119,7 @@ def autostart_entry():
         r = subprocess.run(['reg', 'query', RUN_KEY, '/v', 'Standby'], capture_output=True, text=True)
         return r.stdout if r.returncode == 0 else None
     f = os.path.join(home, '.config', 'autostart', 'standby.desktop')
-    return open(f).read() if os.path.exists(f) else None
+    return read_text(f) if os.path.exists(f) else None
 
 
 if os.name == 'nt':
@@ -166,11 +175,11 @@ if os.name == 'nt':
     log_file = os.path.join(data_dir, 'standby.log')
     shown = False
     for _ in range(40):
-        if os.path.exists(log_file) and 'tray icon shown' in open(log_file, encoding='utf-8', errors='replace').read():
+        if os.path.exists(log_file) and 'tray icon shown' in read_text(log_file):
             shown = True
             break
         time.sleep(0.5)
-    check('the tray icon is shown', shown, open(log_file, encoding='utf-8', errors='replace').read()[-600:] if os.path.exists(log_file) else 'no log')
+    check('the tray icon is shown', shown, read_text(log_file)[-600:] if os.path.exists(log_file) else 'no log')
 s, body = get(B + '/api/remote-checkin')
 check('the check-in port is offered, and off by default', s == 200 and json.loads(body).get('available') is True
       and get('http://127.0.0.1:3476/health')[0] is None, body)
@@ -237,7 +246,7 @@ except subprocess.TimeoutExpired:
     out2, _ = second.communicate()
 check('a second start leaves the running one and exits', second.returncode == 0 and 'already running' in (out2 or '')
       and get(B + '/api/health')[0] == 200, (second.returncode, (out2 or '')[-300:]))
-log_text = open(os.path.join(data_dir, 'standby.log'), encoding='utf-8', errors='replace').read() if os.path.exists(os.path.join(data_dir, 'standby.log')) else ''
+log_text = read_text(os.path.join(data_dir, 'standby.log')) if os.path.exists(os.path.join(data_dir, 'standby.log')) else ''
 check('it logs to standby.log in the data folder', 'listening on' in log_text, log_text[-300:])
 s, _ = call('POST', B + '/api/app/stop', {})
 try:

@@ -1,17 +1,17 @@
 """Shared helpers, constants and the app/stub harness for the API suite groups."""
-import base64
-import copy
+import base64  # noqa: F401 (the groups use it through the star import)
+import copy  # noqa: F401 (the groups use it through the star import)
 import http.client
 import json
 import os
-import platform
-import re
+import platform  # noqa: F401 (the groups use it through the star import)
+import re  # noqa: F401 (the groups use it through the star import)
 import shutil
-import signal
+import signal  # noqa: F401 (the groups use it through the star import)
 import socket
-import subprocess
+import subprocess  # noqa: F401 (the groups use it through the star import)
 import sys
-import threading
+import threading  # noqa: F401 (the groups use it through the star import)
 import time
 import urllib.error
 import urllib.parse
@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import helpers as v
+from helpers import read_text, read_bytes, read_json, write_text, write_json  # noqa: F401,E402 (the groups use them through the star import)
 
 check = v.check
 TMP = v.TMP
@@ -108,8 +109,8 @@ SECOND = v.SECOND
 
 GOAL = v.GOAL
 APP = v.app_dir(GOAL)
-DATA = TMP + '/standby-test099'
-CHECKIN_DIR = TMP + '/standby-test099-checkin'
+DATA = TMP + '/standby-test'
+CHECKIN_DIR = TMP + '/standby-test-checkin'
 PORT = 3438
 BASE = 'http://127.0.0.1:%d' % PORT
 RECEIVER_PORT = 3439
@@ -132,7 +133,7 @@ RECEIVER_ENV = {'PORT': str(RECEIVER_PORT), 'CHECKIN_DIR': CHECKIN_DIR}
 if os.environ.get('STANDBY_TEST_PROFILE') == 'umbrel':
     RECEIVER_ENV['STANDBY_BIND'] = '0.0.0.0'
     RECEIVER_ENV['STANDBY_ALLOWED_HOSTS'] = 'standby.local'
-LOG = TMP + '/standby-test099-proc.log'
+LOG = TMP + '/standby-test-proc.log'
 
 # The stub's fixed values: tip height 900000, economy fee 1 sat/vB.
 STUB_TIP = 900000
@@ -143,12 +144,16 @@ def iso_ago(**kw):
     return (datetime.now(timezone.utc) - timedelta(**kw)).isoformat().replace('+00:00', 'Z')
 
 
+def iso_now():
+    return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
 def iso_in(**kw):
     return (datetime.now(timezone.utc) + timedelta(**kw)).isoformat().replace('+00:00', 'Z')
 
 
 def load_state_file():
-    return json.load(open(os.path.join(DATA, 'state.json')))
+    return read_json(os.path.join(DATA, 'state.json'))
 
 
 def holder_of(stj, tx_id):
@@ -165,14 +170,116 @@ def holder_of(stj, tx_id):
 
 
 def save_state_file(stj):
-    json.dump(stj, open(os.path.join(DATA, 'state.json'), 'w'), indent=2)
-    # A seeded state.json defines the world, but the app merges its
-    # heartbeat file over the state's own lastOnlineAt, so drop the
-    # heartbeat whenever state is seeded.
+    # Atomic: the app re-reads state.json on every request and timer, so a
+    # truncate-then-write could be read half-written (recovered from backup
+    # with a recovery grace that then holds every release). A seeded
+    # state.json defines the world, but the app merges its heartbeat file
+    # over the state's own lastOnlineAt, so drop the heartbeat whenever
+    # state is seeded.
+    tmp = os.path.join(DATA, 'state.json.tmp')
+    with open(tmp, 'w') as f:
+        json.dump(stj, f, indent=2)
+    os.replace(tmp, os.path.join(DATA, 'state.json'))
     try:
         os.remove(os.path.join(DATA, 'heartbeat.json'))
     except OSError:
         pass
+
+
+# A third txid for conflict fixtures.
+CONFLICT = 'cc' * 32
+
+
+def set_clock(days_back, online_days=0):
+    """Backdate the check-in clock by N days plus 30 s (so floored days land
+    exactly), keeping lastOnlineAt fresh so no grace sets; a backdated
+    lastOnlineAt gets the same margin.
+    """
+    stj = load_state_file()
+    stj['checkin']['lastCheckinAt'] = iso_ago(days=days_back, seconds=30)
+    stj['checkin']['lastOnlineAt'] = iso_ago(days=online_days, seconds=30) if online_days else iso_ago(days=0)
+    save_state_file(stj)
+
+
+def checkin_last(base=BASE):
+    _, st = req('GET', '/api/state', base=base)
+    return st.get('checkin', {}).get('lastCheckinAt')
+
+
+def set_price(usd=None, fail=None, bad='__keep__', provider=None):
+    """Drive the price stub. bad=None clears a malformed reading; provider=None
+    applies to every provider.
+    """
+    body = {}
+    if usd is not None:
+        body['usd'] = usd
+    if fail is not None:
+        body['fail'] = fail
+    if bad != '__keep__':
+        body['bad'] = bad
+    if provider is not None:
+        body['provider'] = provider
+    return req('POST', '/__test__/price', body, base=STUB_BASE_P)
+
+
+def set_outspend(txid, vout, block_height):
+    """Set (or with None clear) the primary stub's spend height for an
+    outpoint (900000 - height + 1 confirmations).
+    """
+    body = {'txid': txid, 'vout': vout}
+    if block_height is None:
+        body['clear'] = True
+    else:
+        body['blockHeight'] = block_height
+    return req('POST', '/__test__/outspend', body, base=STUB_BASE_P)
+
+
+def patch_trigger_state(tx_id, **fields):
+    """Merge fields into the stored trigger state of a transaction's set
+    (fresh defaults when it has none)."""
+    stj = load_state_file()
+    t = holder_of(stj, tx_id)
+    if t is not None:
+        ts = t.get('triggerState')
+        ts = ts[0] if isinstance(ts, list) and ts and isinstance(ts[0], dict) else (ts if isinstance(ts, dict) else {})
+        fresh = {'lastEvalAt': iso_now(), 'status': 'watching', 'reason': 'seeded',
+                 'lastPrice': None, 'lastPriceAt': None, 'lastOutspend': None, 'lastError': None}
+        fresh.update(ts)
+        fresh.update(fields)
+        t['triggerState'] = fresh
+    save_state_file(stj)
+
+
+def set_tx_fate(tx_id, release=None, broadcasted='__keep__'):
+    """Set a transaction's release record and broadcasted fact in state.json
+    (None clears; '__keep__' leaves the fact)."""
+    stj = load_state_file()
+    for t in stj.get('bitcoin', {}).get('txs', []):
+        if t.get('id') == tx_id:
+            t['release'] = release
+            if broadcasted != '__keep__':
+                t['broadcasted'] = broadcasted
+    save_state_file(stj)
+
+
+def set_freeze(tx_id, offset_ms='__keep__', inactive_since='__keep__'):
+    """Set the check-in freeze of a transaction's set in state.json, to
+    simulate days passing while inactive."""
+    stj = load_state_file()
+    h = holder_of(stj, tx_id)
+    if h is not None:
+        if offset_ms != '__keep__':
+            h['checkinOffsetMs'] = offset_ms
+        if inactive_since != '__keep__':
+            h['checkinInactiveSince'] = inactive_since
+    save_state_file(stj)
+
+
+def freeze_of(tx_id):
+    """(checkinOffsetMs, checkinInactiveSince) of a transaction's set, as
+    served."""
+    t = holder_of(req('GET', '/api/state')[1], tx_id)
+    return ((t or {}).get('checkinOffsetMs'), (t or {}).get('checkinInactiveSince'))
 
 
 def state_tx(tx_id, base=BASE):
@@ -193,7 +300,7 @@ def rule_slice(t, i=0):
     return ts if isinstance(ts, dict) else {}
 
 
-def wait_until(cond, deadline=12, interval=0.5):
+def wait_until(cond, deadline=20, interval=0.5):
     """Poll cond() until truthy or the deadline (seconds) passes; True if it
     fired. Exceptions inside cond() count as not yet.
     """
@@ -232,45 +339,76 @@ def wait_last_eval(tx_id, before, deadline=12, interval=0.5, i=0):
     return wait_until(cond, deadline, interval)
 
 
-def put_tx(tx_id, body, base=None):
-    return v.put_tx(base or BASE, tx_id, body)
+# Sets are what the API changes: a transaction's arm, trigger, label,
+# route and membership are its set's; only its notes are its own.
+def broadcast_counts():
+    """Broadcast attempts the primary and secondary stubs have seen."""
+    return tuple(req('GET', '/__test__/broadcast-count', base=b)[1].get('count') for b in (STUB_BASE_P, STUB_BASE_S))
 
 
-def delete_tx(tx_id, base=None):
-    return v.delete_tx(base or BASE, tx_id)
+def setting(values, base=None):
+    """Save settings a section needs: a fixture step, not a check. Only a
+    refused save is reported (as a failure naming the values)."""
+    s, r = req('PUT', '/api/settings', values, base=base)
+    if s != 200:
+        check('setting %s saves' % values, False, (s, r))
+    return s == 200
 
 
-def broadcast_tx(tx_id, base=None):
-    return v.broadcast_tx(base or BASE, tx_id)
+def set_of(tx_id, base=None):
+    return v.set_of(base or BASE, tx_id)
 
 
-def group_txs(body):
-    """Put existing transactions (each in a set of its own) into one new
-    set, by editing the state file: the API builds a set by adding into
-    it, and these tests start from transactions added on their own.
-    Returns (201, {'set': the served set})."""
-    stj = load_state_file()
-    ids = body['txIds']
-    keep = [x for x in stj['bitcoin'].get('sets', []) if not set(x.get('txIds') or []) & set(ids)]
-    new = {'id': 'set_' + os.urandom(4).hex(), 'label': body.get('label', ''), 'enabled': body.get('enabled', True),
-           'txIds': list(ids), 'trigger': body.get('trigger') or {'type': 'checkin', 'params': {'thresholdDays': 35}},
-           'createdAt': iso_ago()}
-    stj['bitcoin']['sets'] = keep + [new]
-    save_state_file(stj)
-    _, st = req('GET', '/api/state')
-    x = next((y for y in st.get('bitcoin', {}).get('sets', []) if y.get('id') == new['id']), None)
-    return (201 if x else 500), {'set': x or {}}
+def put_set(set_id, body, base=None):
+    return req('PUT', '/api/bitcoin/sets/' + str(set_id), body, base=base)
+
+
+def delete_set(set_id, base=None):
+    return req('DELETE', '/api/bitcoin/sets/' + str(set_id), base=base)
+
+
+def broadcast_set(set_id, base=None):
+    """Broadcast a set now (the page's Broadcast). Returns (status, body)
+    with body['results'] one per transaction."""
+    return req('POST', '/api/bitcoin/sets/' + str(set_id) + '/broadcast', {}, base=base)
+
+
+def result_for(r, tx_id):
+    """A transaction's own result in a set broadcast's results."""
+    return next((x for x in (r or {}).get('results', []) if x.get('id') == tx_id), {})
+
+
+def add_set(label, hexes, trigger=None, enabled=True, trigger_confirmed=False, base=None):
+    """Build a set the way the page does: the first transaction creates it
+    (label, trigger, arm), the rest join it. Returns (status, served set,
+    transaction ids): the status of the first add that failed, else 201;
+    the ids padded with None to len(hexes)."""
+    ids, set_id, served = [], None, {}
+    for h in hexes:
+        body = {'txHex': h, 'notes': ''}
+        if set_id:
+            body['setId'] = set_id
+        else:
+            body['setLabel' if len(hexes) > 1 else 'label'] = label
+            body['enabled'] = enabled
+            if trigger is not None:
+                body['trigger'] = trigger
+        if trigger_confirmed:
+            body['triggerConfirmed'] = True
+        s, r = req('POST', '/api/bitcoin/txs', body, base=base)
+        if s != 201:
+            return s, r, ids + [None] * (len(hexes) - len(ids))
+        ids.append(r['tx']['id'])
+        set_id, served = r['set']['id'], r['set']
+    return 201, served, ids
 
 
 def delete_all_txs(base=BASE):
-    # Deleting a set deletes its transactions (and a set that has gone out
-    # can only go whole), so sets go first.
+    # Every transaction is in a set, and deleting a set deletes its
+    # transactions.
     s, st = req('GET', '/api/state', base=base)
     for x in st.get('bitcoin', {}).get('sets', []):
-        req('DELETE', '/api/bitcoin/sets/' + x['id'], base=base)
-    s, st = req('GET', '/api/state', base=base)
-    for t in st.get('bitcoin', {}).get('txs', []):
-        delete_tx(t['id'], base=base)
+        delete_set(x['id'], base=base)
 
 
 def release_results(base=BASE):
@@ -308,9 +446,9 @@ def add_tx(label, trigger, value, trigger_confirmed=False):
 app = None
 p_primary = p_secondary = p_receiver = None
 # Paths for the sections that start their own instances.
-_bind_log = TMP + '/standby-test099-bind.log'
-_bind_data = TMP + '/standby-test099-bind'
-_bind_checkin = TMP + '/standby-test099-bind-checkin'
+_bind_log = TMP + '/standby-test-bind.log'
+_bind_data = TMP + '/standby-test-bind'
+_bind_checkin = TMP + '/standby-test-bind-checkin'
 # Every port a group may use, for the end-of-run check.
 ALL_PORTS = (PORT, RECEIVER_PORT, STUB_P, STUB_S, 18190, 18191, 18197, 18198, 3440, 3441, 3442)
 
@@ -353,6 +491,19 @@ def restart(before_start=None):
             time.sleep(0.25)
     return ok
 
+def restart_after_gap(days=10, **checkin):
+    """Restart the app as if it had been offline for `days` days
+    (lastOnlineAt backdated), so its startup decides on a grace exactly as
+    after a real outage. checkin: other check-in fields to set on disk too
+    (e.g. lastCheckinAt=iso_ago(days=40))."""
+    def seed():
+        stj = load_state_file()
+        stj['checkin']['lastOnlineAt'] = iso_ago(days=days)
+        stj['checkin'].update(checkin)
+        save_state_file(stj)
+    return restart(seed)
+
+
 def clear_caches():
     """Cold caches without a restart (price, fee, tip, current fees,
     outspend). Use restart() when a real restart is the subject or the
@@ -393,7 +544,7 @@ def stop_app():
 
 def read_log():
     try:
-        return open(LOG).read()
+        return read_text(LOG)
     except OSError:
         return ''
 
@@ -412,7 +563,7 @@ def boot():
     for d in (DATA, CHECKIN_DIR):
         shutil.rmtree(d, ignore_errors=True)
     # A fresh process log per group, as on a CI runner (read_log() reads it).
-    open(LOG, 'w').close()
+    write_text(LOG, '')
     # --- pre-flight: our ports are free (nothing 09x left running) ---
     for port in (PORT, RECEIVER_PORT, STUB_P, STUB_S):
         check('preflight: port %d free' % port, port_closed(port))

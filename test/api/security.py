@@ -66,14 +66,14 @@ def run():
 
     def _bind_log_text():
         try:
-            return open(_bind_log).read()
+            return read_text(_bind_log)
         except OSError:
             return ''
 
     def _fresh_bind_log():
         # start() appends to the log; truncate so each instance is
         # judged on its own lines.
-        open(_bind_log, 'wb').close()
+        write_text(_bind_log, b'', mode='wb')
 
     def _bind_instance(extra, drop=()):
         shutil.rmtree(_bind_data, ignore_errors=True)
@@ -285,9 +285,9 @@ def run():
     _atok = r.get('token') if isinstance(r, dict) else None
     check('40b app-pw: setting one answers a token', s == 200 and r.get('required') is True and isinstance(_atok, str), (s, r))
     _lf = os.path.join(_bind_data, 'login.json')
-    _ldoc = json.load(open(_lf)) if os.path.exists(_lf) else {}
+    _ldoc = read_json(_lf) if os.path.exists(_lf) else {}
     check('40b app-pw: login.json holds a scrypt hash, not the password',
-          _ldoc.get('format') == 'standby-login' and _ldoc.get('kdf', {}).get('name') == 'scrypt' and _apw not in open(_lf).read(), _ldoc)
+          _ldoc.get('format') == 'standby-login' and _ldoc.get('kdf', {}).get('name') == 'scrypt' and _apw not in read_text(_lf), _ldoc)
     if os.name != 'nt':
         check('40b app-pw: login.json is 0600', _mode(_lf) == 0o600, oct(_mode(_lf)))
     s, r = req('GET', '/api/auth/status', base=_ab)
@@ -359,7 +359,7 @@ def run():
     check('40b remove: the right one removes it', s == 200 and r.get('required') is False and not os.path.exists(_lf), (s, r))
     stop(_auth_app)
     # A damaged login.json stops the start (never silently login-off).
-    open(_lf, 'w').write('{damaged')
+    write_text(_lf, '{damaged')
     _cp = subprocess.run(['node', 'server.js'], env=dict(os.environ, **_e), cwd=APP, capture_output=True, text=True, timeout=20)
     check('40b damaged: an unreadable login.json exits 1 and names the fix',
           _cp.returncode == 1 and 'login.json' in _cp.stderr and 'Delete it' in _cp.stderr, (_cp.returncode, _cp.stderr[-300:]))
@@ -386,12 +386,12 @@ def run():
         'a missing hash': {k: v for k, v in _good.items() if k != 'hash'},
     }
     for _what, _doc in _bad_docs.items():
-        json.dump(_doc, open(_lf, 'w'))
+        write_json(_lf, _doc)
         _cp = subprocess.run(['node', 'server.js'], env=dict(os.environ, **_e), cwd=APP, capture_output=True, text=True, timeout=20)
         check('40b damaged: %s stops the start with the fix' % _what,
               _cp.returncode == 1 and 'not a usable Standby login file' in _cp.stderr and 'Delete it' in _cp.stderr,
               (_cp.returncode, _cp.stderr[-300:]))
-    json.dump(_good, open(_lf, 'w'))
+    write_json(_lf, _good)
     _auth_app = start(['node', 'server.js'], env=_e, cwd=APP, log=_bind_log)
     check('40b damaged: a well-formed file (made outside the app) is accepted', wait_up(_ab))
     s, r = req('POST', '/api/login', {'password': _apw}, base=_ab)
@@ -530,9 +530,9 @@ def run():
     stop(_auth_app)
     # An install from before setup existed loads as set up.
     _sf = os.path.join(_bind_data, 'state.json')
-    _st = json.load(open(_sf))
+    _st = read_json(_sf)
     _st.pop('setup', None)
-    json.dump(_st, open(_sf, 'w'))
+    write_json(_sf, _st)
     _auth_app = start(['node', 'server.js'], env=_e, cwd=APP, log=_bind_log)
     check('40b setup: instance comes up on an older state', wait_up(_ab))
     s, r = req('GET', '/api/state', base=_ab)
@@ -540,9 +540,9 @@ def run():
     stop(_auth_app)
     # A data directory that cannot be created: the app refuses to
     # start (exit 1) and names the problem and the fix.
-    _blocker = TMP + '/standby-test099-bind-blocker'
+    _blocker = TMP + '/standby-test-bind-blocker'
     shutil.rmtree(_blocker, ignore_errors=True)
-    open(_blocker, 'w').close()
+    write_text(_blocker, '')
     _e = dict(os.environ, **APP_ENV)
     _e.update({'PORT': '3440', 'DATA_DIR': _blocker + '/data', 'CHECKIN_DIR': _bind_checkin,
                'STANDBY_DEPLOYMENT': 'docker'})
@@ -582,7 +582,7 @@ def run():
         check('41 backup: no signed hex appears in the encrypted file',
               _hex0 and _hex0 not in json.dumps(enc), '')
     # The standalone tool decrypts it to the same backup.
-    _encf = TMP + '/standby-test099-backup.encrypted.json'
+    _encf = TMP + '/standby-test-backup.encrypted.json'
     with open(_encf, 'w') as f:
         json.dump(enc, f)
     _tool = os.path.join(APP, '..', 'tools', 'decrypt-backup.js')

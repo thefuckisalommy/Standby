@@ -3,6 +3,19 @@ from api.common import *  # noqa: F401,F403 (the suite's helpers and constants)
 from api.common import _bind_checkin, _bind_data, _bind_log  # noqa: F401
 
 
+def two_disarmed_utxo(sec, labels, first_vout, value, confirmed):
+    """Two UTXO rules, on FINNEY:<first_vout> and FINNEY:1, added and then
+    disarmed (disarmed transactions are still evaluated): what sections 25,
+    26 and 37 measure the node requests of. Returns their ids."""
+    ids = []
+    for label, vout, val, conf in ((labels[0], first_vout, value, confirmed), (labels[1], 1, value + 1, False)):
+        s, r = add_tx(label, {'type': 'utxo', 'params': {'outpoint': FINNEY + ':%d' % vout, 'confirmations': 1}}, val, conf)
+        ids.append(r['tx']['id'] if s == 201 else None)
+    ok = all(ids) and all(put_set(set_of(i), {'enabled': False})[0] == 200 for i in ids)
+    check('%s: both UTXO txs add and disarm' % sec, ok, ids)
+    return ids
+
+
 def run():
     # --- 10. node capability test (OK / CAUTION / FAIL) ---
     # Both stubs answer everything: OK.
@@ -324,8 +337,7 @@ def run():
         _, rp = req('GET', '/__test__/tip-count', base=STUB_BASE_P)
         _, rs = req('GET', '/__test__/tip-count', base=STUB_BASE_S)
         return rp.get('count', -1), rs.get('count', -1)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('23 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     s, r = req('POST', '/__test__/tip', {'height': STUB_TIP}, base=STUB_BASE_P)
     s, r = req('POST', '/__test__/tip', {'height': STUB_TIP}, base=STUB_BASE_S)
     s, r = req('POST', '/__test__/tip-fail', {'fail': False}, base=STUB_BASE_P)
@@ -344,7 +356,7 @@ def run():
     s, r = add_tx('Dis Price', {'type': 'price', 'params': {'op': '>=', 'value': 150000}}, 111302)
     check('23 disarmed: watching price tx adds', s == 201, (s, r))
     dis23 = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(dis23, {'enabled': False})
+    s, r = put_set(set_of(dis23), {'enabled': False})
     check('23 disarmed: the price tx disarms', s == 200, (s, r))
     stj = load_state_file()
     by_id = {t.get('id'): t for t in stj.get('bitcoin', {}).get('txs', [])}
@@ -428,7 +440,7 @@ def run():
     check('23 cache: second watching blockheight tx adds', s == 201, (s, r))
     tip2 = r['tx']['id'] if s == 201 else None
     for tid in (tip1, tip2):
-        s, r = put_tx(tid, {'enabled': False})
+        s, r = put_set(set_of(tid), {'enabled': False})
     check('23 cache: both tip txs disarm (disarmed staged txs are still evaluated)', s == 200, (s, r))
     s, r = req('PUT', '/api/settings', {'secondaryApiUrl': 'http://127.0.0.1:9'})
     check('23 cache: secondary pointed at a closed port (busts the tip cache)', s == 200, (s, r))
@@ -486,7 +498,8 @@ def run():
                                             'broadcastVia': 'slipstream', 'trigger': {'type': 'manual', 'params': {}}})
     mara23 = (r.get('tx') or {}).get('id')
     check('23 mara: a Slipstream transaction adds', s == 201 and bool(mara23), (s, r))
-    s, r = broadcast_tx(mara23)
+    s, r = broadcast_set(set_of(mara23))
+    r = result_for(r, mara23)
     check('23 mara: Broadcast submits it to Slipstream', s == 200 and state_tx(mara23).get('release', {}).get('status') == 'submitted-slipstream', (s, r))
     s, r = req('POST', '/api/broadcast/test', {})
     one = next((x for x in r.get('results', []) if x.get('id') == mara23), {})
@@ -516,18 +529,9 @@ def run():
         _, rp = req('GET', '/__test__/tip-count', base=STUB_BASE_P)
         _, rs = req('GET', '/__test__/tip-count', base=STUB_BASE_S)
         return rp.get('count', -1), rs.get('count', -1)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('25 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     # (a) Two rules, one outpoint: one batch request, primary only.
-    s, r = add_tx('UTXO 25a', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}}, 111500)
-    check('25 dedup: first same-outpoint tx adds', s == 201, (s, r))
-    utxo_a1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx('UTXO 25b', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}}, 111501)
-    check('25 dedup: second same-outpoint tx adds', s == 201, (s, r))
-    utxo_a2 = r['tx']['id'] if s == 201 else None
-    for tid in (utxo_a1, utxo_a2):
-        s, r = put_tx(tid, {'enabled': False})
-    check('25 dedup: both txs disarm (disarmed staged txs are still evaluated)', s == 200, (s, r))
+    utxo_a1, utxo_a2 = two_disarmed_utxo('25 dedup', ('UTXO 25a', 'UTXO 25b'), 1, 111500, False)
     p0, s0, bp0, bs0 = outspend_counts()
     check('25 dedup: app restarted (cold caches, startup tick is the measured evaluation)', restart())
     p1, s1, bp1, bs1 = outspend_counts()
@@ -547,15 +551,7 @@ def run():
     delete_all_txs()
     # (b) Two outputs, one funding tx: the startup tick costs
     # ONE batch request, primary only — and zero singular ones.
-    s, r = add_tx('UTXO 25c', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 1}}, 111502, True)
-    check('25 batch: first same-funding-tx tx adds (trigger confirmed)', s == 201, (s, r))
-    utxo_b1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx('UTXO 25d', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}}, 111503)
-    check('25 batch: second same-funding-tx tx adds', s == 201, (s, r))
-    utxo_b2 = r['tx']['id'] if s == 201 else None
-    for tid in (utxo_b1, utxo_b2):
-        s, r = put_tx(tid, {'enabled': False})
-    check('25 batch: both txs disarm', s == 200, (s, r))
+    utxo_b1, utxo_b2 = two_disarmed_utxo('25 batch', ('UTXO 25c', 'UTXO 25d'), 0, 111502, True)
     p0, s0, bp0, bs0 = outspend_counts()
     check('25 batch: app restarted', restart())
     p1, s1, bp1, bs1 = outspend_counts()
@@ -581,7 +577,7 @@ def run():
     s, r = add_tx('UTXO 25e', {'type': 'utxo', 'params': {'outpoint': SECOND + ':0', 'confirmations': 1}}, 111504)
     check('25 single: lone-output tx adds', s == 201, (s, r))
     utxo_e = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(utxo_e, {'enabled': False})
+    s, r = put_set(set_of(utxo_e), {'enabled': False})
     check('25 single: the tx disarms', s == 200, (s, r))
     p0, s0, bp0, bs0 = outspend_counts()
     check('25 single: app restarted', restart())
@@ -598,7 +594,7 @@ def run():
     s, r = add_tx('UTXO 25f', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}}, 111505)
     check('25 unknown: watching tx adds', s == 201, (s, r))
     utxo_f = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(utxo_f, {'enabled': False})
+    s, r = put_set(set_of(utxo_f), {'enabled': False})
     check('25 unknown: the tx disarms', s == 200, (s, r))
     s, r = req('POST', '/__test__/unknown-parent', {'txid': FINNEY}, base=STUB_BASE_P)
     check('25 unknown: primary stub marks FINNEY unknown', s == 200 and FINNEY in r.get('unknownParents', []), r)
@@ -648,7 +644,7 @@ def run():
     s, r = add_tx('UTXO 25g', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 1}}, 111506, True)
     check('25 tip: confirmed-spend tx adds (trigger confirmed)', s == 201, (s, r))
     utxo_g = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(utxo_g, {'enabled': False})
+    s, r = put_set(set_of(utxo_g), {'enabled': False})
     check('25 tip: the tx disarms', s == 200, (s, r))
     check('25 tip: app restarted (startup tick warms the tip cache)', restart())
     t0, s0 = tip_counts_25()
@@ -661,8 +657,7 @@ def run():
     check('25 tip: the rule still reads due (11 confirmations, from the cached tip)',
           rule_slice(t).get('status') == 'due', rule_slice(t))
     # Cleanup: cadence back to 60.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('25 cleanup: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
     # --- 26. batch cache consult + in-flight dedup ---
     # (a) A batch whose outputs are all cached costs nothing. (b) Two
@@ -671,18 +666,9 @@ def run():
     # lib/bitcoin/: the API never overlaps them). (d) A failed
     # request does not poison the in-flight map. Tick parked; stub
     # hooks cleared at the end.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('26 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     # (a) Re-evaluating within the cache window costs nothing.
-    s, r = add_tx('UTXO 26a', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 1}}, 111600, True)
-    check('26 batch-cache: first same-funding-tx tx adds (trigger confirmed)', s == 201, (s, r))
-    utxo_a1 = r['tx']['id'] if s == 201 else None
-    s, r = add_tx('UTXO 26b', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}}, 111601)
-    check('26 batch-cache: second same-funding-tx tx adds', s == 201, (s, r))
-    utxo_a2 = r['tx']['id'] if s == 201 else None
-    for tid in (utxo_a1, utxo_a2):
-        s, r = put_tx(tid, {'enabled': False})
-    check('26 batch-cache: both txs disarm', s == 200, (s, r))
+    utxo_a1, utxo_a2 = two_disarmed_utxo('26 batch-cache', ('UTXO 26a', 'UTXO 26b'), 0, 111600, True)
     p0, s0, bp0, bs0 = outspend_counts()
     check('26 batch-cache: app restarted (startup tick is the measured batch fetch)', restart())
     p1, s1, bp1, bs1 = outspend_counts()
@@ -732,7 +718,7 @@ def run():
     th = threading.Thread(target=lambda: race_dry.append(req('POST', '/api/broadcast/test', {'id': race_id})))
     th.start()
     time.sleep(0.5)
-    s, r = delete_tx(race_id)
+    s, r = delete_set(set_of(race_id))
     check('26 race: tx deleted mid-check (200)', s == 200, (s, r))
     th.join()
     one = ((race_dry[0][1] if race_dry else {}).get('results') or [{}])[0]
@@ -743,7 +729,7 @@ def run():
     delete_all_txs()
     # (c) Two concurrent checkOutspends calls against the primary must
     # move the counter by exactly one.
-    node_probe_26 = TMP + '/standby-test099-batch-inflight.js'
+    node_probe_26 = TMP + '/standby-test-batch-inflight.js'
     with open(node_probe_26, 'w') as f:
         f.write("const bitcoin = require(" + json.dumps(APP + '/lib/bitcoin') + ");\n"
                 "(async () => {\n"
@@ -794,8 +780,7 @@ def run():
     check('26 fail: the retry issues a FRESH request (the failure did not poison the map)',
           (p1, s1, bp1, bs1) == (p0, s0, bp0 + 1, bs0), ((p0, s0, bp0, bs0), (p1, s1, bp1, bs1)))
     # Cleanup: cadence back to 60.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('26 cleanup: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
     # --- 37. generic outspend negotiation ---
     # Nodes differ in which outspend routes they serve. The client
@@ -807,8 +792,7 @@ def run():
         return s == 200 and r.get('mode') == mode
     def trig_utxo(outpoint, confs=1):
         return req('POST', '/api/triggers/check', {'trigger': {'type': 'utxo', 'params': {'outpoint': outpoint, 'confirmations': confs}}})
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('37 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     check('37 setup: caches cleared for a cold outpoint cache', clear_caches())
     # (a) Batch-only node (the self-hosted v3 shape): a lone
     # watched output is answered by the batch, zero singular.
@@ -863,15 +847,7 @@ def run():
     # watching.
     check('37 fallthrough: primary stub serves singular only', set_outspend_mode('singular', STUB_BASE_P))
     check('37 fallthrough: secondary stub serves singular only', set_outspend_mode('singular', STUB_BASE_S))
-    s, r = add_tx('UTXO 37a', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':0', 'confirmations': 1}}, 111700, True)
-    check('37 fallthrough: first same-funding-tx tx adds (trigger confirmed)', s == 201, (s, r))
-    utxo_37a = r['tx']['id'] if s == 201 else None
-    s, r = add_tx('UTXO 37b', {'type': 'utxo', 'params': {'outpoint': FINNEY + ':1', 'confirmations': 1}}, 111701)
-    check('37 fallthrough: second same-funding-tx tx adds', s == 201, (s, r))
-    utxo_37b = r['tx']['id'] if s == 201 else None
-    for tid in (utxo_37a, utxo_37b):
-        s, r = put_tx(tid, {'enabled': False})
-    check('37 fallthrough: both txs disarm', s == 200, (s, r))
+    utxo_37a, utxo_37b = two_disarmed_utxo('37 fallthrough', ('UTXO 37a', 'UTXO 37b'), 0, 111700, True)
     p0, s0, bp0, bs0 = outspend_counts()
     check('37 fallthrough: app restarted (cold shape record, startup tick is the measured evaluation)', restart())
     p1, s1, bp1, bs1 = outspend_counts()
@@ -906,15 +882,13 @@ def run():
     # to 60.
     check('37 cleanup: primary stub serves both shapes again', set_outspend_mode('both', STUB_BASE_P))
     check('37 cleanup: secondary stub serves both shapes again', set_outspend_mode('both', STUB_BASE_S))
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('37 cleanup: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     delete_all_txs()
     # --- 38. Output lookup node check ---
     # The probe asks about an output of Hal Finney's first transaction
     # (long spent) and reports the answer type. Tick parked; caches
     # cleared before each shape flip.
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('38 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     check('38 setup: caches cleared for a cold outpoint cache', clear_caches())
     # Baseline: the probe answers via the batch on both nodes; both
     # OK.
@@ -996,8 +970,7 @@ def run():
     # Cleanup: both shapes again, cadence 60, restart (clears the
     # learned shape).
     check('38 cleanup: primary stub serves both shapes again', set_outspend_mode('both', STUB_BASE_P))
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 60})
-    check('38 cleanup: cadence restored to 60 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 60})
     check('38 cleanup: app restarted (cold shape record)', restart())
 
     # --- 42. node test vs Test connection race ---
@@ -1038,7 +1011,7 @@ def run():
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(0, 115500), 'label': 'Offline 46', 'trigger': {'type': 'manual', 'params': {}}})
     check('46 offline: tx spending a spent input added (201)', s == 201, (s, r))
     t46 = r['tx']['id'] if s == 201 else None
-    s, r = put_tx(t46, {'enabled': False})
+    s, r = put_set(set_of(t46), {'enabled': False})
     check('46 offline: disarmed (200)', s == 200, (s, r))
     check('46 offline: not stale yet', ((state_tx(t46) or {}).get('release') or {}).get('status') != 'stale')
 
@@ -1056,7 +1029,7 @@ def run():
     # new disarmed stale-input tx alone.
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(0, 115501), 'label': 'Online 46', 'trigger': {'type': 'manual', 'params': {}}})
     t46b = r['tx']['id'] if s == 201 else None
-    put_tx(t46b, {'enabled': False})
+    put_set(set_of(t46b), {'enabled': False})
     check('46 online: app restarted after a short gap', restart())
     time.sleep(3)
     check('46 online: no re-check after a short gap (still not stale)',

@@ -525,6 +525,9 @@ async function refreshMaraWaiting(state) {
 // is anchored on the submission, so the tx goes public even if nobody is
 // watching. Visibility is checked first. Runs after refreshMaraWaiting on
 // the hourly tick and the manual check; never from Broadcast Armed.
+// By design there is no grace, check-in or device-clock gate here either:
+// the release was decided when the set fired, and the fallback only
+// changes the route (see fallbackDeadline).
 async function refreshPublicFallbacks(state) {
   const out = [];
   const endpoints = bitcoin.endpointsFor(state.settings);

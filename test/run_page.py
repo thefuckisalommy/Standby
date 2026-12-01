@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Launch Standby and the stub nodes with seeded trigger data, run
-dom_check099.js against it, then stop everything.
+the page checks (test/page/) against it in Chromium, then stop everything.
 
 Ports: app 3478, receiver 3479, stubs 18275 (primary) and 18276 (secondary).
 Stub price $98,200, tip 900,000, economy fee 1 sat/vB, so the seeded price
@@ -12,7 +12,6 @@ own value, then runs a connection test, a check-in and a release check so
 the subcards show live statuses.
 """
 import importlib.util
-import json
 import os
 import shutil
 import subprocess
@@ -31,11 +30,16 @@ GOAL = os.path.dirname(_TESTDIR)
 TMP = v.TMP
 BRANCH = v.app_dir(GOAL)
 TESTDIR = _TESTDIR
-DATA = TMP + '/standby-test099-dom'
-CHECKIN_DIR = TMP + '/standby-test099-dom-checkin'
+DATA = TMP + '/standby-test-dom'
+CHECKIN_DIR = TMP + '/standby-test-dom-checkin'
 BASE = 'http://127.0.0.1:3478'
 RBASE = 'http://127.0.0.1:3479'
-LOG = TMP + '/standby-test099-dom-proc.log'
+LOG = TMP + '/standby-test-dom-proc.log'
+# The page check files, run in this order on the one seeded app (each
+# feature builds on the state the ones before it leave).
+PAGE_CHECKS = [os.path.join(TESTDIR, 'page', f + '.js') for f in (
+    'lib', 'dashboard', 'add_form', 'checkin_freeze', 'edit_form', 'nodes_prices', 'layout', 'status',
+    'grace', 'settings', 'history_rules', 'live_view', 'trigger_sets', 'save_order')]
 FINNEY_OUTPOINT = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16:1'
 
 # STANDBY_TEST_PROFILE=umbrel runs the app and receiver with
@@ -78,7 +82,7 @@ _now = datetime.now(timezone.utc)
 _seed_history = [{'t': (_now - timedelta(hours=24 - i)).isoformat().replace('+00:00', 'Z'), 'fee': 2.0} for i in range(25)]
 # The seed must be a plausible state document (version + bitcoin.txs)
 # or loadState rejects it as corrupt; mergeDefaults fills the rest.
-json.dump({'version': 7, 'bitcoin': {'txs': []}, 'feeHistory': _seed_history}, open(os.path.join(DATA, 'state.json'), 'w'), indent=2)
+v.write_json(os.path.join(DATA, 'state.json'), {'version': 7, 'bitcoin': {'txs': []}, 'feeHistory': _seed_history}, indent=2)
 # The primary stub also answers Slipstream and the price feeds, so the app
 # never touches a real service.
 p1 = v.start(['node', v.STUB, '18275'], log=LOG)
@@ -118,8 +122,7 @@ try:
             body['trigger'] = trig
         s, r = v.req('POST', '/api/bitcoin/txs', body, base=BASE)
         assert s == 201, r
-        tid = r['tx']['id']
-        s, r = v.put_tx(BASE, tid, {'enabled': True})
+        s, r = v.req('PUT', '/api/bitcoin/sets/' + r['set']['id'], {'enabled': True}, base=BASE)
         assert s == 200, r
     s, r = v.req('POST', '/api/bitcoin/connection/test', {}, base=BASE)
     assert r.get('ok') is True, r
@@ -133,7 +136,6 @@ try:
     for t in st.get('bitcoin', {}).get('txs', []):
         print('seed triggerStatus: %-14s %s' % (t.get('label'), (t.get('triggerStatus') or {}).get('reason')))
     print('seeded: 7 armed txs (checkin/price/utxo/manual/blockheight/setdate/feemarket), nodes tested OK, 1 check-in, 1 release check (no broadcasts)')
-    rc = subprocess.run(['node', TESTDIR + '/dom_check099.js']).returncode
     # Width check at 390px against the same instance.
     # PLAYWRIGHT_BROWSERS_PATH is used when set; otherwise Playwright's
     # default cache.
@@ -142,14 +144,15 @@ try:
         _local_browsers = os.path.join(GOAL, 'screenshots', 'browsers')
         if os.path.isdir(_local_browsers):
             _pw_env['PLAYWRIGHT_BROWSERS_PATH'] = _local_browsers
-    wrc = subprocess.run(['node', TESTDIR + '/width_check099.js'],
+    rc = subprocess.run(['node', TESTDIR + '/browser/checks.js', BASE, DATA] + PAGE_CHECKS, env=_pw_env).returncode
+    wrc = subprocess.run(['node', TESTDIR + '/browser/width.js'],
                          env=_pw_env).returncode
     rc = rc or wrc
     # Error-screen phase: its own instance on ports 3468/3469 (stubs
     # 18265/18266). The script respawns the app itself by PID; the
     # launcher stops the receiver and stubs here.
-    err_data = TMP + '/standby-test099-dom-err'
-    err_checkin = TMP + '/standby-test099-dom-err-checkin'
+    err_data = TMP + '/standby-test-dom-err'
+    err_checkin = TMP + '/standby-test-dom-err-checkin'
     shutil.rmtree(err_data, ignore_errors=True)
     shutil.rmtree(err_checkin, ignore_errors=True)
     e1 = v.start(['node', v.STUB, '18265'], log=LOG)
@@ -173,7 +176,7 @@ try:
                       'trigger': {'type': 'price', 'params': {'op': '>=', 'value': 150000}}},
                      base='http://127.0.0.1:3468')
         assert s == 201, r
-        err_env = dict(os.environ)
+        err_env = dict(_pw_env)
         err_env.update({
             'ERR_BASE': 'http://127.0.0.1:3468',
             'ERR_PORT': '3468',
@@ -184,7 +187,8 @@ try:
             'ERR_STUB_P': '18265',
             'ERR_STUB_S': '18266',
         })
-        erc = subprocess.run(['node', TESTDIR + '/dom_check099_error.js'], env=err_env).returncode
+        erc = subprocess.run(['node', TESTDIR + '/browser/checks.js', 'http://127.0.0.1:3468', err_data,
+                              os.path.join(TESTDIR, 'page', 'error_screen.js')], env=err_env).returncode
         rc = rc or erc
     finally:
         # Stop whatever is left (receiver, stubs, and the app if the
@@ -196,13 +200,13 @@ try:
             print('ERROR PHASE STILL LISTENING:', err_open)
             rc = 1
         else:
-            print('all 099 error-phase ports closed (3468, 3469, 18265, 18266)')
+            print('all error-phase ports closed (3468, 3469, 18265, 18266)')
     # Setup phase: a fresh install (first-open setup, App login, Start
     # fresh) on its own instance, port 3458 with a stub on 18255. The
     # nodes are pointed at the stub first, so setup opens on "Choose own
     # nodes" and nothing reaches a real service.
-    setup_data = TMP + '/standby-test099-dom-setup'
-    setup_checkin = TMP + '/standby-test099-dom-setup-checkin'
+    setup_data = TMP + '/standby-test-dom-setup'
+    setup_checkin = TMP + '/standby-test-dom-setup-checkin'
     shutil.rmtree(setup_data, ignore_errors=True)
     shutil.rmtree(setup_checkin, ignore_errors=True)
     os.makedirs(setup_checkin, exist_ok=True)
@@ -218,7 +222,7 @@ try:
         s, r = v.req('PUT', '/api/settings', {'primaryApiUrl': 'http://127.0.0.1:18255', 'secondaryEnabled': False},
                      base='http://127.0.0.1:3458')
         assert s == 200, r
-        src = subprocess.run(['node', TESTDIR + '/setup_check099.js'], env=_pw_env).returncode
+        src = subprocess.run(['node', TESTDIR + '/browser/setup.js'], env=_pw_env).returncode
         rc = rc or src
     finally:
         for p in (sapp, s1):
@@ -228,7 +232,7 @@ try:
             print('SETUP PHASE STILL LISTENING:', setup_open)
             rc = 1
         else:
-            print('all 099 setup-phase ports closed (3458, 18255)')
+            print('all setup-phase ports closed (3458, 18255)')
 finally:
     for p in (app, recv, p1, p2):
         v.stop(p)
@@ -238,5 +242,5 @@ finally:
         print('STILL LISTENING after stop:', open_ports)
         rc = 1
     else:
-        print('all 099 ports closed (3478, 3479, 18275, 18276)')
+        print('all page-suite ports closed (3478, 3479, 18275, 18276)')
 sys.exit(rc)

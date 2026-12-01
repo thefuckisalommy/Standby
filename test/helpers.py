@@ -23,7 +23,35 @@ TMP = tempfile.gettempdir()
 GOAL = os.path.dirname(_TESTDIR)
 STUB = os.path.join(_TESTDIR, 'stubs.js')
 # The app version, from the one place it is defined.
-VERSION = json.load(open(os.path.join(GOAL, 'standby', 'package.json')))['version']
+with open(os.path.join(GOAL, 'standby', 'package.json')) as _f:
+    VERSION = json.load(_f)['version']
+
+
+# Files read and written whole, each closed at once (a test keeps no file
+# handle open).
+def read_text(path, **kw):
+    with open(path, **kw) as f:
+        return f.read()
+
+
+def read_bytes(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def read_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def write_text(path, text, mode='w'):
+    with open(path, mode) as f:
+        f.write(text)
+
+
+def write_json(path, obj, **kw):
+    with open(path, 'w') as f:
+        json.dump(obj, f, **kw)
 
 
 def app_dir(root):
@@ -64,57 +92,11 @@ def req(method, path, body=None, base=None, timeout=20, headers=None):
             return e.code, {}
 
 
-def set_of_tx(base, tx_id):
-    """The served set a transaction is in, or None."""
+def set_of(base, tx_id):
+    """The id of the set a transaction is in, as served, or None."""
     s, st = req('GET', '/api/state', base=base)
-    for x in (st.get('bitcoin', {}) or {}).get('sets', []) or []:
-        if tx_id in (x.get('txIds') or []):
-            return x
-    return None
-
-
-def put_tx(base, tx_id, body):
-    """Change a transaction as the page does: its notes on the transaction,
-    everything else (arm, trigger, label, route) on its set."""
-    rest = {k: val for k, val in body.items() if k != 'notes'}
-    if 'notes' in body:
-        s, r = req('PUT', '/api/bitcoin/txs/' + tx_id, {'notes': body['notes']}, base=base)
-        if s != 200 or not rest:
-            return s, r
-    x = set_of_tx(base, tx_id)
-    if not x:
-        return 404, {'error': 'no such transaction'}
-    s, r = req('PUT', '/api/bitcoin/sets/' + x['id'], rest, base=base)
-    if s == 200:
-        # The transaction as served after the change, like the old
-        # transaction route answered.
-        _, st = req('GET', '/api/state', base=base)
-        r['tx'] = next((t for t in st.get('bitcoin', {}).get('txs', []) if t.get('id') == tx_id), None)
-    return s, r
-
-
-def delete_tx(base, tx_id):
-    """Delete a transaction as the page does: through its set (a set of
-    one goes with it)."""
-    x = set_of_tx(base, tx_id)
-    if not x:
-        return 404, {'error': 'no such transaction'}
-    if len(x['txIds']) == 1:
-        return req('DELETE', '/api/bitcoin/sets/' + x['id'], base=base)
-    return req('PUT', '/api/bitcoin/sets/' + x['id'], {'txIds': [i for i in x['txIds'] if i != tx_id]}, base=base)
-
-
-def broadcast_tx(base, tx_id):
-    """Broadcast a transaction now as the page does (its set's Broadcast);
-    returns its own result with the served transaction as 'tx'."""
-    x = set_of_tx(base, tx_id)
-    if not x:
-        return 404, {'error': 'no such transaction'}
-    s, r = req('POST', '/api/bitcoin/sets/' + x['id'] + '/broadcast', {}, base=base)
-    one = next((y for y in r.get('results', []) if y.get('id') == tx_id), {}) if s == 200 else r
-    _, st = req('GET', '/api/state', base=base)
-    one = dict(one, tx=next((t for t in st.get('bitcoin', {}).get('txs', []) if t.get('id') == tx_id), None))
-    return s, one
+    t = next((x for x in (st.get('bitcoin', {}) or {}).get('txs', []) if x.get('id') == tx_id), None)
+    return (t or {}).get('setId')
 
 
 def craft_prev(prev_txid, vout, value=100000):
@@ -152,7 +134,7 @@ procs = []
 
 def start(cmd, env=None, cwd=None, log=None, signal_group=False):
     """Start a process the suite stops at the end (see procs)."""
-    log = log or os.path.join(TMP, 'standby-test-proc.log')
+    log = log or os.path.join(TMP, 'standby-test-other-proc.log')
     e = dict(os.environ)
     if env:
         e.update(env)
@@ -164,17 +146,23 @@ def start(cmd, env=None, cwd=None, log=None, signal_group=False):
     # signal_group: on Windows, its own process group, so it can be sent
     # Ctrl+Break (the Windows stand-in for SIGTERM).
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if (signal_group and os.name == 'nt') else 0
-    p = subprocess.Popen(cmd, env=e, cwd=cwd, stdout=open(log, 'ab'), stderr=subprocess.STDOUT, creationflags=flags)
+    # The child keeps its own copy of the log handle; ours closes here.
+    with open(log, 'ab') as out:
+        p = subprocess.Popen(cmd, env=e, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
     procs.append(p)
     return p
 
 
 def wait_up(base, tries=25, path='/api/health'):
+    """True once the path answers 200. A 500 is an app that started but
+    could not load its state: that is final, so it returns False at once."""
     for _ in range(tries):
         try:
             s, _ = req('GET', path, base=base, timeout=3)
             if s == 200:
                 return True
+            if s == 500:
+                return False
         except Exception:
             pass
         time.sleep(0.4)

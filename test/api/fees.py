@@ -1,6 +1,5 @@
 """API suite: Fee trigger and the accumulated fee peak (sections 24, 31)."""
 from api.common import *  # noqa: F401,F403 (the suite's helpers and constants)
-from api.common import _bind_checkin, _bind_data, _bind_log  # noqa: F401
 
 
 def run():
@@ -11,8 +10,7 @@ def run():
         _, rp = req('GET', '/__test__/fee-count', base=STUB_BASE_P)
         _, rs = req('GET', '/__test__/fee-count', base=STUB_BASE_S)
         return rp.get('count', -1), rs.get('count', -1)
-    s, r = req('PUT', '/api/settings', {'checkCadenceSeconds': 3600})
-    check('24 setup: cadence parked at 3600 s', s == 200, (s, r))
+    setting({'checkCadenceSeconds': 3600})
     s, r = req('POST', '/__test__/fees', {'economyFee': 5}, base=STUB_BASE_P)
     check('24 setup: primary stub fee set to 5', s == 200, (s, r))
     s, r = req('POST', '/__test__/fees', {'economyFee': 4.5}, base=STUB_BASE_S)
@@ -25,7 +23,7 @@ def run():
     check('24 cache: second watching fee tx adds', s == 201, (s, r))
     fee2 = r['tx']['id'] if s == 201 else None
     for tid in (fee1, fee2):
-        s, r = put_tx(tid, {'enabled': False})
+        s, r = put_set(set_of(tid), {'enabled': False})
     check('24 cache: both fee txs disarm (disarmed staged txs are still evaluated)', s == 200, (s, r))
     # Pointing the secondary at a closed port busts the cache: the
     # first evaluation fetches, the second reads it.
@@ -45,8 +43,7 @@ def run():
               and rule_slice(t).get('feeNote') == 'primary only — secondary not needed', rule_slice(t))
     # Restore: secondary back to the stub, both fees back to
     # 1, cadence back to 60.
-    s, r = req('PUT', '/api/settings', {'secondaryApiUrl': STUB_BASE_S, 'checkCadenceSeconds': 60})
-    check('24 cleanup: secondary and cadence restored', s == 200, (s, r))
+    setting({'secondaryApiUrl': STUB_BASE_S, 'checkCadenceSeconds': 60})
     s, r = req('POST', '/__test__/fees', {'economyFee': 1}, base=STUB_BASE_P)
     s, r = req('POST', '/__test__/fees', {'economyFee': 1}, base=STUB_BASE_S)
     check('24 cleanup: stubs restored to fee 1', s == 200, (s, r))
@@ -58,11 +55,11 @@ def run():
     # over a full day. Esplora is exact-target-or-nothing and floored
     # at 1 sat/vB. A second app on port 3440 gives controlled counts;
     # unit checks cover the pure helpers.
-    lp_dir = TMP + '/standby-test099-accumpeak'
+    lp_dir = TMP + '/standby-test-accumpeak'
     lp_checkin = lp_dir + '-checkin'
     lp_port = 3440
     lp_base = 'http://127.0.0.1:%d' % lp_port
-    lp_log = TMP + '/standby-test099-accumpeak-proc.log'
+    lp_log = TMP + '/standby-test-accumpeak-proc.log'
     app_lp = None
 
     def lp_state():
@@ -73,7 +70,7 @@ def run():
         return (lp_state().get('bitcoin', {}) or {})
 
     def lp_state_file():
-        return json.load(open(os.path.join(lp_dir, 'state.json')))
+        return read_json(os.path.join(lp_dir, 'state.json'))
 
     def lp_seed_state(fee_history, primary=STUB_BASE_P, secondary=STUB_BASE_S):
         # Seed the second app from the main app's state with pinned
@@ -85,7 +82,7 @@ def run():
         (st.get('settings', {}) or {})['primaryApiUrl'] = primary
         (st.get('settings', {}) or {})['secondaryApiUrl'] = secondary
         st['feeHistory'] = fee_history
-        json.dump(st, open(os.path.join(lp_dir, 'state.json'), 'w'), indent=2)
+        write_json(os.path.join(lp_dir, 'state.json'), st, indent=2)
 
     def lp_start(env_extra=None):
         env = {'PORT': str(lp_port), 'DATA_DIR': lp_dir, 'CHECKIN_DIR': lp_checkin}
@@ -303,7 +300,7 @@ def run():
         stop(app_lp)
         lp_seed_state([obs_hours_ago(24 - i, 2.0) for i in range(24)],
                       primary='http://127.0.0.1:9', secondary='http://127.0.0.1:19998')
-        open(lp_log, 'w').close()
+        write_text(lp_log, '')
         app_lp = lp_start()
         check('31 both-fail: second app (both nodes dead) up', wait_up(lp_base))
         time.sleep(4)  # past the 500 ms startup hourly tick
@@ -317,7 +314,7 @@ def run():
         fh = (lp_state_file().get('feeHistory') or [])
         check('31 both-fail: the stored history is untouched (24 entries)',
               len(fh) == 24, len(fh))
-        lp_log_text = open(lp_log, errors='ignore').read() if os.path.exists(lp_log) else ''
+        lp_log_text = read_text(lp_log, errors='ignore') if os.path.exists(lp_log) else ''
         check('31 both-fail: the skipped hour is logged',
               'fee-history observation skipped' in lp_log_text, lp_log_text[-500:])
         # (f) Esplora mode: the 144-block rate (3) is the reading;
@@ -388,9 +385,9 @@ def run():
         check('31 race: the tx is created mid-fetch (201)', s == 201, (s, r))
         race_tx_id = (r or {}).get('tx', {}).get('id')
         check('31 race: the created tx has an id', isinstance(race_tx_id, str) and bool(race_tx_id), race_tx_id)
-        s, r = put_tx(race_tx_id, {'enabled': False}, base=lp_base)
+        s, r = put_set(set_of(race_tx_id, base=lp_base), {'enabled': False}, base=lp_base)
         check('31 race: the tx disarms mid-fetch (200, enabled False)',
-              s == 200 and r.get('tx', {}).get('enabled') is False, (s, r))
+              s == 200 and r.get('set', {}).get('enabled') is False, (s, r))
         mid = lp_bitcoin()
         check('31 race: the observation has not landed yet at edit time (fetch still in flight)',
               (mid.get('feePeakObservations') or 0) < 25, mid.get('feePeakObservations'))
