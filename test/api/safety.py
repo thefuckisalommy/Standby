@@ -120,5 +120,42 @@ def run():
         check('S5 a dry run of the disarmed met %s tx answers' % name, s == 200, (s, r))
     check_no_sends('S5 nothing reached either node', sent)
     delete_all_txs()
+    # --- S6. the public fallback, by design --------------------------
+    # A set that fired and failed to reach Slipstream two days ago, with a
+    # 1-day public fallback. A check-in since then does not cancel it: the
+    # send was decided when the set fired, and the fallback only changes
+    # the route. Disarming before the deadline does stop it.
+    def slipstream_failed_two_days_ago(label, value, enabled):
+        s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(1, value), 'label': label, 'enabled': enabled,
+                                                'trigger': {'type': 'manual', 'params': {}},
+                                                'broadcastVia': 'slipstream', 'publicFallbackDays': 1})
+        tid = r['tx']['id'] if s == 201 else None
+        if tid:
+            stj = load_state_file()
+            for tx in stj['bitcoin']['txs']:
+                if tx['id'] == tid:
+                    tx['slipstreamFirstAttemptAt'] = iso_ago(days=2)
+                    tx['release'] = {'status': 'failed', 'kind': 'release', 'trigger': 'checkin', 'txid': tx['txid'],
+                                     'method': 'slipstream', 'lastAttemptAt': iso_ago(days=2), 'error': 'MARA unreachable'}
+            save_state_file(stj)
+        check('%s: a Slipstream tx that failed to submit two days ago (1-day fallback)' % label, bool(tid), (s, r))
+        return tid
+    armed6 = slipstream_failed_two_days_ago('S6 armed', 120300, True)
+    disarmed6 = slipstream_failed_two_days_ago('S6 disarmed', 120302, False)
+    s, r = req('POST', '/api/checkin', {'method': 'app'})
+    check('S6 a check-in lands after the failed attempt', s == 200 and r.get('ok') is True, (s, r))
+    sent = broadcast_counts()
+    s, r = req('POST', '/api/release/check', {})
+    fb = {x.get('id'): x for x in r.get('fallbacks') or []}
+    check('S6 the armed set falls back to a public broadcast despite the check-in',
+          fb.get(armed6, {}).get('action') == 'broadcast', r.get('fallbacks'))
+    check('S6 the disarmed set does not fall back', disarmed6 not in fb, r.get('fallbacks'))
+    now = broadcast_counts()
+    check('S6 exactly one public send reached the primary node',
+          now == (sent[0] + 1, sent[1]), 'before=%s after=%s' % (sent, now))
+    t6 = state_tx(armed6) or {}
+    check('S6 the armed tx is recorded as broadcast, its route now public',
+          bool(t6.get('broadcasted')) and t6.get('broadcastVia') == 'public', (t6.get('broadcasted'), t6.get('broadcastVia')))
+    delete_all_txs()
     s, r = set_outspend(FINNEY, 0, None)
     check('S cleanup: FINNEY:0 override cleared', s == 200, (s, r))

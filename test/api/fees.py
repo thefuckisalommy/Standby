@@ -70,7 +70,7 @@ def run():
         return (lp_state().get('bitcoin', {}) or {})
 
     def lp_state_file():
-        return json.load(open(os.path.join(lp_dir, 'state.json')))
+        return read_json(os.path.join(lp_dir, 'state.json'))
 
     def lp_seed_state(fee_history, primary=STUB_BASE_P, secondary=STUB_BASE_S):
         # Seed the second app from the main app's state with pinned
@@ -82,7 +82,7 @@ def run():
         (st.get('settings', {}) or {})['primaryApiUrl'] = primary
         (st.get('settings', {}) or {})['secondaryApiUrl'] = secondary
         st['feeHistory'] = fee_history
-        json.dump(st, open(os.path.join(lp_dir, 'state.json'), 'w'), indent=2)
+        write_json(os.path.join(lp_dir, 'state.json'), st, indent=2)
 
     def lp_start(env_extra=None):
         env = {'PORT': str(lp_port), 'DATA_DIR': lp_dir, 'CHECKIN_DIR': lp_checkin}
@@ -300,7 +300,7 @@ def run():
         stop(app_lp)
         lp_seed_state([obs_hours_ago(24 - i, 2.0) for i in range(24)],
                       primary='http://127.0.0.1:9', secondary='http://127.0.0.1:19998')
-        open(lp_log, 'w').close()
+        write_text(lp_log, '')
         app_lp = lp_start()
         check('31 both-fail: second app (both nodes dead) up', wait_up(lp_base))
         time.sleep(4)  # past the 500 ms startup hourly tick
@@ -314,7 +314,7 @@ def run():
         fh = (lp_state_file().get('feeHistory') or [])
         check('31 both-fail: the stored history is untouched (24 entries)',
               len(fh) == 24, len(fh))
-        lp_log_text = open(lp_log, errors='ignore').read() if os.path.exists(lp_log) else ''
+        lp_log_text = read_text(lp_log, errors='ignore') if os.path.exists(lp_log) else ''
         check('31 both-fail: the skipped hour is logged',
               'fee-history observation skipped' in lp_log_text, lp_log_text[-500:])
         # (f) Esplora mode: the 144-block rate (3) is the reading;

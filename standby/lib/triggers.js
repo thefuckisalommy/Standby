@@ -134,6 +134,11 @@ function setMembers(state, set) {
 // re-times from it)
 // (b) still release-due because submits keep failing: from
 // slipstreamFirstAttemptAt (no attempt yet, no deadline)
+// By design, the anchor is not cleared by a later check-in, a grace, a
+// trigger edit or a clock problem: once a set has fired and a release has
+// begun, the decision to send stands, and Slipstream is only the first
+// route tried. Disarming the set before the deadline is the way to stop a
+// fallback that was never submitted.
 function fallbackDeadline(tx) {
   if (!tx || tx.broadcastVia !== 'slipstream') return null;
   const days = validPublicFallbackDays(tx.publicFallbackDays);

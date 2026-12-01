@@ -142,8 +142,8 @@ function priceProviderBase(provider) {
 }
 
 // One provider's BTC price in USD. Throws on anything unusable (non-200,
-// bad body, non-positive, or outside $1–$100M); the caller treats that as
-// no answer.
+// bad body, not a positive number); the caller treats that as no answer.
+// There is no range check (see combinePriceReadings).
 async function fetchPriceFromProvider(provider) {
   const base = priceProviderBase(provider);
   const u = new URL(base);
@@ -190,7 +190,9 @@ async function fetchPriceReadings(source1, source2) {
 // Two readings agree when |p1 - p2| / min(p1, p2) <= agreementPct / 100.
 // The result is the primary source's price:
 // - both valid and agree: mode 'dual'
-// - one valid: mode 'single', no agreement check
+// - one valid: mode 'single', no agreement check and, by design, no
+//   range check: with the other source down, the one that answers is
+//   trusted, so an outage of one feed cannot hold a price rule back
 // - both valid but disagree: invalid, mode 'disagree'
 // - neither: invalid, mode 'none'
 // Pure, so the evaluator, the UI and the already-true check share one

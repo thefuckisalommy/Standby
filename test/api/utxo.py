@@ -211,12 +211,12 @@ def run():
     # both the tick interval and the price cache TTL follow the
     # configured cadence (re-armed on startup, settings save and
     # restore). Checked in the modules that hold them.
-    _release = open(os.path.join(APP, 'lib', 'release.js')).read()
-    _prices = open(os.path.join(APP, 'lib', 'prices.js')).read()
-    _all = open(os.path.join(APP, 'server.js')).read()
+    _release = read_text(os.path.join(APP, 'lib', 'release.js'))
+    _prices = read_text(os.path.join(APP, 'lib', 'prices.js'))
+    _all = read_text(os.path.join(APP, 'server.js'))
     for _f in sorted(os.listdir(os.path.join(APP, 'lib'))):
         if _f.endswith('.js'):
-            _all += open(os.path.join(APP, 'lib', _f)).read()
+            _all += read_text(os.path.join(APP, 'lib', _f))
     # rearmFullTick falls back to 60 s if state cannot load, instead
     # of crashing at startup.
     check('13d the full tick interval tracks the saved check cadence (rearmFullTick, not a hard-coded 60s)',

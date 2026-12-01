@@ -12,7 +12,6 @@ own value, then runs a connection test, a check-in and a release check so
 the subcards show live statuses.
 """
 import importlib.util
-import json
 import os
 import shutil
 import subprocess
@@ -83,7 +82,7 @@ _now = datetime.now(timezone.utc)
 _seed_history = [{'t': (_now - timedelta(hours=24 - i)).isoformat().replace('+00:00', 'Z'), 'fee': 2.0} for i in range(25)]
 # The seed must be a plausible state document (version + bitcoin.txs)
 # or loadState rejects it as corrupt; mergeDefaults fills the rest.
-json.dump({'version': 7, 'bitcoin': {'txs': []}, 'feeHistory': _seed_history}, open(os.path.join(DATA, 'state.json'), 'w'), indent=2)
+v.write_json(os.path.join(DATA, 'state.json'), {'version': 7, 'bitcoin': {'txs': []}, 'feeHistory': _seed_history}, indent=2)
 # The primary stub also answers Slipstream and the price feeds, so the app
 # never touches a real service.
 p1 = v.start(['node', v.STUB, '18275'], log=LOG)

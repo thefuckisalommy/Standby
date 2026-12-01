@@ -23,7 +23,35 @@ TMP = tempfile.gettempdir()
 GOAL = os.path.dirname(_TESTDIR)
 STUB = os.path.join(_TESTDIR, 'stubs.js')
 # The app version, from the one place it is defined.
-VERSION = json.load(open(os.path.join(GOAL, 'standby', 'package.json')))['version']
+with open(os.path.join(GOAL, 'standby', 'package.json')) as _f:
+    VERSION = json.load(_f)['version']
+
+
+# Files read and written whole, each closed at once (a test keeps no file
+# handle open).
+def read_text(path, **kw):
+    with open(path, **kw) as f:
+        return f.read()
+
+
+def read_bytes(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def read_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def write_text(path, text, mode='w'):
+    with open(path, mode) as f:
+        f.write(text)
+
+
+def write_json(path, obj, **kw):
+    with open(path, 'w') as f:
+        json.dump(obj, f, **kw)
 
 
 def app_dir(root):
@@ -118,7 +146,9 @@ def start(cmd, env=None, cwd=None, log=None, signal_group=False):
     # signal_group: on Windows, its own process group, so it can be sent
     # Ctrl+Break (the Windows stand-in for SIGTERM).
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if (signal_group and os.name == 'nt') else 0
-    p = subprocess.Popen(cmd, env=e, cwd=cwd, stdout=open(log, 'ab'), stderr=subprocess.STDOUT, creationflags=flags)
+    # The child keeps its own copy of the log handle; ours closes here.
+    with open(log, 'ab') as out:
+        p = subprocess.Popen(cmd, env=e, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
     procs.append(p)
     return p
 

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import helpers as v
+from helpers import read_text, read_bytes, read_json, write_text, write_json  # noqa: F401,E402 (the groups use them through the star import)
 
 check = v.check
 TMP = v.TMP
@@ -152,7 +153,7 @@ def iso_in(**kw):
 
 
 def load_state_file():
-    return json.load(open(os.path.join(DATA, 'state.json')))
+    return read_json(os.path.join(DATA, 'state.json'))
 
 
 def holder_of(stj, tx_id):
@@ -543,7 +544,7 @@ def stop_app():
 
 def read_log():
     try:
-        return open(LOG).read()
+        return read_text(LOG)
     except OSError:
         return ''
 
@@ -562,7 +563,7 @@ def boot():
     for d in (DATA, CHECKIN_DIR):
         shutil.rmtree(d, ignore_errors=True)
     # A fresh process log per group, as on a CI runner (read_log() reads it).
-    open(LOG, 'w').close()
+    write_text(LOG, '')
     # --- pre-flight: our ports are free (nothing 09x left running) ---
     for port in (PORT, RECEIVER_PORT, STUB_P, STUB_S):
         check('preflight: port %d free' % port, port_closed(port))
