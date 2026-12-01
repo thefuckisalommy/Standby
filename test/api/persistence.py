@@ -418,6 +418,22 @@ def run():
           _last.get('keyId') == key_id, _last)
     s, r = req('POST', '/checkin', {}, base=RBASE, headers={'X-Api-Key': key_plain or ''})
     check('21 auth: X-Api-Key header also works (200)', s == 200 and r.get('ok') is True, (s, r))
+    check('21 auth: last.json keeps the key\'s own entry (byKey)', key_id in (_last.get('byKey') or {}), _last)
+    # A check-in by a key the app no longer holds (revoked there, not yet
+    # at the receiver) is newer but must not hide the valid key's: the
+    # app merges the newest check-in by a key it still holds.
+    _valid_at = iso_ago(hours=1)
+    stj = load_state_file()
+    stj['checkin']['lastCheckinAt'] = iso_ago(days=3)
+    save_state_file(stj)
+    write_json(os.path.join(CHECKIN_DIR, 'last.json'), {
+        'lastCheckinAt': iso_now(), 'keyId': 'key_revoked_elsewhere', 'label': 'revoked',
+        'byKey': {key_id: {'lastCheckinAt': _valid_at, 'label': '21 auth'},
+                  'key_revoked_elsewhere': {'lastCheckinAt': iso_now(), 'label': 'revoked'}}})
+    s, st = req('GET', '/api/state')
+    check('21 auth: the valid key\'s check-in counts though a revoked key checked in after it',
+          (st.get('checkin') or {}).get('lastCheckinAt') == _valid_at, (st.get('checkin') or {}).get('lastCheckinAt'))
+    check('21 auth: app restarted (a fresh heartbeat for the later sections)', restart())
     s, r = req('POST', '/checkin', {}, base=RBASE, headers={'Authorization': 'Bearer badkey-123'})
     check('21 auth: unknown key rejected (401)', s == 401, (s, r))
     s, r = req('POST', '/checkin', {}, base=RBASE)

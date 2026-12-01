@@ -73,10 +73,24 @@ function cleanIp(ip) {
 
 function writeLastCheckin(checkinDir, keyId, label, sourceIp) {
   const now = new Date().toISOString();
-  const doc = { lastCheckinAt: now, keyId, label, receivedAt: now };
-  if (sourceIp) doc.sourceIp = sourceIp;
   fs.mkdirSync(checkinDir, { recursive: true });
   const file = path.join(checkinDir, 'last.json');
+  // Each key's latest check-in is kept (byKey), not just the last one:
+  // a key revoked in the app but not yet here must not overwrite a valid
+  // key's check-in before the app merges it. The top-level fields are the
+  // newest check-in, as before.
+  let byKey = {};
+  try {
+    const prev = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (prev && prev.byKey && typeof prev.byKey === 'object' && !Array.isArray(prev.byKey)) byKey = prev.byKey;
+    else if (prev && typeof prev.keyId === 'string' && typeof prev.lastCheckinAt === 'string') {
+      byKey[prev.keyId] = { lastCheckinAt: prev.lastCheckinAt, label: prev.label, sourceIp: prev.sourceIp };
+    }
+  } catch (e) { /* none yet, or unreadable: start over */ }
+  byKey[keyId] = { lastCheckinAt: now, label };
+  if (sourceIp) byKey[keyId].sourceIp = sourceIp;
+  const doc = { lastCheckinAt: now, keyId, label, receivedAt: now, byKey };
+  if (sourceIp) doc.sourceIp = sourceIp;
   // Durable write: a lost last.json would silently move the broadcast
   // clock forward.
   writeFileDurable(file, JSON.stringify(doc, null, 2) + '\n');
