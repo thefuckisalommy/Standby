@@ -195,5 +195,33 @@ def run():
         save_state_file(stj)
     check('S7 the app comes back with the data version restored', restart(back_to_current))
 
+    # --- S8. set edits cannot route around the lock or the clock -----
+    # (a) A set with one member already sent: a txIds list naming the
+    # other member twice is refused, and the sent member stays.
+    s, sset, (a8, b8) = add_set('S8 locked', [craft(1, 120500), craft(1, 120502)], trigger={'type': 'manual', 'params': {}})
+    check('S8 a two-transaction set adds', s == 201 and a8 and b8, sset)
+    set_tx_fate(b8, release={'status': 'broadcast', 'kind': 'release', 'trigger': 'manual', 'txid': state_tx(b8)['txid'],
+                             'method': 'primary', 'broadcastedAt': iso_now()})
+    s, r = put_set(sset['id'], {'txIds': [a8, a8]})
+    check('S8 a txIds list naming a member twice is refused (400)', s == 400 and 'more than once' in (r.get('error') or ''), (s, r))
+    members8 = next((x.get('txIds') for x in (req('GET', '/api/state')[1].get('bitcoin') or {}).get('sets', []) if x.get('id') == sset['id']), [])
+    check('S8 the sent member is still in the set', b8 in members8, members8)
+    delete_all_txs()
+    # (b) Shortening an armed check-in rule past due resets the check-in
+    # instead of firing: 20 days in, 35 days becomes 10.
+    s, r = add_tx('S8 shorten', {'type': 'checkin', 'params': {'thresholdDays': 35}}, 120504)
+    s8 = set_of(r['tx']['id']) if s == 201 else None
+    check('S8 an armed 35-day check-in set adds', bool(s8), (s, r))
+    set_clock(20)
+    sent = broadcast_counts()
+    s, r = put_set(s8, {'trigger': {'type': 'checkin', 'params': {'thresholdDays': 10}}})
+    check('S8 shortening it to 10 days (20 have passed) saves and resets the check-in',
+          s == 200 and r.get('checkinReset') is True, (s, r))
+    age = (datetime.now(timezone.utc) - datetime.fromisoformat(checkin_last().replace('Z', '+00:00'))).total_seconds()
+    check('S8 the check-in clock is now fresh', age < 300, checkin_last())
+    s, r, res = release_results()
+    check_no_sends('S8 nothing reached either node', sent)
+    delete_all_txs()
+
     s, r = set_outspend(FINNEY, 0, None)
     check('S cleanup: FINNEY:0 override cleared', s == 200, (s, r))
