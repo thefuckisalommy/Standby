@@ -88,10 +88,24 @@ async function resolveBareSpends(prevTxid, entries, apiBase) {
         if (Array.isArray(parsed) && parsed.length === chunk.length) answers = parsed;
       }
     } catch (e) { /* unverifiable — treated as unconfirmed below */ }
+    // A null also means "not in the confirmed UTXO set" for an output
+    // whose parent is itself unconfirmed: then the spend can only be in
+    // the mempool. So a null counts as a confirmed spend only once the
+    // parent is known to be confirmed (asked once per call).
+    let parentConfirmed = null; // null: not asked yet or could not say
+    if (answers !== null && answers.some((a) => a === null)) {
+      try {
+        const parent = await mempoolTxStatus(prevTxid, apiBase);
+        parentConfirmed = parent ? !!(parent.status && parent.status.confirmed === true) : null;
+      } catch (e) { parentConfirmed = null; }
+    }
     chunk.forEach(([, entry], j) => {
       entry.bare = true;
-      entry.verified = answers !== null; // false: the node could not say — read as unconfirmed, but say so
-      entry.status = { confirmed: answers !== null && answers[j] === null };
+      const confirmedSpend = answers !== null && answers[j] === null && parentConfirmed === true;
+      // verified false: the node could not say — read as unconfirmed, but
+      // say so.
+      entry.verified = answers !== null && (answers[j] !== null || parentConfirmed !== null);
+      entry.status = { confirmed: confirmedSpend };
     });
   }
 }

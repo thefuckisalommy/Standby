@@ -204,6 +204,20 @@ def run():
     req('POST', '/__test__/outspend-delay', {'ms': 0}, base=_bs_base)
     stop(_app43)
     stop(_stub43)
+    # An unconfirmed parent: a node like Core answers the confirmed-UTXO
+    # lookup with null for every output of a parent still in the mempool,
+    # so a mempool spend of it must not read as a confirmed one (a
+    # 1-confirmation rule would fire at 0 confirmations).
+    _stub43u = start(['node', STUB, str(_bs_port)], env={'SENTINEL_TXID': SENTINEL_TXID, 'STUB_UNCONFIRMED_TXID': CONFLICT}, log=_bind_log)
+    check('43 unconfirmed parent: stub comes up', wait_up(_bs_base, path='/api/blocks/tip/height'))
+    req('POST', '/__test__/outspend-style', {'style': 'bitcoind'}, base=_bs_base)
+    _app43 = start(['node', 'server.js'], env=_e43, cwd=APP, log=_bind_log)
+    check('43 unconfirmed parent: instance comes up', wait_up(_ab43))
+    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'utxo', 'params': {'outpoint': CONFLICT + ':0', 'confirmations': 1}}}, base=_ab43)
+    check('43 unconfirmed parent: a mempool spend of its output does not fire a 1-confirmation rule',
+          s == 200 and r.get('fire') is False, (s, r))
+    stop(_app43)
+    stop(_stub43u)
 
     # --- 45. Bitcoin Core RPC node ---
     # The primary node is the RPC stub (a tiny chain: FINNEY vout 0
