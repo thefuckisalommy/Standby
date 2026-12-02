@@ -598,6 +598,10 @@ function renderDashboard(status) {
     var remaining = (windowDays - daysSince) / windowDays;
     fill.style.background = frozen ? 'var(--muted)' : b.state === 'grace' ? 'var(--warn)' : remaining > 0.75 ? 'var(--ok)' : remaining > 0.25 ? 'var(--warn)' : 'var(--bad)';
     bar.appendChild(fill);
+    var tick = document.createElement('span');
+    tick.className = 'bar-tick';
+    tick.style.left = '75%';
+    bar.appendChild(tick);
     block.appendChild(bar);
     var cap = document.createElement('p');
     cap.className = 'progress-label';

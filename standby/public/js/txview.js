@@ -94,43 +94,68 @@ function txvDate(iso) {
 }
 
 // One trigger in a few words, the same in a list card and the detail:
-// { text, frac (check-in bar, or null) }.
-function txvRuleWords(rule, ts) {
+// { text, frac (0..1 progress bar, or null), cls (trigger colour class) }.
+function txvRuleWords(rule, ts, holder) {
   ts = ts || {};
   var p = rule.params || {};
   if (rule.type === 'checkin') {
     if (typeof ts.daysSince === 'number' && typeof ts.windowDays === 'number' && ts.windowDays > 0) {
-      return { text: ts.daysSince + ' of ' + ts.windowDays + ' days', frac: ts.daysSince / ts.windowDays };
+      return { text: ts.daysSince + ' of ' + ts.windowDays + ' days', frac: ts.daysSince / ts.windowDays, cls: 't-checkin' };
     }
-    return { text: ts.reason || 'Not started', frac: null };
+    return { text: ts.reason || 'Not started', frac: null, cls: 't-checkin' };
   }
   if (rule.type === 'price') {
     var lp = (typeof ts.lastPrice === 'number' && isFinite(ts.lastPrice)) ? ts.lastPrice : null;
-    return { text: (p.op === '>=' ? '≥ ' : '≤ ') + txvUsdShort(p.value) + ' · ' + (lp !== null ? 'now ' + txvUsdShort(lp) : 'price unknown'), frac: null };
+    var pTarget = Number(p.value);
+    var pFrac = null;
+    if (lp !== null && lp > 0 && isFinite(pTarget) && pTarget > 0) {
+      pFrac = p.op === '>=' ? Math.min(1, lp / pTarget) : (lp <= pTarget ? 1 : Math.min(1, pTarget / lp));
+    }
+    return { text: (p.op === '>=' ? '≥ ' : '≤ ') + txvUsdShort(p.value) + ' · ' + (lp !== null ? 'now ' + txvUsdShort(lp) : 'price unknown'), frac: pFrac, cls: 't-price' };
   }
   if (rule.type === 'utxo') {
     var parts = String(p.outpoint || '').split(':');
     var spent = ts.status === 'due' || ts.status === 'release-due';
-    return { text: txvShortOut(parts[0], 4, 4) + (parts.length > 1 ? ':' + parts[1] : '') + ' · ' + (spent ? 'spent' : 'unspent'), frac: null };
+    return { text: txvShortOut(parts[0], 4, 4) + (parts.length > 1 ? ':' + parts[1] : '') + ' · ' + (spent ? 'spent' : 'unspent'), frac: null, cls: 't-utxo' };
   }
   if (rule.type === 'blockheight') {
-    var tip = (typeof ts.lastTipHeight === 'number' && isFinite(ts.lastTipHeight)) ? ts.lastTipHeight.toLocaleString('en-US') : '?';
-    return { text: tip + ' / ' + Number(p.targetHeight).toLocaleString('en-US'), frac: null };
+    var tipNum = (typeof ts.lastTipHeight === 'number' && isFinite(ts.lastTipHeight)) ? ts.lastTipHeight : null;
+    var targetH = Number(p.targetHeight);
+    var tip = tipNum !== null ? tipNum.toLocaleString('en-US') : '?';
+    var bhFrac = null;
+    if (tipNum !== null && isFinite(targetH) && targetH > 0) {
+      bhFrac = tipNum >= targetH ? 1 : Math.max(0, Math.min(1, tipNum / targetH));
+    }
+    return { text: tip + ' / ' + targetH.toLocaleString('en-US'), frac: bhFrac, cls: 't-block' };
   }
   if (rule.type === 'setdate') {
     var d = new Date(p.fireAt);
-    if (!isFinite(d.getTime())) return { text: String(p.fireAt), frac: null };
-    return { text: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' + txvLeftText(d.getTime() - Date.now()), frac: null };
+    if (!isFinite(d.getTime())) return { text: String(p.fireAt), frac: null, cls: 't-date' };
+    var nowMs = Date.now();
+    var fireMs = d.getTime();
+    var sdFrac = null;
+    if (nowMs >= fireMs) {
+      sdFrac = 1;
+    } else if (holder && holder.createdAt) {
+      var createdMs = Date.parse(holder.createdAt);
+      if (isFinite(createdMs)) sdFrac = Math.max(0, Math.min(1, (nowMs - createdMs) / Math.max(1, fireMs - createdMs)));
+    }
+    return { text: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' + txvLeftText(fireMs - nowMs), frac: sdFrac, cls: 't-date' };
   }
   if (rule.type === 'feemarket') {
     var ef = (typeof ts.lastEconomyFee === 'number' && isFinite(ts.lastEconomyFee)) ? ts.lastEconomyFee : null;
-    return { text: (p.direction === 'above' ? '≥ ' : '≤ ') + p.maxFeeRate + ' sat/vB · ' + (ef !== null ? 'now ' + ef : 'unknown'), frac: null };
+    var targetF = Number(p.maxFeeRate);
+    var fmFrac = null;
+    if (ef !== null && ef > 0 && isFinite(targetF) && targetF > 0) {
+      fmFrac = p.direction === 'above' ? Math.min(1, ef / targetF) : (ef <= targetF ? 1 : Math.min(1, targetF / ef));
+    }
+    return { text: (p.direction === 'above' ? '≥ ' : '≤ ') + p.maxFeeRate + ' sat/vB · ' + (ef !== null ? 'now ' + ef : 'unknown'), frac: fmFrac, cls: 't-fee' };
   }
-  return { text: 'By hand only', frac: null };
+  return { text: 'By hand only', frac: null, cls: 't-manual' };
 }
 
 // The trigger lines: type (with AND / OR before every rule after the
-// first), the words, an inline bar for check-in, and the Met pill.
+// first), the words, an inline progress bar where measurable, and the Met pill.
 function txvRuleLines(holder) {
   var box = mkEl('div', 'txv-rules');
   var set = triggerSetOf(holder);
@@ -142,13 +167,23 @@ function txvRuleLines(holder) {
     if (i > 0) tyEl.appendChild(mkEl('i', 'txv-op', set.op === 'AND' ? 'AND' : 'OR'));
     tyEl.appendChild(mkEl('span', '', ty[0]));
     line.appendChild(tyEl);
-    var words = txvRuleWords(rule, states[i]);
+    var words = txvRuleWords(rule, states[i], holder);
     var cr = mkEl('span', 'txv-cr');
     if (words.frac !== null) {
-      var bar = mkEl('span', 'txv-mini');
+      var barCls = 'txv-mini ' + (words.cls || ty[1]);
+      if (rule.type === 'checkin') {
+        if (words.frac >= 1) barCls += ' is-bad';
+        else if (words.frac >= 0.75) barCls += ' is-warn';
+      }
+      var bar = mkEl('span', barCls);
       var fill = mkEl('i');
       fill.style.width = Math.round(Math.max(0, Math.min(1, words.frac)) * 100) + '%';
       bar.appendChild(fill);
+      if (rule.type === 'checkin') {
+        var tick = mkEl('span', 'bar-tick');
+        tick.style.left = '75%';
+        bar.appendChild(tick);
+      }
       cr.appendChild(bar);
     }
     var crt = mkEl('span', 'txv-crt', words.text);
@@ -350,7 +385,8 @@ function txvTxBlock(it, t, i, overlaps) {
   if (t.release || t.broadcasted) b.appendChild(mkEl('div', broadcastLineCls(t) + ' txv-txl', txReleaseLine(t)));
   var dr = dryRunResults[t.id];
   if (dr && (dr.verdict === 'timelocked' || dr.verdict === 'rejected' || dr.verdict === 'policy-rejected' || dr.hasIssues)) {
-    b.appendChild(mkEl('div', 'txv-txw', dr.text));
+    var drCls = (dr.verdict === 'rejected' || dr.hasIssues) ? 'txv-txw txv-txw-bad' : 'txv-txw txv-txw-warn';
+    b.appendChild(mkEl('div', drCls, dr.text));
   }
   (overlaps[t.id] || []).forEach(function (w) {
     var n = String(w.others).split(', ').length;

@@ -25,7 +25,42 @@ function setMsg(el, text, ok) {
   // ok: true (default colour), false (red: an error) or 'warn' (amber: a
   // warning, e.g. a timelocked dry run).
   el.style.color = ok === false ? '#f87171' : ok === 'warn' ? '#fbbf24' : '';
+  if (el.classList) {
+    el.classList.toggle('msg-err', ok === false);
+    el.classList.toggle('msg-warn', ok === 'warn');
+  }
 }
+
+// Theme preference: 'dark' (default), 'light', or 'system', saved per browser.
+var THEME_STORAGE_KEY = 'standby_theme';
+var themeMediaQuery = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+  ? window.matchMedia('(prefers-color-scheme: light)')
+  : null;
+function getThemePref() {
+  var v = null;
+  try { v = window.localStorage.getItem(THEME_STORAGE_KEY); } catch (e) { /* storage unavailable */ }
+  return (v === 'light' || v === 'system' || v === 'dark') ? v : 'dark';
+}
+function applyTheme(pref) {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  var p = (pref === 'light' || pref === 'system' || pref === 'dark') ? pref : 'dark';
+  var isLight = p === 'light' || (p === 'system' && !!(themeMediaQuery && themeMediaQuery.matches));
+  if (isLight) document.documentElement.setAttribute('data-theme', 'light');
+  else document.documentElement.removeAttribute('data-theme');
+}
+function setThemePref(pref) {
+  var p = (pref === 'light' || pref === 'system' || pref === 'dark') ? pref : 'dark';
+  try { window.localStorage.setItem(THEME_STORAGE_KEY, p); } catch (e) { /* memory only */ }
+  applyTheme(p);
+}
+if (themeMediaQuery) {
+  var onThemeMediaChange = function () {
+    if (getThemePref() === 'system') applyTheme('system');
+  };
+  if (typeof themeMediaQuery.addEventListener === 'function') themeMediaQuery.addEventListener('change', onThemeMediaChange);
+  else if (typeof themeMediaQuery.addListener === 'function') themeMediaQuery.addListener(onThemeMediaChange);
+}
+applyTheme(getThemePref());
 // A new element with an optional class and text (the page's one helper
 // for building DOM).
 function mkEl(tag, cls, text) {

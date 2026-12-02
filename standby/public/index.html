@@ -678,7 +678,21 @@
     </div>
     </div>
     <div class="set-group" id="sg-app" data-group="app">
-      <div class="set-group-head"><h1>App</h1><p class="lead">This computer and the app version.</p></div>
+      <div class="set-group-head"><h1>App</h1><p class="lead">Appearance, this computer and the app version.</p></div>
+    <div class="card" data-setv="appearance" id="card-appearance">
+      <div class="section-head">
+        <h2>Appearance</h2>
+      </div>
+      <div class="set-row">
+        <div class="set-row-t">Theme<small>Saved in this browser. Dark is the default.</small></div>
+        <div class="seg" id="theme-seg" role="group" aria-label="Theme">
+          <button type="button" id="theme-opt-dark" data-theme-pref="dark" class="on">Dark</button>
+          <button type="button" id="theme-opt-light" data-theme-pref="light">Light</button>
+          <button type="button" id="theme-opt-system" data-theme-pref="system">System</button>
+        </div>
+      </div>
+    </div>
+
     <div class="card" id="card-desktop" style="display:none">
       <div class="section-head">
         <h2>This computer</h2>
@@ -768,69 +782,75 @@
      opened by Getting Started, the Transactions tab and the top-bar +;
      it never switches tabs. Rule form prefix 'set'. -->
 <div id="set-modal" class="modal-overlay">
-  <div class="modal" role="dialog" aria-modal="true">
-    <button id="set-modal-x" class="modal-x" aria-label="Close">×</button>
-    <h3 id="set-form-title">Edit trigger set</h3>
-    <div class="set-head-row">
-      <div class="set-label-wrap">
-        <label for="set-label">Label (optional)</label>
-        <input id="set-label" type="text" placeholder="e.g. Move everything to the heir's wallet">
+  <div class="modal set-modal-box" role="dialog" aria-modal="true" aria-labelledby="set-form-title">
+    <div class="modal-head">
+      <h3 id="set-form-title">Edit trigger set</h3>
+      <button id="set-modal-x" class="modal-x" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="set-head-row">
+        <div class="set-label-wrap">
+          <label for="set-label">Label (optional)</label>
+          <input id="set-label" type="text" placeholder="e.g. Move everything to the heir's wallet">
+        </div>
+        <label class="switch green" id="set-enabled-wrap" title="Armed — will broadcast at release">
+          <input type="checkbox" id="set-enabled" checked>
+          <span class="slider"></span>
+          <span id="set-enabled-text">Armed</span>
+        </label>
       </div>
-      <label class="switch green" id="set-enabled-wrap" title="Armed — will broadcast at release">
-        <input type="checkbox" id="set-enabled" checked>
-        <span class="slider"></span>
-        <span id="set-enabled-text">Armed</span>
-      </label>
-    </div>
-    <div id="set-new-txs-section" class="tx-trigger tx-item">
-      <span class="tx-trigger-k">Transactions</span>
-      <div id="set-members-list"></div>
-      <div id="set-new-txs-list"></div>
-      <p><button type="button" id="btn-set-add-tx" class="rule-add">+ Add transaction</button></p>
-    </div>
-    <div id="set-triggers-section" class="tx-trigger">
-      <span class="tx-trigger-k">Triggers</span>
-      <div class="op-section" id="set-op-section">
-      <label>How the rules combine</label>
-      <button type="button" id="set-op-any" class="op-card selected"><span class="op-radio"></span><span class="op-card-text"><b>Any rule fires</b><span>Broadcasts when any one rule is met</span></span></button>
-      <button type="button" id="set-op-all" class="op-card"><span class="op-radio"></span><span class="op-card-text"><b>All rules hold</b><span>Broadcasts when all rules are simultaneously met</span></span></button>
-      <p id="set-op-note" class="op-note" style="display:none">With one rule this doesn’t change anything — it matters once you add a second rule.</p>
-    </div>
-    <div class="rules-label-row">
-      <label>Rules</label>
-    </div>
-    <div id="set-rules-list"></div>
-    <p><button type="button" id="set-add-rule" class="rule-add">+ Add rule</button></p>
-    <p id="set-rules-cap-note" class="muted" style="display:none">Maximum 5 rules per trigger set.</p>
-    </div>
-    <div id="set-route-section">
-      <label for="set-route">Broadcast via</label>
-      <select id="set-route">
-        <option value="public" selected>Public mempool</option>
-        <option value="slipstream">Slipstream (MARA)</option>
-        <option value="mixed" id="set-route-mixed" disabled hidden>Mixed — pick one for all</option>
-      </select>
-      <div id="set-fallback-row" style="display:none">
-        <label for="set-fallback">Public Fallback</label>
-        <select id="set-fallback">
-          <option value="" selected>Never</option>
-          <option value="1">1 day</option>
-          <option value="3">3 days</option>
-          <option value="7">7 days</option>
-          <option value="14">14 days</option>
-          <option value="30">30 days</option>
-          <option value="60">60 days</option>
-          <option value="90">90 days</option>
+      <div id="set-new-txs-section" class="tx-trigger tx-item">
+        <span class="tx-trigger-k">Transactions</span>
+        <div id="set-members-list"></div>
+        <div id="set-new-txs-list"></div>
+        <p><button type="button" id="btn-set-add-tx" class="rule-add">+ Add transaction</button></p>
+      </div>
+      <div id="set-triggers-section" class="tx-trigger">
+        <span class="tx-trigger-k">Triggers</span>
+        <div class="op-section" id="set-op-section">
+        <label>How the rules combine</label>
+        <button type="button" id="set-op-any" class="op-card selected"><span class="op-radio"></span><span class="op-card-text"><b>Any rule fires</b><span>Broadcasts when any one rule is met</span></span></button>
+        <button type="button" id="set-op-all" class="op-card"><span class="op-radio"></span><span class="op-card-text"><b>All rules hold</b><span>Broadcasts when all rules are simultaneously met</span></span></button>
+        <p id="set-op-note" class="op-note" style="display:none">With one rule this doesn’t change anything — it matters once you add a second rule.</p>
+      </div>
+      <div class="rules-label-row">
+        <label>Rules</label>
+      </div>
+      <div id="set-rules-list"></div>
+      <p><button type="button" id="set-add-rule" class="rule-add">+ Add rule</button></p>
+      <p id="set-rules-cap-note" class="muted" style="display:none">Maximum 5 rules per trigger set.</p>
+      </div>
+      <div id="set-route-section">
+        <label for="set-route">Broadcast via</label>
+        <select id="set-route">
+          <option value="public" selected>Public mempool</option>
+          <option value="slipstream">Slipstream (MARA)</option>
+          <option value="mixed" id="set-route-mixed" disabled hidden>Mixed — pick one for all</option>
         </select>
-        <p id="set-fallback-note" class="muted"></p>
+        <div id="set-fallback-row" style="display:none">
+          <label for="set-fallback">Public Fallback</label>
+          <select id="set-fallback">
+            <option value="" selected>Never</option>
+            <option value="1">1 day</option>
+            <option value="3">3 days</option>
+            <option value="7">7 days</option>
+            <option value="14">14 days</option>
+            <option value="30">30 days</option>
+            <option value="60">60 days</option>
+            <option value="90">90 days</option>
+          </select>
+          <p id="set-fallback-note" class="muted"></p>
+        </div>
       </div>
     </div>
-    <p>
-      <button id="btn-set-save" class="primary">Save changes</button>
-      <button id="btn-set-cancel">Cancel</button>
-      <input type="file" id="btc-file" accept=".txt,.hex,.psbt,text/plain" style="display:none">
-    </p>
-    <p id="set-msg" class="muted"></p>
+    <div class="modal-foot">
+      <p id="set-msg" class="muted"></p>
+      <div class="modal-foot-btns">
+        <button id="btn-set-save" class="primary">Save changes</button>
+        <button id="btn-set-cancel">Cancel</button>
+        <input type="file" id="btc-file" accept=".txt,.hex,.psbt,text/plain" style="display:none">
+      </div>
+    </div>
   </div>
 </div>
 

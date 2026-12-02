@@ -11,7 +11,7 @@ var SETV_GROUPS = [
   { id: 'checks', title: 'Checks and fees', cards: ['cadence', 'fee'] },
   { id: 'checkin', title: 'Check-in', cards: ['keys'] },
   { id: 'security', title: 'Security and data', cards: ['session', 'backup', 'fresh'] },
-  { id: 'app', title: 'App', cards: ['desktop', 'version'] },
+  { id: 'app', title: 'App', cards: ['appearance', 'desktop', 'version'] },
 ];
 // Each section's name in the list and, where it saves, its Save button,
 // the function that sends it (named; it throws on a refusal), its message
@@ -30,6 +30,7 @@ var SETV_CARDS = {
   session: { name: 'App login' },
   backup: { name: 'Backup and restore' },
   fresh: { name: 'Start fresh' },
+  appearance: { name: 'Appearance' },
   desktop: { name: 'This computer' },
   version: { name: 'Version' },
 };
@@ -74,6 +75,10 @@ function setvState(key) {
   if (key === 'fee') return { text: (st.feeLowMultiplier || 2) + '× · ' + (st.feeMediumMultiplier || 1) + '×' };
   if (key === 'keys') return { text: (typeof apiKeys !== 'undefined' && apiKeys ? apiKeys.length : 0) + ((apiKeys && apiKeys.length === 1) ? ' key' : ' keys') };
   if (key === 'session') return { text: authInfo && authInfo.required ? 'Password set' : 'No password' };
+  if (key === 'appearance') {
+    var tp = getThemePref();
+    return { text: tp === 'light' ? 'Light' : tp === 'system' ? 'System' : 'Dark' };
+  }
   if (key === 'version') {
     if (typeof updateInfo !== 'undefined' && updateInfo && updateInfo.enabled && updateInfo.newer) return { text: 'Update', dot: 'accent' };
     var av = $('app-version');

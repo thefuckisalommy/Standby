@@ -91,19 +91,37 @@ function appendSetNewTxEntry() {
   entry.__notesEl.placeholder = 'What is this one for? e.g. Pays the mortgage from the joint wallet; signed Oct 2026, RBF on.';
   entry.appendChild(entry.__notesEl);
   entry.appendChild(mkEl('label', null, 'Signed transaction (hex or PSBT)'));
+  var dz = mkEl('div', 'tx-dropzone');
   entry.__hexEl = mkEl('textarea', 'plain set-new-tx-hex');
   entry.__hexEl.style.minHeight = '120px';
   entry.__hexEl.placeholder = '02000000…';
   entry.__hexEl.spellcheck = false;
   entry.__hexEl.addEventListener('input', syncSetRemoveButtons);
-  entry.appendChild(entry.__hexEl);
+  dz.appendChild(entry.__hexEl);
+  var dzFoot = mkEl('div', 'tx-dropzone-foot');
   var imp = mkEl('button', 'set-new-tx-import', 'Import from file…');
   imp.type = 'button';
   imp.addEventListener('click', function () {
     pendingImportTarget = { hex: entry.__hexEl, msg: $('set-msg') };
     $('btc-file').click();
   });
-  entry.appendChild(imp);
+  dzFoot.appendChild(imp);
+  dzFoot.appendChild(mkEl('span', 'tx-dropzone-hint', 'or drop a .psbt / .hex file here'));
+  dz.appendChild(dzFoot);
+  dz.addEventListener('dragover', function (e) {
+    e.preventDefault();
+    dz.classList.add('dragover');
+  });
+  dz.addEventListener('dragleave', function (e) {
+    if (!e.relatedTarget || !dz.contains(e.relatedTarget)) dz.classList.remove('dragover');
+  });
+  dz.addEventListener('drop', function (e) {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) importTxFile(file, entry.__hexEl, $('set-msg'), null);
+  });
+  entry.appendChild(dz);
   $('set-new-txs-list').appendChild(entry);
   syncSetNewTxEntries();
   return entry;
@@ -683,6 +701,24 @@ async function checkNewTxs(newTxs, base) {
   }
   return { shared: shared, warnings: warnings };
 }
+function classifyTxWarning(text) {
+  var s = String(text || '');
+  if (/testmempoolaccept/i.test(s)) return { cls: 'bad', badge: 'Core' };
+  if (/confirmed spent|\bstale\b|negative fee|outputs exceed inputs|only has \d+ output|script mismatch|does not match/i.test(s)) {
+    return { cls: 'bad', badge: 'Error' };
+  }
+  if (/sub-dust|\bdust\b|maxtxfee|nonstandard|sighash|timelock|bip 68/i.test(s)) {
+    return { cls: 'warn', badge: 'Policy' };
+  }
+  return { cls: 'warn', badge: 'Warning' };
+}
+function buildWarningChecklistHtml(warnings) {
+  if (!warnings || !warnings.length) return '';
+  return '<ul class="warn-list">' + warnings.map(function (w) {
+    var c = classifyTxWarning(w);
+    return '<li class="warn-item ' + c.cls + '"><span class="warn-badge ' + c.cls + '">' + escapeHtml(c.badge) + '</span><span class="warn-text">' + escapeHtml(w) + '</span></li>';
+  }).join('') + '</ul>';
+}
 // One save at a time: a second click while one runs does nothing.
 var setSaving = false;
 $('btn-set-save').addEventListener('click', async function () {
@@ -821,14 +857,17 @@ $('btn-set-save').addEventListener('click', async function () {
     catch (e) { setDeleteConfirmed = false; setMsg($('set-msg'), e.message, false); return; }
     if (pre.error) { setDeleteConfirmed = false; setMsg($('set-msg'), pre.error, false); return; }
     if (pre.shared.length || (pre.warnings && pre.warnings.length)) {
+      var hasWarnings = !!(pre.warnings && pre.warnings.length);
       var confirmTitle = pre.shared.length ? 'Spends the same coins as another transaction?' : 'Transaction warning';
-      var confirmParts = [];
-      if (pre.shared.length) confirmParts.push(pre.shared.join(' ') + ' Only one transaction spending the same coins can ever confirm.');
-      if (pre.warnings && pre.warnings.length) confirmParts.push(pre.warnings.join(' '));
+      var confirmBody = pre.shared.length
+        ? pre.shared.join(' ') + ' Only one transaction spending the same coins can ever confirm.' + (hasWarnings ? ' Also review the warnings below.' : '') + ' ' + verb + ' anyway?'
+        : 'Review these warnings before saving. ' + verb + ' anyway?';
+      var warnHtml = hasWarnings ? buildWarningChecklistHtml(pre.warnings) : '';
       showConfirm(confirmTitle,
-        confirmParts.join(' ') + ' ' + verb + ' anyway?',
+        confirmBody,
         function () { setSharedConfirmed = true; $('btn-set-save').click(); }, verb + ' anyway',
-        function () { setDeleteConfirmed = false; });
+        function () { setDeleteConfirmed = false; },
+        warnHtml);
       return;
     }
   }
@@ -1012,11 +1051,13 @@ function importTxFile(file, hexEl, msgEl, fileId) {
       if (/^[0-9a-fA-F]+$/.test(text) && text.length > 0 && text.length % 2 === 0) {
         // Hex file: put the hex straight in the box.
         hexEl.value = text;
+        syncSetRemoveButtons();
       } else if (bytes.length >= 5 && bytes[0] === 0x70 && bytes[1] === 0x73 && bytes[2] === 0x62 && bytes[3] === 0x74 && bytes[4] === 0xff) {
         // A binary PSBT is base64-encoded for the JSON body and
         // finalized server-side.
         var r = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: base64OfBytes(bytes), offline: true });
         hexEl.value = r.hex;
+        syncSetRemoveButtons();
       } else {
         // Base64 PSBT text: finalize it server-side the same way.
         var b64 = text.replace(/\s+/g, '');
@@ -1027,6 +1068,7 @@ function importTxFile(file, hexEl, msgEl, fileId) {
         if (decodesToPsbt) {
           var r2 = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: text, offline: true });
           hexEl.value = r2.hex;
+          syncSetRemoveButtons();
         } else {
           // Neither hex nor a PSBT — say so plainly instead of
           // sending it as a PSBT and getting a PSBT error back.
@@ -1034,9 +1076,9 @@ function importTxFile(file, hexEl, msgEl, fileId) {
         }
       }
     } catch (e) { setMsg(msgEl, e.message, false); }
-    $(fileId).value = '';
+    if (fileId && $(fileId)) $(fileId).value = '';
   };
-  reader.onerror = function () { setMsg(msgEl, 'Could not read that file.', false); $(fileId).value = ''; };
+  reader.onerror = function () { setMsg(msgEl, 'Could not read that file.', false); if (fileId && $(fileId)) $(fileId).value = ''; };
   reader.readAsArrayBuffer(file);
 }
 $('btc-file').addEventListener('change', function () {
