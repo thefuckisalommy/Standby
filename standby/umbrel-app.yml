@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: bitcoin
 name: Standby
-version: "0.8.32"
+version: "0.8.33"
 tagline: Presigned Bitcoin transactions, ready when they're needed.
 description: |-
   Standby helps you keep pre-signed Bitcoin transactions for whenever the time comes to use them.
@@ -25,13 +25,13 @@ description: |-
 
   Standby. Ready when you need it.
 releaseNotes: |-
+  0.8.33 — Transaction validity checks with testmempoolaccept, BIP 68 relative timelocks, P2SH-P2WSH PSBT finalization, bounded outspend cache, and audit fixes.
+
   0.8.32 — Safety fixes from a full audit: signed P2WSH PSBTs now broadcast correctly; unreadable triggers, trigger edits during a check and second containers can no longer cause an unexpected broadcast; once a set's conditions are met it keeps sending until every transaction is out; outages, check-ins, backups and data files are handled more safely.
 
   0.8.30 — Cleanup release: removes unused and duplicate code, making the app about 1,370 lines smaller. Every transaction now belongs to one trigger set, so there is a single code path instead of separate ones for transactions and sets. Add and Edit are now one pop-up. The Dashboard shows every set the same way, with each transaction's fee risk and amount. Unused server routes were removed. Data from before 0.8.20 is no longer upgraded: install 0.8.29 first.
 
   0.8.29 — A transaction waiting in MARA's Slipstream queue now shows its place in the queue and when Standby last asked (it asks once an hour), e.g. "#4 in MARA's queue, checked 40 min ago". Once MARA mines it, the line turns into the usual confirmations line. Publicly broadcast transactions are unchanged. Dry runs no longer check a transaction already with MARA as if it would be sent: they say it was already broadcast to MARA via Slipstream and would not be sent again. Editing a trigger set now has Broadcast via and Public fallback, like Add: one choice for every transaction in the set that can still be sent (a stale one keeps its own), logged in its history, and locked once the set has gone out. A stale transaction no longer locks its set: the set's triggers, arm, transactions and route can still be changed. The Broadcast confirm now counts only the transactions that will actually go out (naming any stale ones it skips) and says each one's real route: Slipstream (MARA), with its public fallback, or the public nodes. Broadcast armed does the same. Afterwards, a submission to MARA is reported as one rather than as "0 broadcast". In Settings > All transactions, Broadcast armed now sits apart from Arm all and Disarm all, below a line, with a note on what it does. A new orange + in the top bar, between the eye and the bell, opens Add a transaction from any tab. On very narrow phones the Standby name hides so every top-bar button fits. Also a behind-the-scenes cleanup: the old full transaction cards, kept out of sight since the Transactions list and detail arrived in 0.8.24, are gone: the detail's buttons now act directly, with the same confirms. The hidden Settings "Show:" filter, unused styles and server code nothing called are removed too.
-
-  0.8.28 — Hide BTC amounts: a setting under Settings > Safety, and an eye button in the top bar, that shows dots in place of every BTC, sats and dollar amount (fees and the current BTC price stay visible). One setting for every device; off by default. Hide again after (Never by default, or 1, 5, 15 or 60 minutes) hides shown amounts again. The eye button can be switched off. On Umbrel, the button back to the Umbrel home is now an X at the right end of the top bar.
 
   Older releases: https://github.com/thefuckisalommy/Standby/blob/main/CHANGELOG.md
 developer: Lommy

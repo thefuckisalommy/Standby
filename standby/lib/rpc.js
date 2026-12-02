@@ -130,8 +130,19 @@ async function txInfo(base, txid, timeoutMs) {
     status.confirmed = true;
     status.block_height = header.height;
     status.block_hash = tx.blockhash;
+    status.block_time = typeof header.mediantime === 'number'
+      ? header.mediantime
+      : (typeof header.time === 'number' ? header.time : null);
   }
-  return { txid: tx.txid, vout: (tx.vout || []).map((o) => ({ value: sats(o.value) })), status };
+  return {
+    txid: tx.txid,
+    vout: (tx.vout || []).map((o) => {
+      const v = { value: sats(o.value) };
+      if (o.scriptPubKey && typeof o.scriptPubKey.hex === 'string') v.scriptpubkey = o.scriptPubKey.hex;
+      return v;
+    }),
+    status,
+  };
 }
 
 // One output's spend: unspent if it is in the UTXO set with the mempool
@@ -204,7 +215,10 @@ async function answer(path, method, body, base, timeoutMs, feeTargets) {
       const results = await batch(base, outpoints.map((o) => ['gettxout', [o.txid, o.vout, false]]), timeoutMs);
       return reply(200, results.map((r) => {
         if (r instanceof Error) throw r;
-        return r ? { prevout: { value: sats(r.value) }, unconfirmed: false } : null;
+        if (!r) return null;
+        const prevout = { value: sats(r.value) };
+        if (r.scriptPubKey && typeof r.scriptPubKey.hex === 'string') prevout.scriptpubkey = r.scriptPubKey.hex;
+        return { prevout, unconfirmed: false };
       }));
     }
     if (method === 'GET' && (m = path.match(/^\/api\/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/))) {
@@ -272,4 +286,28 @@ async function loginUnrestricted(base, timeoutMs) {
   }
 }
 
-module.exports = { loginUnrestricted, isRpcBase, settingBase, register, answer, call, normalizeSetting, publicSetting };
+// Ask Bitcoin Core whether a signed raw transaction would be accepted into
+// its mempool (NEVER broadcasts). Fails open (returns null) if the node
+// does not support testmempoolaccept (-32601), forbids it via rpcwhitelist
+// (403), or is unreachable.
+async function testMempoolAccept(base, hex, timeoutMs) {
+  try {
+    const res = await call(base, 'testmempoolaccept', [[String(hex || '').trim()]], timeoutMs);
+    const entry = Array.isArray(res) ? res[0] : null;
+    if (!entry || typeof entry !== 'object' || typeof entry.allowed !== 'boolean') return null;
+    const fees = (entry.fees && typeof entry.fees === 'object' && typeof entry.fees.base === 'number')
+      ? { base: entry.fees.base }
+      : null;
+    return {
+      allowed: entry.allowed,
+      rejectReason: entry.allowed ? null : (typeof entry['reject-reason'] === 'string' ? entry['reject-reason'] : 'rejected'),
+      fees,
+    };
+  } catch (e) {
+    if (e instanceof RpcForbidden) return null;
+    if (e instanceof RpcError && e.code === METHOD_NOT_FOUND) return null;
+    return null;
+  }
+}
+
+module.exports = { loginUnrestricted, testMempoolAccept, isRpcBase, settingBase, register, answer, call, normalizeSetting, publicSetting };

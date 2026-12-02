@@ -656,11 +656,12 @@ var setDeleteConfirmed = false;
 var setSharedConfirmed = false;
 // Before anything is saved, each new transaction is checked: one already
 // stored (or pasted twice) stops the save with an error in the popup; one
-// spending the same coins as another asks first (only one can confirm).
-// Returns { error } or { shared: [lines] }.
+// spending the same coins as another or carrying validity warnings asks
+// first. Returns { error } or { shared: [lines], warnings: [lines] }.
 async function checkNewTxs(newTxs, base) {
   var seen = {};
   var shared = [];
+  var warnings = [];
   var q = function (n) { return n.charAt(0) === '"' ? n : '"' + n + '"'; };
   for (var i = 0; i < newTxs.length; i++) {
     var hex = newTxs[i].hex;
@@ -674,8 +675,13 @@ async function checkNewTxs(newTxs, base) {
     }
     seen[name] = r;
     if (also.length) shared.push(name + ' spends the same coins as ' + also.join(', ') + '.');
+    if (Array.isArray(r.warnings) && r.warnings.length) {
+      r.warnings.forEach(function (w) {
+        warnings.push((newTxs.length > 1 ? name + ': ' : '') + w + (w.slice(-1) === '.' ? '' : '.'));
+      });
+    }
   }
-  return { shared: shared };
+  return { shared: shared, warnings: warnings };
 }
 // One save at a time: a second click while one runs does nothing.
 var setSaving = false;
@@ -814,9 +820,13 @@ $('btn-set-save').addEventListener('click', async function () {
     try { pre = await checkNewTxs(newTxs, setEditMembers.length); }
     catch (e) { setDeleteConfirmed = false; setMsg($('set-msg'), e.message, false); return; }
     if (pre.error) { setDeleteConfirmed = false; setMsg($('set-msg'), pre.error, false); return; }
-    if (pre.shared.length) {
-      showConfirm('Spends the same coins as another transaction?',
-        pre.shared.join(' ') + ' Only one transaction spending the same coins can ever confirm. ' + verb + ' anyway?',
+    if (pre.shared.length || (pre.warnings && pre.warnings.length)) {
+      var confirmTitle = pre.shared.length ? 'Spends the same coins as another transaction?' : 'Transaction warning';
+      var confirmParts = [];
+      if (pre.shared.length) confirmParts.push(pre.shared.join(' ') + ' Only one transaction spending the same coins can ever confirm.');
+      if (pre.warnings && pre.warnings.length) confirmParts.push(pre.warnings.join(' '));
+      showConfirm(confirmTitle,
+        confirmParts.join(' ') + ' ' + verb + ' anyway?',
         function () { setSharedConfirmed = true; $('btn-set-save').click(); }, verb + ' anyway',
         function () { setDeleteConfirmed = false; });
       return;
@@ -1005,7 +1015,7 @@ function importTxFile(file, hexEl, msgEl, fileId) {
       } else if (bytes.length >= 5 && bytes[0] === 0x70 && bytes[1] === 0x73 && bytes[2] === 0x62 && bytes[3] === 0x74 && bytes[4] === 0xff) {
         // A binary PSBT is base64-encoded for the JSON body and
         // finalized server-side.
-        var r = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: base64OfBytes(bytes) });
+        var r = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: base64OfBytes(bytes), offline: true });
         hexEl.value = r.hex;
       } else {
         // Base64 PSBT text: finalize it server-side the same way.
@@ -1015,7 +1025,7 @@ function importTxFile(file, hexEl, msgEl, fileId) {
           try { var raw = atob(b64); decodesToPsbt = raw.slice(0, 4) === 'psbt' && raw.charCodeAt(4) === 0xff; } catch (e) { /* not base64 */ }
         }
         if (decodesToPsbt) {
-          var r2 = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: text });
+          var r2 = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: text, offline: true });
           hexEl.value = r2.hex;
         } else {
           // Neither hex nor a PSBT — say so plainly instead of

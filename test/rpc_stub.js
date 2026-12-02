@@ -32,6 +32,9 @@ let world;
 function reset() {
   world = {
     txindex: true, txindexSynced: true, spenderIndex: 'off', restricted: true, oldCore: false, sendMode: 'confirm', economyFee: 1,
+    mempoolReject: null, // string reject-reason, or null for allowed: true
+    mempoolMode: 'ok', // 'ok' | 'unsupported' (-32601) | 'forbidden' (403)
+    parentScripts: new Map(), // 'txid:vout' -> scriptPubKey hex
     // txid -> { vouts: [sats], height: number|null (null: mempool), hex }
     txs: new Map([[FINNEY, { vouts: [200000, 150000], height: 899000 }], [SECOND, { vouts: [200000], height: 899000 }]]),
     // 'txid:vout' -> { spender, confirmed }
@@ -80,7 +83,7 @@ function parseTx(hex) {
 }
 
 // The whitelist SECURITY.md recommends.
-const STANDBY_CALLS = ['getblockcount', 'getindexinfo', 'gettxout', 'gettxspendingprevout', 'getrawtransaction', 'getblockheader', 'estimatesmartfee', 'sendrawtransaction'];
+const STANDBY_CALLS = ['getblockcount', 'getindexinfo', 'gettxout', 'gettxspendingprevout', 'getrawtransaction', 'getblockheader', 'estimatesmartfee', 'sendrawtransaction', 'testmempoolaccept'];
 
 class RpcErr { constructor(code, message) { this.code = code; this.message = message; } }
 const btc = (s) => s / 1e8;
@@ -91,7 +94,10 @@ function utxo(txid, vout, includeMempool) {
   if (!includeMempool && t.height === null) return null;
   const sp = world.spends.get(txid + ':' + vout);
   if (sp && (sp.confirmed || includeMempool)) return null;
-  return { bestblock: 'blk' + TIP, confirmations: t.height === null ? 0 : TIP - t.height + 1, value: btc(t.vouts[vout]) };
+  const out = { bestblock: 'blk' + TIP, confirmations: t.height === null ? 0 : TIP - t.height + 1, value: btc(t.vouts[vout]) };
+  const spk = world.parentScripts.get(txid + ':' + vout);
+  if (spk) out.scriptPubKey = { hex: spk };
+  return out;
 }
 
 const methods = {
@@ -120,18 +126,38 @@ const methods = {
       throw new RpcErr(-5, world.txindex ? 'No such mempool or blockchain transaction.'
         : 'No such mempool transaction. Use -txindex or provide a block hash to enable blockchain transaction queries.');
     }
-    const r = { txid, vout: t.vouts.map((v, n) => ({ value: btc(v), n })) };
+    const r = {
+      txid,
+      vout: t.vouts.map((v, n) => {
+        const entry = { value: btc(v), n };
+        const spk = world.parentScripts.get(txid + ':' + n);
+        if (spk) entry.scriptPubKey = { hex: spk };
+        return entry;
+      }),
+    };
     if (t.height !== null) { r.blockhash = 'blk' + t.height; r.confirmations = TIP - t.height + 1; }
     return r;
   },
   getblockheader: ([hash]) => {
     const m = /^blk(\d+)$/.exec(hash);
     if (!m) throw new RpcErr(-5, 'Block not found');
-    return { hash, height: parseInt(m[1], 10) };
+    return { hash, height: parseInt(m[1], 10), time: 1762800000, mediantime: 1762800000 };
   },
   estimatesmartfee: ([target]) => {
     const rate = world.economyFee * (target >= 144 ? 1 : target >= 6 ? 2 : 4);
     return { feerate: rate / 1e5, blocks: Math.max(2, target) };
+  },
+  testmempoolaccept: ([rawtxs]) => {
+    if (world.mempoolMode === 'unsupported') throw new RpcErr(-32601, 'Method not found');
+    const list = Array.isArray(rawtxs) ? rawtxs : [];
+    return list.map((hex) => {
+      let tx;
+      try { tx = parseTx(hex); } catch { throw new RpcErr(-22, 'TX decode failed'); }
+      if (world.mempoolReject) {
+        return { txid: tx.txid, allowed: false, 'reject-reason': world.mempoolReject };
+      }
+      return { txid: tx.txid, allowed: true };
+    });
   },
   sendrawtransaction: ([hex]) => {
     let tx;
@@ -189,7 +215,14 @@ http.createServer((req, res) => {
       else if (p === '/__test__/send-mode') world.sendMode = b.mode === 'mempool' ? 'mempool' : 'confirm';
       else if (p === '/__test__/fees') world.economyFee = Number(b.economyFee) || 1;
       else if (p === '/__test__/mempool-spend') world.spends.set(b.txid + ':' + b.vout, { spender: b.spender, confirmed: false });
-      else return send(res, 404, { error: 'unknown test route' });
+      else if (p === '/__test__/mempool-reject') {
+        world.mempoolReject = typeof b.reason === 'string' && b.reason ? b.reason : null;
+        world.mempoolMode = ['unsupported', 'forbidden'].includes(b.mode) ? b.mode : 'ok';
+      } else if (p === '/__test__/parent-script') {
+        const key = String(b.txid || '') + ':' + String(b.vout);
+        if (b.scriptPubKey) world.parentScripts.set(key, String(b.scriptPubKey));
+        else world.parentScripts.delete(key);
+      } else return send(res, 404, { error: 'unknown test route' });
       return send(res, 200, { ok: true });
     });
   }
@@ -203,6 +236,7 @@ http.createServer((req, res) => {
     if (body === null) return send(res, 500, { result: null, error: { code: -32700, message: 'Parse error' }, id: null });
     // A restricted user (rpcwhitelist of Standby's calls): anything else is HTTP 403.
     const asked = Array.isArray(body) ? body.map((c) => c.method) : [body.method];
+    if (world.mempoolMode === 'forbidden' && asked.includes('testmempoolaccept')) { res.writeHead(403); return res.end(); }
     if (world.restricted && asked.some((m) => !STANDBY_CALLS.includes(m))) { res.writeHead(403); return res.end(); }
     if (Array.isArray(body)) return send(res, 200, body.map(run));
     const out = run(body);

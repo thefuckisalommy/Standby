@@ -50,7 +50,7 @@ x-hardening: &hardening
 services:
   web:
     <<: *hardening
-    image: ghcr.io/thefuckisalommy/standby:0.8.32@sha256:978785a5532e88a54e6967d9976b6bbbd328932cb946085d702028db8b5a5763
+    image: ghcr.io/thefuckisalommy/standby:0.8.33
     stop_grace_period: 1m30s
     environment:
       PORT: 3100
@@ -86,7 +86,7 @@ services:
   # a trusted LAN or Tailscale network.
   checkin:
     <<: *hardening
-    image: ghcr.io/thefuckisalommy/standby:0.8.32@sha256:978785a5532e88a54e6967d9976b6bbbd328932cb946085d702028db8b5a5763
+    image: ghcr.io/thefuckisalommy/standby:0.8.33
     command: ["node", "checkin-receiver/server.js"]
     stop_grace_period: 1m
     environment:
