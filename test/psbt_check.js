@@ -364,6 +364,81 @@ const ms = Buffer.concat([Buffer.from([0x52]), ...[4, 5, 6].map((i) => pushData(
   check('txValidationWarnings: warns on SIGHASH_NONE', w2.some((m) => /SIGHASH_NONE/.test(m)), w2);
   check('txValidationWarnings: does not warn dust on OP_RETURN', !w2.some((m) => /output 1.*dust/.test(m)), w2);
   check('txValidationWarnings: warns on nonstandard output script', w2.some((m) => /output 2 uses a nonstandard script/.test(m)), w2);
+
+  // Audit fixes: coinbase non_witness_utxo, witness/non_witness mismatch, BIP 66 DER,
+  // Taproot 65B sighash, uncompressed 65B pubkey in scriptSig, P2SH-P2WPKH/P2WSH symmetry.
+  const spkCbP2pkh = Buffer.concat([Buffer.from([0x76, 0xa9, 0x14]), hash160(pubkey(11)), Buffer.from([0x88, 0xac])]);
+  const cbParent = serTx([{ txid: '00'.repeat(32), vout: 0xffffffff, scriptSig: Buffer.from([0x03, 0x01, 0x02, 0x03]) }], [{ value: 100000, script: spkCbP2pkh }]);
+  const cbUnsigned = serTx([{ txid: txidOf(cbParent), vout: 0 }], [{ value: 90000, script: P2WPKH_OUT }]);
+  const cbPsbt = Buffer.concat([
+    Buffer.from('psbt\xff', 'latin1'),
+    psbtMap([[0x00, null, cbUnsigned]]),
+    psbtMap([[0x00, null, cbParent], partial(11)]),
+    psbtMap([]),
+  ]).toString('base64');
+  const cbInp = finalize('PSBT spending coinbase non_witness_utxo', cbPsbt);
+  check('PSBT spending a coinbase output via non_witness_utxo finalizes cleanly', !!cbInp && cbInp.scriptSig.length > 0);
+
+  // witness_utxo vs non_witness_utxo mismatch is refused.
+  const spkW = Buffer.concat([Buffer.from([0x00, 0x14]), hash160(pubkey(12))]);
+  const spkOther = Buffer.concat([Buffer.from([0x00, 0x14]), hash160(pubkey(13))]);
+  const pMatch = serTx([{ txid: 'aa'.repeat(32), vout: 0 }], [{ value: 100000, script: spkW }]);
+  const uMatch = serTx([{ txid: txidOf(pMatch), vout: 0 }], [{ value: 90000, script: P2WPKH_OUT }]);
+  const mismatchBothPsbt = Buffer.concat([
+    Buffer.from('psbt\xff', 'latin1'),
+    psbtMap([[0x00, null, uMatch]]),
+    psbtMap([[0x00, null, pMatch], [0x01, null, Buffer.concat([u64(100000), withLen(spkOther)])], partial(12)]),
+    psbtMap([]),
+  ]).toString('base64');
+  expectThrow('PSBT with mismatched witness_utxo vs non_witness_utxo is refused',
+    () => extractTxFromPsbt(mismatchBothPsbt), /witness_utxo does not match non_witness_utxo/);
+
+  // BIP 66 strict DER: negative integer (high bit set) and superfluous leading 0x00 rejected.
+  const negDer = Buffer.concat([Buffer.from([0x30, 0x44, 0x02, 0x20, 0x80]), Buffer.alloc(31, 0x01), Buffer.from([0x02, 0x20, 0x01]), Buffer.alloc(31, 0x02), Buffer.from([0x01])]);
+  const padDer = Buffer.concat([Buffer.from([0x30, 0x45, 0x02, 0x21, 0x00, 0x01]), Buffer.alloc(31, 0x01), Buffer.from([0x02, 0x20, 0x01]), Buffer.alloc(31, 0x02), Buffer.from([0x01])]);
+  expectThrow('PSBT rejects DER PARTIAL_SIG with negative integer (BIP 66)',
+    () => extractTxFromPsbt(buildPsbt(spkW, [[0x02, pubkey(12), negDer]])), /malformed DER/);
+  expectThrow('PSBT rejects DER PARTIAL_SIG with superfluous leading 0x00 (BIP 66)',
+    () => extractTxFromPsbt(buildPsbt(spkW, [[0x02, pubkey(12), padDer]])), /malformed DER/);
+
+  // Taproot 65-byte sig ending in 0x00 is rejected everywhere.
+  const spkTr2 = Buffer.concat([Buffer.from([0x51, 0x20]), sha256(Buffer.from('tr2'))]);
+  const schnorrBad00 = Buffer.concat([Buffer.alloc(64, 0x44), Buffer.from([0x00])]);
+  const serWit2 = (items) => Buffer.concat([varint(items.length), ...items.map(withLen)]);
+  expectThrow('P2TR finalized 65-byte sig ending in 0x00 is refused',
+    () => extractTxFromPsbt(buildPsbt(spkTr2, [[0x08, null, serWit2([schnorrBad00])]])), /valid sighash/);
+  expectThrow('P2TR unfinalized PSBT_IN_TAP_KEY_SIG ending in 0x00 is refused',
+    () => extractTxFromPsbt(buildPsbt(spkTr2, [[0x13, null, schnorrBad00]])), /valid sighash/);
+  check('checkInputAgainstPrevout: P2TR 65-byte sig ending in 0x00 flagged',
+    checkInputAgainstPrevout({ scriptSig: Buffer.alloc(0), witness: [schnorrBad00] }, spkTr2.toString('hex'), 0).some((m) => /invalid sighash byte/.test(m)));
+
+  // Uncompressed 65-byte pubkey (04...) in scriptSig with no signature must NOT fool Schnorr check.
+  const uncompPk = Buffer.concat([Buffer.from([0x04]), Buffer.alloc(64, 0x22)]);
+  const uncompTxHex = serTx([{ txid: 'aa'.repeat(32), vout: 0, scriptSig: pushData(uncompPk) }], [{ value: 5000, script: P2WPKH_OUT }]).toString('hex');
+  check('txValidationWarnings: uncompressed 65-byte pubkey in scriptSig still warns no valid signature',
+    txValidationWarnings(parseTx(uncompTxHex), null, { feeSats: 500 }).some((m) => /does not appear to carry a valid/.test(m)));
+
+  // 65-byte Taproot Schnorr signature with SIGHASH_SINGLE (0x83) warns in txValidationWarnings.
+  const schnorrSingle = Buffer.concat([Buffer.alloc(64, 0x55), Buffer.from([0x83])]);
+  const trSigHex = Buffer.concat([
+    u32(2), Buffer.from([0x00, 0x01]),
+    Buffer.from([0x01]), Buffer.from('aa'.repeat(32), 'hex'), u32(0), Buffer.from([0x00]), u32(0xffffffff),
+    Buffer.from([0x01]), u64(5000), withLen(P2WPKH_OUT),
+    serWit2([schnorrSingle]),
+    u32(0),
+  ]).toString('hex');
+  check('txValidationWarnings: warns on 65-byte Taproot SIGHASH_SINGLE',
+    txValidationWarnings(parseTx(trSigHex), null, { feeSats: 500 }).some((m) => /SIGHASH_SINGLE/.test(m)));
+
+  // P2SH-P2WPKH uncompressed key & P2SH-P2WSH multisig missing sig symmetry.
+  const redeemUncomp = Buffer.concat([Buffer.from([0x00, 0x14]), hash160(uncompPk)]);
+  const spkP2shUncomp = Buffer.concat([Buffer.from([0xa9, 0x14]), hash160(redeemUncomp), Buffer.from([0x87])]);
+  check('checkInputAgainstPrevout: P2SH-P2WPKH uncompressed pubkey flagged',
+    checkInputAgainstPrevout({ scriptSig: pushData(redeemUncomp), witness: [sig(1), uncompPk] }, spkP2shUncomp.toString('hex'), 0).some((m) => /33-byte compressed key/.test(m)));
+  const redeemWsh = Buffer.concat([Buffer.from([0x00, 0x20]), sha256(ms)]);
+  const spkP2shWsh = Buffer.concat([Buffer.from([0xa9, 0x14]), hash160(redeemWsh), Buffer.from([0x87])]);
+  check('checkInputAgainstPrevout: P2SH-P2WSH multisig missing sig flagged',
+    checkInputAgainstPrevout({ scriptSig: pushData(redeemWsh), witness: [Buffer.alloc(0), sig(4), ms] }, spkP2shWsh.toString('hex'), 0).some((m) => /expected at least 4/.test(m)));
 }
 
 console.log();

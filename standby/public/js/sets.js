@@ -1015,7 +1015,7 @@ function importTxFile(file, hexEl, msgEl, fileId) {
       } else if (bytes.length >= 5 && bytes[0] === 0x70 && bytes[1] === 0x73 && bytes[2] === 0x62 && bytes[3] === 0x74 && bytes[4] === 0xff) {
         // A binary PSBT is base64-encoded for the JSON body and
         // finalized server-side.
-        var r = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: base64OfBytes(bytes) });
+        var r = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: base64OfBytes(bytes), offline: true });
         hexEl.value = r.hex;
       } else {
         // Base64 PSBT text: finalize it server-side the same way.
@@ -1025,7 +1025,7 @@ function importTxFile(file, hexEl, msgEl, fileId) {
           try { var raw = atob(b64); decodesToPsbt = raw.slice(0, 4) === 'psbt' && raw.charCodeAt(4) === 0xff; } catch (e) { /* not base64 */ }
         }
         if (decodesToPsbt) {
-          var r2 = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: text });
+          var r2 = await api('POST', '/api/bitcoin/txs/preview', { format: 'psbt', data: text, offline: true });
           hexEl.value = r2.hex;
         } else {
           // Neither hex nor a PSBT — say so plainly instead of

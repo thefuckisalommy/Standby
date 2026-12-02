@@ -66,13 +66,9 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
     : timelock.timelocked ? 'timelocked'
     : check.conflict.length ? 'conflict'
     : check.unknown.length ? 'unknown' : 'ready';
-  const wouldBroadcast = check.spent.length === 0 && check.own.length === 0;
-  // The fee, parent script checks, and RPC testmempoolaccept settle here.
-  const [feeInspect, maRaw] = await Promise.all([feePromise, mempoolPromise]);
-  let ma = maRaw;
-  if (!ma && rpc.isRpcBase(check.checkedBase)) {
-    ma = await testMempoolAccept(tx.hex, [{ label: check.checkedVia, base: check.checkedBase }], { preferredBase: check.checkedBase }).catch(() => null);
-  }
+  // The fee, parent script checks, and RPC testmempoolaccept settle here
+  // (mempoolPromise already tries every configured RPC endpoint).
+  const [feeInspect, ma] = await Promise.all([feePromise, mempoolPromise]);
   const mempoolAccept = ma
     ? { allowed: ma.allowed, rejectReason: ma.rejectReason, ...(ma.allowed ? {} : { kind: classifyMempoolRejection(ma.rejectReason) }) }
     : null;
@@ -80,6 +76,7 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
   if (baseVerdict === 'ready' && mempoolAccept && !mempoolAccept.allowed) {
     verdict = mempoolAccept.kind === 'consensus' ? 'rejected' : 'policy-rejected';
   }
+  const wouldBroadcast = check.spent.length === 0 && check.own.length === 0 && verdict !== 'rejected';
   // The route only changes the note's wording ("would submit to
   // Slipstream"); the freshness gate is the same.
   const viaSlipstream = tx.broadcastVia === 'slipstream';
@@ -156,6 +153,7 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
     txid: tx.txid,
     fee,
     feeError,
+    missingVouts,
     mempoolAccept,
     scriptProblems,
     warnings,

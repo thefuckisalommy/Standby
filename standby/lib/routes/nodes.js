@@ -52,12 +52,14 @@ module.exports = async function nodesRoutes(ctx) {
     const results = await dryRunAndRecord(state, txs, now, { drySet, checkDone: !!(body && body.id), priceNotes: true });
     const armed = results.filter((r) => r.enabled);
     // 'Would broadcast' counts txs that would actually land: timelocked
-    // ones are attempted but named separately, and Slipstream ones are
+    // and Core-rejected ones are named separately, and Slipstream ones are
     // named as submissions.
-    const would = armed.filter((r) => r.wouldBroadcast && r.verdict !== 'timelocked').length;
-    const slipstream = armed.filter((r) => r.wouldBroadcast && r.verdict !== 'timelocked' && r.broadcastVia === 'slipstream').length;
+    const would = armed.filter((r) => r.wouldBroadcast && r.verdict !== 'timelocked' && r.verdict !== 'rejected' && r.verdict !== 'policy-rejected').length;
+    const slipstream = armed.filter((r) => r.wouldBroadcast && r.verdict !== 'timelocked' && r.verdict !== 'rejected' && r.verdict !== 'policy-rejected' && r.broadcastVia === 'slipstream').length;
     const stale = armed.filter((r) => r.spent && r.spent.length).length;
     const timelocked = armed.filter((r) => r.verdict === 'timelocked').length;
+    const rejected = armed.filter((r) => r.verdict === 'rejected').length;
+    const policyRejected = armed.filter((r) => r.verdict === 'policy-rejected').length;
     const withMara = results.filter((r) => r.verdict === 'with-mara').length;
     // Dry-run all also flags inputs shared by two stored txs (only one can
     // confirm); archived txs are left out.
@@ -74,6 +76,8 @@ module.exports = async function nodesRoutes(ctx) {
           + (slipstream > 0 && slipstream === would ? 'submit to Slipstream' : 'broadcast')
           + (slipstream > 0 && slipstream < would ? ' (' + slipstream + ' via Slipstream)' : '')
           + (stale ? ', ' + stale + ' stale' : '') + (timelocked ? ', ' + timelocked + ' timelocked' : '')
+          + (rejected ? ', ' + rejected + ' rejected' : '')
+          + (policyRejected ? ', ' + policyRejected + ' rejected by mempool policy' : '')
           + (withMara ? ', ' + withMara + ' already broadcast to MARA via Slipstream' : '') + '.';
     return sendJson(res, 200, { ok: true, dryRun: true, results, wouldBroadcast: would > 0, overlaps, note: note + overlapNote });
   }

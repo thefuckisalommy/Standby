@@ -452,17 +452,24 @@ def run():
     # testmempoolaccept: hard consensus/script rejection vs temporary policy rejection.
     req('POST', '/__test__/mempool-reject', {'reason': 'mandatory-script-verify-flag-failed'}, base=_rpc_base)
     s, one = _dry45(_val45)
-    check('45d testmempoolaccept: consensus rejection reports verdict rejected with exact reason',
-          s == 200 and one.get('verdict') == 'rejected'
+    check('45d testmempoolaccept: consensus rejection reports verdict rejected with wouldBroadcast false and exact reason',
+          s == 200 and one.get('verdict') == 'rejected' and one.get('wouldBroadcast') is False
           and (one.get('mempoolAccept') or {}).get('allowed') is False
           and (one.get('mempoolAccept') or {}).get('kind') == 'consensus'
           and 'mandatory-script-verify-flag-failed' in (one.get('note') or ''), one)
     t_val = state_tx(_val45, base=_ab43)
     check('45d testmempoolaccept: rejection never marks the transaction stale',
           t_val and (t_val.get('release') or {}).get('status') != 'stale', t_val and t_val.get('release'))
+    s, dry_all = req('POST', '/api/broadcast/test', {}, base=_ab43)
+    check('45d testmempoolaccept: dry-run all does not report rejected txs as wouldBroadcast',
+          s == 200 and dry_all.get('wouldBroadcast') is False and 'rejected' in (dry_all.get('note') or ''), dry_all)
     s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': _val_hex}, base=_ab43)
     check('45d testmempoolaccept: preview surfaces rejection in warnings',
           s == 200 and any('mandatory-script-verify-flag-failed' in w for w in (pv.get('warnings') or [])), pv)
+    s, pv_off = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': v.craft(0, 100000), 'offline': True}, base=_ab43)
+    check('45d preview offline: skips online node checks when offline=true',
+          s == 200 and pv_off.get('fee') is None and pv_off.get('mempoolAccept') is None
+          and not any('confirmed spent' in w for w in (pv_off.get('warnings') or [])), pv_off)
 
     req('POST', '/__test__/mempool-reject', {'reason': 'dust'}, base=_rpc_base)
     s, one = _dry45(_val45)
@@ -471,11 +478,15 @@ def run():
           and (one.get('mempoolAccept') or {}).get('kind') == 'policy'
           and 'dust' in (one.get('note') or ''), one)
 
-    # testmempoolaccept: fail-open on METHOD_NOT_FOUND (-32601) and HTTP 403 (not in rpcwhitelist).
+    # testmempoolaccept: fail-open on METHOD_NOT_FOUND (-32601) and HTTP 403 (not in rpcwhitelist),
+    # and never calls testmempoolaccept twice on the same endpoint when unavailable.
     req('POST', '/__test__/mempool-reject', {'mode': 'unsupported'}, base=_rpc_base)
+    _, calls_before = req('GET', '/__test__/calls', base=_rpc_base)
     s, one = _dry45(_val45)
-    check('45d testmempoolaccept: METHOD_NOT_FOUND fails open to ready',
-          s == 200 and one.get('verdict') == 'ready' and one.get('mempoolAccept') is None, one)
+    _, calls_after = req('GET', '/__test__/calls', base=_rpc_base)
+    check('45d testmempoolaccept: METHOD_NOT_FOUND fails open to ready with only 1 RPC call',
+          s == 200 and one.get('verdict') == 'ready' and one.get('mempoolAccept') is None
+          and (calls_after.get('testmempoolaccept', 0) - calls_before.get('testmempoolaccept', 0)) == 1, (one, calls_before, calls_after))
     req('POST', '/__test__/mempool-reject', {'mode': 'forbidden'}, base=_rpc_base)
     s, one = _dry45(_val45)
     check('45d testmempoolaccept: HTTP 403 fails open to ready',

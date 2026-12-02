@@ -344,15 +344,21 @@ $('btn-btc-test-all').addEventListener('click', async function () {
     (r.results || []).forEach(function (one) {
       if (one.id) dryRunResults[one.id] = { text: 'Dry-run: ' + (one.note || one.error || ''), ok: !!one.wouldBroadcast,
         verdict: one.verdict || '',
+        hasIssues: !!(one.feeError || (one.scriptProblems && one.scriptProblems.length) || (one.missingVouts && one.missingVouts.length)),
         spent: !!(one.spent && one.spent.length), unknown: !!(one.unknown && one.unknown.length), error: !!one.error };
     });
     // Shared-input warnings reappear from the state on the next load.
-    // The summary line is amber when only timelocks stopped a broadcast
-    // (a warning), default when nothing would broadcast by choice, red
-    // only when a tx errored.
+    // The summary line is red on an error or hard consensus rejection,
+    // amber on a policy rejection or timelock, and green/default otherwise.
+    var anyRejected = (r.results || []).some(function (one) { return one.verdict === 'rejected'; });
+    var anyPolicy = (r.results || []).some(function (one) { return one.verdict === 'policy-rejected'; });
     var anyTimelocked = (r.results || []).some(function (one) { return one.verdict === 'timelocked'; });
     var anyError = (r.results || []).some(function (one) { return one.error; });
-    setMsg($('btc-all-msg'), 'Dry-run: ' + (r.note || ''), r.wouldBroadcast ? true : (anyError ? false : (anyTimelocked ? 'warn' : true)));
+    var msgKind = (anyError || anyRejected) ? false
+      : anyPolicy ? 'warn'
+      : r.wouldBroadcast ? true
+      : anyTimelocked ? 'warn' : true;
+    setMsg($('btc-all-msg'), 'Dry-run: ' + (r.note || ''), msgKind);
     await load();
     // The ones this run found spent move to Archived — pop up a
     // notice naming them (only the ones that moved in this run).

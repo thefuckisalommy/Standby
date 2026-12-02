@@ -222,21 +222,28 @@ module.exports = async function txsRoutes(ctx) {
       if (p.inputs.some((i) => inputs.includes(i.prevTxid + ':' + i.prevVout))) sharesInputWith.push(nameOf(t));
     }
     // Best-effort online checks (short timeout, completely fail-open if nodes
-    // are unreachable or unconfigured).
-    const PREVIEW_TIMEOUT_MS = 4000;
-    const withTimeout = (p) => {
-      let timer;
-      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), PREVIEW_TIMEOUT_MS); });
-      p.catch(() => {});
-      return Promise.race([p, late]).finally(() => clearTimeout(timer));
-    };
-    const endpoints = bitcoin.endpointsFor(state.settings);
-    const ttlMs = checkCadenceSecondsOf(state.settings) * 1000;
-    const [check, feeInspect, ma] = await Promise.all([
-      withTimeout(bitcoin.checkInputsUnspent(parsed, endpoints, ttlMs).catch(() => null)),
-      withTimeout(bitcoin.inspectTxFee(parsed, endpoints, PREVIEW_TIMEOUT_MS).catch(() => null)),
-      bitcoin.testMempoolAccept(hex, endpoints, { timeoutMs: PREVIEW_TIMEOUT_MS }).catch(() => null),
-    ]);
+    // are unreachable or unconfigured). Skipped when offline: true (e.g.
+    // file-chooser PSBT extraction, which only fills the textarea before the
+    // pre-save preview runs).
+    let check = null;
+    let feeInspect = null;
+    let ma = null;
+    if (body.offline !== true) {
+      const PREVIEW_TIMEOUT_MS = 4000;
+      const withTimeout = (p) => {
+        let timer;
+        const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), PREVIEW_TIMEOUT_MS); });
+        p.catch(() => {});
+        return Promise.race([p, late]).finally(() => clearTimeout(timer));
+      };
+      const endpoints = bitcoin.endpointsFor(state.settings);
+      const ttlMs = checkCadenceSecondsOf(state.settings) * 1000;
+      [check, feeInspect, ma] = await Promise.all([
+        withTimeout(bitcoin.checkInputsUnspent(parsed, endpoints, ttlMs).catch(() => null)),
+        withTimeout(bitcoin.inspectTxFee(parsed, endpoints, PREVIEW_TIMEOUT_MS).catch(() => null)),
+        bitcoin.testMempoolAccept(hex, endpoints, { timeoutMs: PREVIEW_TIMEOUT_MS }).catch(() => null),
+      ]);
+    }
     const warnings = [];
     if (check) {
       if (check.spent && check.spent.length) {

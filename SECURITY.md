@@ -51,7 +51,7 @@ An RPC node's username and password are stored in the app's state (owner-only) a
 
 ```
 rpcauth=standby:<salt>$<hash>
-rpcwhitelist=standby:getblockcount,getindexinfo,gettxout,gettxspendingprevout,getrawtransaction,getblockheader,estimatesmartfee,sendrawtransaction
+rpcwhitelist=standby:getblockcount,getindexinfo,gettxout,gettxspendingprevout,getrawtransaction,getblockheader,estimatesmartfee,testmempoolaccept,sendrawtransaction
 ```
 
 RPC is plain HTTP unless you put TLS in front of it: keep it on your LAN or Tailscale.

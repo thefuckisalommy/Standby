@@ -349,7 +349,9 @@ function txvTxBlock(it, t, i, overlaps) {
   }
   if (t.release || t.broadcasted) b.appendChild(mkEl('div', broadcastLineCls(t) + ' txv-txl', txReleaseLine(t)));
   var dr = dryRunResults[t.id];
-  if (dr && dr.verdict === 'timelocked') b.appendChild(mkEl('div', 'txv-txw', dr.text));
+  if (dr && (dr.verdict === 'timelocked' || dr.verdict === 'rejected' || dr.verdict === 'policy-rejected' || dr.hasIssues)) {
+    b.appendChild(mkEl('div', 'txv-txw', dr.text));
+  }
   (overlaps[t.id] || []).forEach(function (w) {
     var n = String(w.others).split(', ').length;
     var line = mkEl('div', 'txv-txw', 'Shares an input with ' + (n > 2 ? n + ' other transactions' : w.others) + ': only one of them can confirm.');

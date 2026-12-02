@@ -354,6 +354,12 @@ function txStatus(tx) {
   if (dr && dr.verdict === 'timelocked') {
     return { label: 'Timelocked', cls: 'warn', settled: false, pending: false };
   }
+  if (dr && dr.verdict === 'rejected') {
+    return { label: 'Rejected', cls: 'bad', settled: false, pending: false };
+  }
+  if (dr && dr.verdict === 'policy-rejected') {
+    return { label: 'Policy', cls: 'warn', settled: false, pending: false };
+  }
   if (dr && dr.error) return { label: 'Node Failure', cls: 'warn', settled: false, pending: false };
   // Unconfirmed-spend warning: the card stays active and broadcasts are
   // still attempted; the server clears it on a clean check or turns it
@@ -630,6 +636,7 @@ async function dryRunSet(id) {
     (r.results || []).forEach(function (one) {
       if (one.id) dryRunResults[one.id] = { text: 'Dry-run: ' + (one.note || one.error || r.note || ''), ok: !!one.wouldBroadcast,
         verdict: one.verdict || '',
+        hasIssues: !!(one.feeError || (one.scriptProblems && one.scriptProblems.length) || (one.missingVouts && one.missingVouts.length)),
         spent: !!(one.spent && one.spent.length), unknown: !!(one.unknown && one.unknown.length), error: !!one.error };
     });
     await load();

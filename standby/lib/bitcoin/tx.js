@@ -64,8 +64,8 @@ const parseCache = new Map();
 // Parse a raw signed transaction (legacy or segwit) and compute its txid.
 // Throws on anything that is not a well-formed transaction. Returns:
 // { txid, version, segwit, inputs, outputs, totalOutSats, locktime, size, vsize }
-function parseTx(hex) {
-  if (typeof hex === 'string') {
+function parseTxInternal(hex, allowCoinbase) {
+  if (!allowCoinbase && typeof hex === 'string') {
     const hit = parseCache.get(hex);
     if (hit) return hit;
   }
@@ -98,7 +98,7 @@ function parseTx(hex) {
     const prevTxid = Buffer.from(buf.subarray(off, off + 32)).reverse().toString('hex');
     off += 32;
     const prevVout = buf.readUInt32LE(off); off += 4;
-    if (prevTxid === NULL_TXID && prevVout === 0xffffffff) {
+    if (!allowCoinbase && prevTxid === NULL_TXID && prevVout === 0xffffffff) {
       throw new Error('coinbase transactions cannot be broadcast');
     }
     const outpointKey = prevTxid + ':' + prevVout;
@@ -182,9 +182,15 @@ function parseTx(hex) {
     // 4), where base is the `stripped` serialization without witness data.
     vsize: segwit ? Math.ceil((3 * stripped.length + buf.length) / 4) : buf.length,
   });
-  if (parseCache.size >= PARSE_CACHE_MAX) parseCache.delete(parseCache.keys().next().value);
-  parseCache.set(hex, out);
+  if (!allowCoinbase) {
+    if (parseCache.size >= PARSE_CACHE_MAX) parseCache.delete(parseCache.keys().next().value);
+    parseCache.set(hex, out);
+  }
   return out;
+}
+
+function parseTx(hex) {
+  return parseTxInternal(hex, false);
 }
 
 // Per-input scripts as Buffers: [{ scriptSig: Buffer, witness: Buffer[] }].
@@ -230,7 +236,14 @@ function isValidPubkey(buf) {
 
 const VALID_SIGHASH_TYPES = new Set([0x01, 0x02, 0x03, 0x81, 0x82, 0x83]);
 
-// Strict DER-encoded ECDSA signature plus 1-byte Bitcoin sighash flag.
+function validDerInt(buf, off, len) {
+  if (len <= 0) return false;
+  if (buf[off] & 0x80) return false; // negative integers are forbidden (BIP 66)
+  if (len > 1 && buf[off] === 0x00 && !(buf[off + 1] & 0x80)) return false; // superfluous leading 0x00
+  return true;
+}
+
+// Strict BIP 66 DER-encoded ECDSA signature plus 1-byte Bitcoin sighash flag.
 // Returns { sighash } if structurally valid, or null.
 function parseDerEcdsaSig(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 9 || buf.length > 73) return null;
@@ -240,13 +253,24 @@ function parseDerEcdsaSig(buf) {
   if (buf[2] !== 0x02) return null;
   const rLen = buf[3];
   if (rLen === 0 || 4 + rLen + 2 > buf.length - 1) return null;
+  if (!validDerInt(buf, 4, rLen)) return null;
   const sOff = 4 + rLen;
   if (buf[sOff] !== 0x02) return null;
   const sLen = buf[sOff + 1];
   if (sLen === 0 || sOff + 2 + sLen !== buf.length - 1) return null;
+  if (!validDerInt(buf, sOff + 2, sLen)) return null;
   const sighash = buf[buf.length - 1];
   if (!VALID_SIGHASH_TYPES.has(sighash)) return null;
   return { sighash };
+}
+
+// BIP 341 Taproot Schnorr signature: 64 bytes (SIGHASH_DEFAULT) or 65 bytes
+// ending in a valid explicit sighash type (0x00 is consensus-invalid for 65B).
+function isValidTaprootSig(buf) {
+  if (!Buffer.isBuffer(buf)) return false;
+  if (buf.length === 64) return true;
+  if (buf.length === 65) return VALID_SIGHASH_TYPES.has(buf[64]);
+  return false;
 }
 
 function u32le(n) { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; }
@@ -330,8 +354,10 @@ function parseMultisigScript(script) {
 function inputScriptPubKey(inputMap, prevVout, expectedPrevTxid) {
   const wit = inputMap.find((e) => e.type === 0x01);
   let witScript = null;
+  let witValue = null;
   if (wit) {
     if (wit.value.length < 8) throw new Error('witness_utxo is truncated');
+    witValue = wit.value.readBigUInt64LE(0);
     let off = 8;
     const sl = readVarint(wit.value, off); off += sl.size;
     if (off + sl.value > wit.value.length) throw new Error('witness_utxo script overruns its value');
@@ -340,9 +366,10 @@ function inputScriptPubKey(inputMap, prevVout, expectedPrevTxid) {
   }
   const nonwit = inputMap.find((e) => e.type === 0x00);
   let nonwitScript = null;
+  let nonwitValue = null;
   if (nonwit) {
     let prev;
-    try { prev = parseTx(nonwit.value.toString('hex')); }
+    try { prev = parseTxInternal(nonwit.value.toString('hex'), true); }
     catch (e) { throw new Error('non_witness_utxo does not parse: ' + e.message); }
     if (expectedPrevTxid && prev.txid !== expectedPrevTxid) {
       throw new Error('non_witness_utxo txid does not match input prevTxid');
@@ -350,6 +377,12 @@ function inputScriptPubKey(inputMap, prevVout, expectedPrevTxid) {
     const out = prev.outputs[prevVout];
     if (!out) throw new Error('non_witness_utxo has no output ' + prevVout);
     nonwitScript = Buffer.from(out.script, 'hex');
+    nonwitValue = BigInt(out.value);
+  }
+  if (witScript && nonwitScript) {
+    if (!witScript.equals(nonwitScript) || witValue !== nonwitValue) {
+      throw new Error('witness_utxo does not match non_witness_utxo output');
+    }
   }
   return witScript || nonwitScript || null;
 }
@@ -405,8 +438,8 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
     } else if (isP2tr) {
       if (!hasWit) throw new Error(at + ' is a P2TR input with no final_scriptWitness, so it is not fully signed');
       if (hasSig) throw new Error(at + ' is a P2TR input with a final_scriptSig, which it should not have');
-      if (witItems.length === 1 && witItems[0].length !== 64 && witItems[0].length !== 65) {
-        throw new Error(at + ' is a P2TR key-path input whose final_scriptWitness signature is not 64 or 65 bytes');
+      if (witItems.length === 1 && !isValidTaprootSig(witItems[0])) {
+        throw new Error(at + ' is a P2TR key-path input whose final_scriptWitness signature is malformed (must be 64 or 65 bytes with a valid sighash)');
       }
     } else {
       // Unknown script type or no spent-output info: accept if
@@ -517,8 +550,8 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
   if (scriptPubKey.length === 34 && scriptPubKey[0] === 0x51 && scriptPubKey[1] === 0x20) {
     const tapSig = inputMap.find((e) => e.type === 0x13 && e.keydata.length === 0);
     if (!tapSig) throw new Error(at + ' is missing its taproot signature (has 0 of 1)');
-    if (tapSig.value.length !== 64 && tapSig.value.length !== 65) {
-      throw new Error(at + ' has a malformed taproot key-path signature (must be 64 or 65 bytes)');
+    if (!isValidTaprootSig(tapSig.value)) {
+      throw new Error(at + ' has a malformed taproot key-path signature (must be 64 or 65 bytes with a valid sighash)');
     }
     return { scriptSig: Buffer.alloc(0), witness: [tapSig.value] };
   }
@@ -902,8 +935,13 @@ function checkInputAgainstPrevout(inputScripts, parentScriptPubKeyHex, inputInde
       if (pushes.length !== 1) problems.push(label + ' spends a P2SH-P2WPKH output but scriptSig has extra pushes beyond the redeemScript');
       if (wit.length !== 2) {
         problems.push(label + ' spends a P2SH-P2WPKH output but witness has ' + wit.length + ' item(s) instead of 2');
-      } else if (!hash160(wit[1]).equals(redeem.subarray(2, 22))) {
-        problems.push(label + ' spends a P2SH-P2WPKH output but the witness pubkey hash does not match the redeemScript');
+      } else {
+        const pk = wit[1];
+        if (pk.length !== 33 || (pk[0] !== 0x02 && pk[0] !== 0x03)) {
+          problems.push(label + ' spends a P2SH-P2WPKH output but the witness pubkey is not a 33-byte compressed key');
+        } else if (!hash160(pk).equals(redeem.subarray(2, 22))) {
+          problems.push(label + ' spends a P2SH-P2WPKH output but the witness pubkey hash does not match the redeemScript');
+        }
       }
       return problems;
     }
@@ -917,6 +955,11 @@ function checkInputAgainstPrevout(inputScripts, parentScriptPubKeyHex, inputInde
         const whash = crypto.createHash('sha256').update(wscript).digest();
         if (!whash.equals(redeem.subarray(2, 34))) {
           problems.push(label + ' spends a P2SH-P2WSH output but the witnessScript hash does not match the redeemScript');
+        } else {
+          const wms = parseMultisigScript(wscript);
+          if (wms && wit.length < wms.m + 2) {
+            problems.push(label + ' spends a P2SH-P2WSH ' + wms.m + '-of-' + wms.pubkeys.length + ' multisig output but witness has ' + wit.length + ' item(s) (expected at least ' + (wms.m + 2) + ')');
+          }
         }
       }
       return problems;
@@ -957,8 +1000,12 @@ function checkInputAgainstPrevout(inputScripts, parentScriptPubKeyHex, inputInde
     if (sigBuf.length > 0) problems.push(label + ' spends a P2TR output but has a non-empty scriptSig');
     if (wit.length === 0) {
       problems.push(label + ' spends a P2TR output but has an empty witness');
-    } else if (wit.length === 1 && wit[0].length !== 64 && wit[0].length !== 65) {
-      problems.push(label + ' spends a P2TR output (key-path) but the witness signature is ' + wit[0].length + ' bytes instead of 64 or 65');
+    } else if (wit.length === 1 && !isValidTaprootSig(wit[0])) {
+      if (wit[0].length === 65) {
+        problems.push(label + ' spends a P2TR output (key-path) but the 65-byte witness signature has an invalid sighash byte (0x' + wit[0][64].toString(16).padStart(2, '0') + ')');
+      } else {
+        problems.push(label + ' spends a P2TR output (key-path) but the witness signature is ' + wit[0].length + ' bytes instead of 64 or 65');
+      }
     }
     return problems;
   }
@@ -999,24 +1046,37 @@ function txValidationWarnings(parsed, inputScripts, feeInfo) {
       continue;
     }
 
-    const candidates = [];
-    if (sigBuf.length > 0) {
-      const pushes = parseScriptPushes(sigBuf);
-      if (pushes) candidates.push(...pushes);
-    }
-    if (wit.length > 0) candidates.push(...wit);
-
     let hasPlausibleSig = false;
     let sawNone = false;
     let sawSingle = false;
-    for (const item of candidates) {
+    const recordSighash = (sh) => {
+      if (sh === 0x02 || sh === 0x82) sawNone = true;
+      else if (sh === 0x03 || sh === 0x83) sawSingle = true;
+    };
+
+    // Legacy scriptSig can carry DER ECDSA signatures only (never Schnorr,
+    // so a 65-byte uncompressed pubkey in scriptSig never fools the check).
+    if (sigBuf.length > 0) {
+      const pushes = parseScriptPushes(sigBuf);
+      if (pushes) {
+        for (const item of pushes) {
+          const der = parseDerEcdsaSig(item);
+          if (der) {
+            hasPlausibleSig = true;
+            recordSighash(der.sighash);
+          }
+        }
+      }
+    }
+    // Witness items can carry DER ECDSA signatures or BIP 341 Schnorr signatures.
+    for (const item of wit) {
       const der = parseDerEcdsaSig(item);
       if (der) {
         hasPlausibleSig = true;
-        if (der.sighash === 0x02 || der.sighash === 0x82) sawNone = true;
-        else if (der.sighash === 0x03 || der.sighash === 0x83) sawSingle = true;
-      } else if (item.length === 64 || item.length === 65) {
+        recordSighash(der.sighash);
+      } else if (isValidTaprootSig(item)) {
         hasPlausibleSig = true;
+        if (item.length === 65) recordSighash(item[64]);
       }
     }
     if (!hasPlausibleSig) {
