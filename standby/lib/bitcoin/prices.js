@@ -58,7 +58,7 @@ function priceFromPath(data, path) {
   for (const st of steps) {
     if (cur === null || cur === undefined) return undefined;
     if (st.key !== null) {
-      if (typeof cur !== 'object') return undefined;
+      if (typeof cur !== 'object' || !Object.hasOwn(cur, st.key)) return undefined;
       cur = cur[st.key];
     }
     if (st.index !== null) {
@@ -202,7 +202,7 @@ function combinePriceReadings(readings, agreementPct) {
   const valid = [];
   for (const slot of ['source1', 'source2']) {
     const r = (readings || {})[slot];
-    if (r && typeof r.price === 'number' && Number.isFinite(r.price)) {
+    if (r && typeof r.price === 'number' && Number.isFinite(r.price) && r.price > 0) {
       valid.push({ slot, label: r.label || r.provider || slot, price: r.price });
     }
   }

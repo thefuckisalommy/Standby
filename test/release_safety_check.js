@@ -395,6 +395,82 @@ let receiver;
     assert.equal(mode.toString(8), '600', 'the rewritten lock keeps mode 0600');
     console.log('PASS the instance lock keeps mode 0600 when rewritten');
   }
+
+  // Price path prototype traversal & two-zero agreement checks.
+  const bPrices = mod('bitcoin/prices');
+  assert.strictEqual(bPrices.priceFromPath({ a: 1 }, 'constructor.length'), undefined, 'prototype property is not traversed');
+  assert.strictEqual(bPrices.priceFromPath({ a: { b: 42 } }, 'a.b'), 42, 'own nested property resolves');
+  const zeroComb = bPrices.combinePriceReadings({
+    source1: { price: 0, label: 'A' },
+    source2: { price: 0, label: 'B' },
+  }, 5);
+  assert.equal(zeroComb.valid, false, 'two zero prices must not agree via 0/0 = NaN');
+  console.log('PASS priceFromPath blocks prototype traversal and combinePriceReadings rejects zero prices');
+
+  // Truncated HTTP response in net.requestText and bounded outspendCache eviction
+  // (run in a child process because this process stubs net.requestText).
+  const netCacheScript = `
+    const http = require('http');
+    const net = require('net');
+    const lib = (p) => require(${JSON.stringify(path.join(__dirname, '..', 'standby', 'lib'))} + '/' + p);
+    (async () => {
+      const out = {};
+      // 1. Truncated HTTP response is rejected by net.requestText.
+      const truncSrv = net.createServer((sock) => {
+        sock.once('data', () => {
+          sock.write('HTTP/1.1 200 OK\\r\\nContent-Length: 100\\r\\n\\r\\npartial');
+          sock.destroy();
+        });
+      });
+      await new Promise((r) => truncSrv.listen(0, '127.0.0.1', r));
+      try {
+        await lib('net').requestText({ protocol: 'http:', hostname: '127.0.0.1', port: truncSrv.address().port, path: '/', method: 'GET', timeoutMs: 2000 });
+        out.truncErr = null;
+      } catch (e) {
+        out.truncErr = e.message;
+      } finally {
+        await new Promise((r) => truncSrv.close(r));
+      }
+
+      // 2. Bounded outspendCache: filling past 5000 entries evicts oldest entries.
+      const outspends = lib('bitcoin/outspends');
+      outspends.clearOutspendCache();
+      let batchCalls = 0;
+      let singCalls = 0;
+      const cacheSrv = http.createServer((req, res) => {
+        if (req.url.endsWith('/outspends')) {
+          batchCalls++;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(Array.from({ length: 5005 }, () => ({ spent: false }))));
+          return;
+        }
+        singCalls++;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ spent: false }));
+      });
+      await new Promise((r) => cacheSrv.listen(0, '127.0.0.1', r));
+      try {
+        const base = 'http://127.0.0.1:' + cacheSrv.address().port;
+        const txid = '11'.repeat(32);
+        await outspends.checkOutspends(txid, [{ label: 'primary', base }]);
+        out.batchCalls = batchCalls;
+        await outspends.mempoolOutspend(txid, 5004, base, 60000, true);
+        out.singAfterNewest = singCalls;
+        await outspends.mempoolOutspend(txid, 0, base, 60000, true);
+        out.singAfterOldest = singCalls;
+      } finally {
+        outspends.clearOutspendCache();
+        await new Promise((r) => cacheSrv.close(r));
+      }
+      console.log(JSON.stringify(out));
+    })().catch((e) => { console.error(e); process.exit(1); });`;
+  const ncGot = JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', netCacheScript], { encoding: 'utf8', env: { ...process.env, DATA_DIR: data } }).trim());
+  assert.ok(ncGot.truncErr && /aborted|truncated|prematurely|hang up|ECONNRESET/i.test(ncGot.truncErr), 'truncated response must reject: ' + ncGot.truncErr);
+  console.log('PASS net.requestText rejects truncated HTTP responses');
+  assert.equal(ncGot.batchCalls, 1);
+  assert.equal(ncGot.singAfterNewest, 0, 'newest outspend entry stays cached');
+  assert.equal(ncGot.singAfterOldest, 1, 'oldest outspend entry was evicted past 5000 cap');
+  console.log('PASS outspendCache evicts oldest entries past 5000');
 })().catch((e) => { console.error(e); process.exitCode = 1; }).finally(async () => {
   if (receiver) await new Promise((resolve) => receiver.close(resolve));
   fs.rmSync(data, { recursive: true, force: true });

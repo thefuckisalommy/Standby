@@ -6,8 +6,8 @@
 
 const rpc = require('../rpc');
 const { appendBroadcastLog } = require('../store');
-const { timelockedUntil, parseTx, checkInputAgainstPrevout, txValidationWarnings } = require('./tx');
-const { mempoolHostLabel, mempoolReq, mempoolTxStatus, mempoolTipHeight, testMempoolAccept } = require('./nodes');
+const { timelockedUntil, relativeTimelockedUntil, parseTx, checkInputAgainstPrevout, txValidationWarnings } = require('./tx');
+const { mempoolHostLabel, mempoolReq, mempoolTxStatus, getTipHeight, testMempoolAccept } = require('./nodes');
 const { checkInputsUnspent } = require('./outspends');
 
 // Classify a Bitcoin Core testmempoolaccept reject-reason as a temporary/policy
@@ -22,8 +22,16 @@ function classifyMempoolRejection(reason) {
   return 'policy';
 }
 
+function hasRelativeHeightLock(parsed) {
+  return (parsed.version | 0) >= 2 && (parsed.inputs || []).some((i) => {
+    const seq = i.sequence >>> 0;
+    return (seq & 0x80000000) === 0 && (seq & 0x00400000) === 0 && (seq & 0x0000ffff) > 0;
+  });
+}
+
 async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
   const parsed = parseTx(tx.hex);
+  const now = new Date();
   // Input check, parent fee/script lookup, and RPC testmempoolaccept are
   // independent: start all three together (attach catches so a failed input
   // check never leaves unhandled rejections).
@@ -41,34 +49,44 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
   //   broadcast is still attempted
   // - conflict: an input spent by an unconfirmed transaction; a warning,
   //   still attempted
-  // - timelocked: locktime not yet passed; attempted, rejected and retried
-  //   until it passes
+  // - timelocked: absolute nLockTime or BIP 68 relative nSequence lock not
+  //   yet passed; attempted, rejected and retried until it passes
   // - broadcast: the node already has our txid; nothing to send
   // - blocked: an input spent by a confirmed transaction; stale
   // - rejected / policy-rejected: inputs unspent, but Bitcoin Core's
   //   testmempoolaccept rejected the transaction (consensus/script vs policy);
   //   never recorded as stale
   // Precedence: blocked, broadcast, timelocked, conflict, unknown. The tip
-  // is fetched only for a height locktime with a live sequence; if that
-  // fetch fails the timelock check is skipped and the broadcast decides.
-  let timelock = { timelocked: false, until: null };
-  if (parsed.locktime && parsed.locktime < 500000000
-    && (parsed.inputs || []).some((i) => (i.sequence >>> 0) !== 0xffffffff)) {
-    let tipHeight = null;
-    try { tipHeight = await mempoolTipHeight(check.checkedBase); } catch { tipHeight = null; }
-    timelock = timelockedUntil(parsed, tipHeight, new Date());
-  } else if (parsed.locktime && parsed.locktime >= 500000000
-    && (parsed.inputs || []).some((i) => (i.sequence >>> 0) !== 0xffffffff)) {
-    timelock = timelockedUntil(parsed, null, new Date());
+  // is fetched only when an absolute height locktime or BIP 68 height-based
+  // relative lock is present; if that fetch fails across all endpoints the
+  // height-lock check is skipped and the broadcast decides.
+  const needsAbsHeightTip = !!(parsed.locktime && parsed.locktime < 500000000
+    && (parsed.inputs || []).some((i) => (i.sequence >>> 0) !== 0xffffffff));
+  const needsRelHeightTip = hasRelativeHeightLock(parsed);
+  let tipHeight = null;
+  if (needsAbsHeightTip || needsRelHeightTip) {
+    const eps = Array.isArray(endpoints) ? endpoints : [];
+    const checkedEp = eps.find((e) => e && e.base === check.checkedBase)
+      || (check.checkedBase ? { label: check.checkedVia || 'primary', base: check.checkedBase } : null);
+    const tipEndpoints = checkedEp
+      ? [checkedEp, ...eps.filter((e) => e && e.base !== checkedEp.base)]
+      : eps;
+    try { tipHeight = await getTipHeight(tipEndpoints); } catch { tipHeight = null; }
+  }
+  // The fee, parent statuses/script checks, and RPC testmempoolaccept settle
+  // here (mempoolPromise already tries every configured RPC endpoint).
+  const [feeInspect, ma] = await Promise.all([feePromise, mempoolPromise]);
+  let timelock = timelockedUntil(parsed, tipHeight, now);
+  if (!timelock.timelocked && feeInspect && Array.isArray(feeInspect.inputs)) {
+    const parentStatuses = feeInspect.inputs.map((inp) => (inp && inp.parentStatus) || null);
+    const relLock = relativeTimelockedUntil(parsed, parentStatuses, tipHeight, now);
+    if (relLock.timelocked) timelock = relLock;
   }
   const baseVerdict = check.spent.length ? 'blocked'
     : check.own.length ? 'broadcast'
     : timelock.timelocked ? 'timelocked'
     : check.conflict.length ? 'conflict'
     : check.unknown.length ? 'unknown' : 'ready';
-  // The fee, parent script checks, and RPC testmempoolaccept settle here
-  // (mempoolPromise already tries every configured RPC endpoint).
-  const [feeInspect, ma] = await Promise.all([feePromise, mempoolPromise]);
   const mempoolAccept = ma
     ? { allowed: ma.allowed, rejectReason: ma.rejectReason, ...(ma.allowed ? {} : { kind: classifyMempoolRejection(ma.rejectReason) }) }
     : null;
@@ -82,6 +100,15 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
   const viaSlipstream = tx.broadcastVia === 'slipstream';
   const attempt = viaSlipstream ? 'a submission to Slipstream (MARA)' : 'a broadcast';
   const rejecter = viaSlipstream ? 'Slipstream' : 'the node';
+  const timelockNote = () => {
+    if (timelock.relative) {
+      const desc = typeof timelock.until === 'number'
+        ? 'until block ' + timelock.until
+        : (timelock.until instanceof Date ? 'until ' + timelock.until.toISOString() : '(' + timelock.reason + ')');
+      return 'This transaction has a BIP 68 relative timelock ' + desc + ' — ' + rejecter + ' would reject it as non-BIP68-final until then, so ' + attempt + ' would be attempted and rejected; it will be retried on the next hourly check. ' + viaNote;
+    }
+    return 'This transaction is timelocked until ' + (typeof timelock.until === 'number' ? 'block ' + timelock.until : timelock.until.toISOString()) + ' — ' + rejecter + ' would reject it as non-final until then, so ' + attempt + ' would be attempted and rejected; it will be retried on the next hourly check. ' + viaNote;
+  };
   let note = verdict === 'ready'
     ? 'All ' + check.checked + ' input(s) unspent — ' + attempt + ' would be attempted. ' + viaNote
     : verdict === 'rejected'
@@ -93,7 +120,7 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
           : verdict === 'broadcast'
             ? 'This transaction is already out there — the node knows its txid, in the mempool or a block — so it is recorded as broadcast. Nothing was sent. ' + viaNote
             : verdict === 'timelocked'
-              ? 'This transaction is timelocked until ' + (typeof timelock.until === 'number' ? 'block ' + timelock.until : timelock.until.toISOString()) + ' — ' + rejecter + ' would reject it as non-final until then, so ' + attempt + ' would be attempted and rejected; it will be retried on the next hourly check. ' + viaNote
+              ? timelockNote()
               : verdict === 'conflict'
               ? check.conflict.some((c) => c.unverified)
                 ? check.conflict.length + ' input(s) are spent by another transaction, and this node cannot say whether that spend is confirmed, so it is treated as unconfirmed — this transaction stays active with a warning and ' + attempt + ' will still be attempted. ' + viaNote
@@ -149,7 +176,7 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
     wouldBroadcast,
     verdict,
     broadcastVia: tx.broadcastVia === 'slipstream' ? 'slipstream' : 'public',
-    timelockedUntil: timelock.timelocked ? (timelock.until instanceof Date ? timelock.until.toISOString() : timelock.until) : null,
+    timelockedUntil: (timelock.timelocked && timelock.until != null) ? (timelock.until instanceof Date ? timelock.until.toISOString() : timelock.until) : null,
     txid: tx.txid,
     fee,
     feeError,
@@ -287,13 +314,20 @@ async function inspectTxFee(parsed, endpoints, timeoutMs = FEE_LOOKUP_TIMEOUT_MS
       const inp = parsed.inputs[i];
       const p = parentByTxid.get(inp.prevTxid);
       if (p && p.kind === 'tx') {
+        const parentStatus = p.tx.status
+          ? {
+            confirmed: !!p.tx.status.confirmed,
+            blockHeight: Number.isFinite(p.tx.status.block_height) ? p.tx.status.block_height : null,
+            blockTime: Number.isFinite(p.tx.status.block_time) ? p.tx.status.block_time : null,
+          }
+          : null;
         const vouts = Array.isArray(p.tx.vout) ? p.tx.vout : null;
         if (!vouts) {
-          inputs.push({ ok: false, reason: 'unreachable', prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i });
+          inputs.push({ ok: false, reason: 'unreachable', prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i, parentStatus });
           continue;
         }
         if (inp.prevVout >= vouts.length) {
-          const mv = { ok: false, reason: 'missing-vout', prevTxid: inp.prevTxid, prevVout: inp.prevVout, voutCount: vouts.length, inputIndex: i };
+          const mv = { ok: false, reason: 'missing-vout', prevTxid: inp.prevTxid, prevVout: inp.prevVout, voutCount: vouts.length, inputIndex: i, parentStatus };
           inputs.push(mv);
           missingVouts.push(mv);
           continue;
@@ -305,9 +339,9 @@ async function inspectTxFee(parsed, endpoints, timeoutMs = FEE_LOOKUP_TIMEOUT_MS
           scriptProblems.push(...checkInputAgainstPrevout(inp, scriptpubkey, i));
         }
         if (value !== null) {
-          inputs.push({ ok: true, value, scriptpubkey, inputIndex: i });
+          inputs.push({ ok: true, value, scriptpubkey, inputIndex: i, parentStatus });
         } else {
-          inputs.push({ ok: false, reason: 'unreachable', prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i });
+          inputs.push({ ok: false, reason: 'unreachable', prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i, parentStatus });
         }
       } else if (p && p.kind === 'prevouts') {
         const pv = p.prevouts.get(inp.prevVout);

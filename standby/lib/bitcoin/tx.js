@@ -27,6 +27,76 @@ function timelockedUntil(tx, tipHeight, now) {
   return now.getTime() < locktime * 1000 ? { timelocked: true, until } : { timelocked: false, until: null };
 }
 
+// BIP 68 relative timelocks (nSequence) for version >= 2 transactions.
+// parentStatusByInput[i] is { confirmed, blockHeight, blockTime } or null
+// (unknown parents are skipped, fail-open). Returns { timelocked, relative,
+// until, reason }.
+function relativeTimelockedUntil(parsed, parentStatusByInput, tipHeight, now) {
+  const none = { timelocked: false, relative: false, until: null, reason: null };
+  if (!parsed || (parsed.version | 0) < 2) return none;
+  const inputs = parsed.inputs || [];
+  let maxHeight = null;
+  let maxTimeMs = null;
+  let unconfirmedLock = null;
+  for (let i = 0; i < inputs.length; i++) {
+    const seq = inputs[i].sequence >>> 0;
+    if ((seq & 0x80000000) !== 0) continue; // disable flag set
+    const isTime = (seq & 0x00400000) !== 0;
+    const val = seq & 0x0000ffff;
+    if (val === 0) continue;
+    const ps = parentStatusByInput && parentStatusByInput[i];
+    if (!ps) continue;
+    if (ps.confirmed === false) {
+      if (!unconfirmedLock) {
+        unconfirmedLock = {
+          timelocked: true,
+          relative: true,
+          until: null,
+          reason: isTime
+            ? ('parent unconfirmed + ' + (val * 512) + 's relative lock')
+            : ('parent unconfirmed + ' + val + ' block(s) relative lock'),
+        };
+      }
+      continue;
+    }
+    if (!isTime) {
+      if (ps.blockHeight != null && tipHeight != null) {
+        // Parent confirmed at H with relative lock N is final for next block
+        // (tipHeight + 1) once tipHeight >= H + N - 1, i.e. mineable in H + N.
+        if (tipHeight < ps.blockHeight + val - 1) {
+          const untilH = ps.blockHeight + val;
+          if (maxHeight === null || untilH > maxHeight) maxHeight = untilH;
+        }
+      }
+    } else if (ps.blockTime != null) {
+      const unlockMs = (ps.blockTime + val * 512) * 1000;
+      if (now.getTime() < unlockMs) {
+        if (maxTimeMs === null || unlockMs > maxTimeMs) maxTimeMs = unlockMs;
+      }
+    }
+  }
+  if (maxHeight !== null && maxTimeMs !== null) {
+    // Both a height lock and a time lock are active: pick the one estimated
+    // to expire later (~10 min per block).
+    const blocksLeft = Math.max(0, maxHeight - tipHeight);
+    const estHeightMs = now.getTime() + blocksLeft * 600000;
+    if (estHeightMs >= maxTimeMs) {
+      return { timelocked: true, relative: true, until: maxHeight, reason: 'block ' + maxHeight };
+    }
+    const d = new Date(maxTimeMs);
+    return { timelocked: true, relative: true, until: d, reason: d.toISOString() };
+  }
+  if (maxHeight !== null) {
+    return { timelocked: true, relative: true, until: maxHeight, reason: 'block ' + maxHeight };
+  }
+  if (maxTimeMs !== null) {
+    const d = new Date(maxTimeMs);
+    return { timelocked: true, relative: true, until: d, reason: d.toISOString() };
+  }
+  if (unconfirmedLock) return unconfirmedLock;
+  return none;
+}
+
 const MAX_MONEY = 2100000000000000n;
 const NULL_TXID = '00'.repeat(32);
 
@@ -424,6 +494,11 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
         // the signature + pubkey in the witness.
         if (!hasSig) throw new Error(at + ' is a P2SH-P2WPKH input with no final_scriptSig, so it is not fully signed');
         if (!hasWit) throw new Error(at + ' is a P2SH-P2WPKH input with no final_scriptWitness, so it is not fully signed');
+      } else if (redeem && redeem.length === 34 && redeem[0] === 0x00 && redeem[1] === 0x20) {
+        // P2SH-P2WSH: the redeem script goes in the scriptSig,
+        // the witness stack (ending with witnessScript) in the witness.
+        if (!hasSig) throw new Error(at + ' is a P2SH-P2WSH input with no final_scriptSig, so it is not fully signed');
+        if (!hasWit) throw new Error(at + ' is a P2SH-P2WSH input with no final_scriptWitness, so it is not fully signed');
       } else if (redeem && parseMultisigScript(redeem)) {
         if (!hasSig) throw new Error(at + ' is a P2SH multisig input with no final_scriptSig, so it is not fully signed');
         if (hasWit) throw new Error(at + ' is a P2SH multisig input with a final_scriptWitness, which it should not have');
@@ -497,6 +572,34 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
       const found = sigForHash(redeem.subarray(2, 22));
       if (!found) throw new Error(at + ' is missing its signature (has 0 of 1)');
       return { scriptSig: pushData(redeem), witness: [found.sig, found.pubkey] };
+    }
+    // P2SH-P2WSH: the redeem script is itself a P2WSH script (00 20 <32>).
+    if (redeem.length === 34 && redeem[0] === 0x00 && redeem[1] === 0x20) {
+      const witEntry = inputMap.find((e) => e.type === 0x05);
+      if (!witEntry) throw new Error(at + ' is a P2SH-P2WSH input with no witness_script, so it cannot be finalized');
+      const wscript = witEntry.value;
+      const hash = crypto.createHash('sha256').update(wscript).digest();
+      if (!hash.equals(redeem.subarray(2, 34))) {
+        throw new Error(at + ' has a witness_script that does not match the redeem_script');
+      }
+      const wms = parseMultisigScript(wscript);
+      if (wms) {
+        const sigs = [];
+        for (const pk of wms.pubkeys) {
+          const sig = sigFor(pk);
+          if (sig) sigs.push(sig);
+          if (sigs.length === wms.m) break;
+        }
+        if (sigs.length < wms.m) throw new Error(at + ' is missing ' + (wms.m - sigs.length) + ' of ' + wms.m + ' signatures (has ' + sigs.length + ' of ' + wms.m + ')');
+        return { scriptSig: pushData(redeem), witness: [Buffer.alloc(0), ...sigs, wscript] };
+      }
+      if (wscript.length === 35 && wscript[0] === 0x21 && wscript[34] === 0xac) {
+        const pk = wscript.subarray(1, 34);
+        const sig = sigFor(pk);
+        if (!sig) throw new Error(at + ' is missing its signature (has 0 of 1)');
+        return { scriptSig: pushData(redeem), witness: [sig, wscript] };
+      }
+      throw new Error(at + ' has an unsupported witness_script type, so it cannot be finalized');
     }
     const ms = parseMultisigScript(redeem);
     if (ms) {
@@ -1127,6 +1230,7 @@ function txValidationWarnings(parsed, inputScripts, feeInfo) {
 module.exports = {
   unsignedError,
   timelockedUntil,
+  relativeTimelockedUntil,
   parseTx,
   inspectInputScripts,
   extractTxFromPsbt,

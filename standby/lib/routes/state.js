@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const applog = require('../applog');
 const { CHECKIN_DIR, DATA_DIR, LOG_FILE } = require('../config');
+const { setSecurityHeaders } = require('../http');
 const { exchangeStatusFor, priceAgreementPctOf, priceCacheForState, priceSourcesOf } = require('../prices');
 const { currentFeesForState, evaluateRelease, feePeakForState, refreshMaraWaiting, refreshPublicFallbacks } = require('../release');
 const { checkTriggerNow, triggerStatusFor } = require('../rules');
@@ -160,6 +161,7 @@ module.exports = async function stateRoutes(ctx) {
   if (req.method === 'GET' && pathname === '/api/logs/app/file') {
     let text;
     try { text = fs.readFileSync(LOG_FILE, 'utf8'); } catch { return sendError(res, 404, 'No log file on this install.'); }
+    setSecurityHeaders(res);
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="standby.log"', 'Cache-Control': 'no-store' });
     return res.end(text);
   }

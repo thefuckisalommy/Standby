@@ -228,6 +228,13 @@ module.exports = async function txsRoutes(ctx) {
     let check = null;
     let feeInspect = null;
     let ma = null;
+    let tipHeight = null;
+    const needsAbsTip = !!(parsed.locktime && parsed.locktime < 500000000
+      && (parsed.inputs || []).some((i) => (i.sequence >>> 0) !== 0xffffffff));
+    const needsRelTip = (parsed.version | 0) >= 2 && (parsed.inputs || []).some((i) => {
+      const seq = i.sequence >>> 0;
+      return (seq & 0x80000000) === 0 && (seq & 0x00400000) === 0 && (seq & 0x0000ffff) > 0;
+    });
     if (body.offline !== true) {
       const PREVIEW_TIMEOUT_MS = 4000;
       const withTimeout = (p) => {
@@ -238,10 +245,11 @@ module.exports = async function txsRoutes(ctx) {
       };
       const endpoints = bitcoin.endpointsFor(state.settings);
       const ttlMs = checkCadenceSecondsOf(state.settings) * 1000;
-      [check, feeInspect, ma] = await Promise.all([
+      [check, feeInspect, ma, tipHeight] = await Promise.all([
         withTimeout(bitcoin.checkInputsUnspent(parsed, endpoints, ttlMs).catch(() => null)),
         withTimeout(bitcoin.inspectTxFee(parsed, endpoints, PREVIEW_TIMEOUT_MS).catch(() => null)),
         bitcoin.testMempoolAccept(hex, endpoints, { timeoutMs: PREVIEW_TIMEOUT_MS }).catch(() => null),
+        (needsAbsTip || needsRelTip) ? withTimeout(bitcoin.getTipHeight(endpoints).catch(() => null)) : Promise.resolve(null),
       ]);
     }
     const warnings = [];
@@ -254,6 +262,19 @@ module.exports = async function txsRoutes(ctx) {
       }
       if (check.own && check.own.length) {
         warnings.push('This transaction is already known to the node (in the mempool or confirmed)');
+      }
+    }
+    const absLock = bitcoin.timelockedUntil(parsed, tipHeight, now);
+    if (absLock.timelocked) {
+      warnings.push('This transaction is timelocked until ' + (typeof absLock.until === 'number' ? 'block ' + absLock.until : absLock.until.toISOString()));
+    } else if (feeInspect && Array.isArray(feeInspect.inputs)) {
+      const parentStatuses = feeInspect.inputs.map((inp) => (inp && inp.parentStatus) || null);
+      const relLock = bitcoin.relativeTimelockedUntil(parsed, parentStatuses, tipHeight, now);
+      if (relLock.timelocked) {
+        const desc = typeof relLock.until === 'number'
+          ? 'until block ' + relLock.until
+          : (relLock.until instanceof Date ? 'until ' + relLock.until.toISOString() : '(' + relLock.reason + ')');
+        warnings.push('This transaction has a BIP 68 relative timelock ' + desc);
       }
     }
     const fee = feeInspect ? feeInspect.fee : null;

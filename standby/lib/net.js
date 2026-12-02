@@ -45,11 +45,16 @@ function requestText({ protocol, hostname, port, path: p, method, headers, body,
           }
           chunks.push(c);
         });
+        res.on('error', fail);
         res.on('end', () => {
           if (settled) return;
+          if (!res.complete) return fail(new Error('response truncated'));
           settled = true;
           clearTimeout(timer);
           resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8'), date: res.headers.date });
+        });
+        res.on('close', () => {
+          if (!settled && !res.complete) fail(new Error('response ended prematurely'));
         });
       },
     );

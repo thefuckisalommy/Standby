@@ -141,7 +141,7 @@ const methods = {
   getblockheader: ([hash]) => {
     const m = /^blk(\d+)$/.exec(hash);
     if (!m) throw new RpcErr(-5, 'Block not found');
-    return { hash, height: parseInt(m[1], 10) };
+    return { hash, height: parseInt(m[1], 10), time: 1762800000, mediantime: 1762800000 };
   },
   estimatesmartfee: ([target]) => {
     const rate = world.economyFee * (target >= 144 ? 1 : target >= 6 ? 2 : 4);

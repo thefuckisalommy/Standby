@@ -55,8 +55,14 @@ function outspendCacheGet(apiBase, prevTxid, prevVout, ttlMs) {
 function forgetOutspends(apiBase, prevTxid, vouts) {
   for (const vout of vouts) outspendCache.delete(outspendCacheKey(apiBase, prevTxid, vout));
 }
+const OUTSPEND_CACHE_MAX = 5000;
 function outspendCachePut(apiBase, prevTxid, prevVout, result) {
-  outspendCache.set(outspendCacheKey(apiBase, prevTxid, prevVout), { fetchedAtMs: Date.now(), result });
+  const key = outspendCacheKey(apiBase, prevTxid, prevVout);
+  if (outspendCache.has(key)) outspendCache.delete(key);
+  while (outspendCache.size >= OUTSPEND_CACHE_MAX) {
+    outspendCache.delete(outspendCache.keys().next().value);
+  }
+  outspendCache.set(key, { fetchedAtMs: Date.now(), result });
 }
 
 // One outpoint's spend status (GET /api/tx/:txid/outspend/:vout, or the

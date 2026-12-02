@@ -28,6 +28,8 @@ module.exports = {
   extractTxFromPsbt: tx.extractTxFromPsbt,
   checkInputAgainstPrevout: tx.checkInputAgainstPrevout,
   txValidationWarnings: tx.txValidationWarnings,
+  timelockedUntil: tx.timelockedUntil,
+  relativeTimelockedUntil: tx.relativeTimelockedUntil,
   checkInputsUnspent: outspends.checkInputsUnspent,
   checkOutspend: outspends.checkOutspend,
   checkOutspends: outspends.checkOutspends,

@@ -545,6 +545,21 @@ def run():
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': _coinbase_hex, 'label': '45d coinbase', 'trigger': {'type': 'manual', 'params': {}}}, base=_ab43)
     check('45d consensus: coinbase tx is hard-rejected (400)', s == 400 and 'coinbase' in (r.get('error') or ''), (s, r))
 
+    # BIP 68 relative timelock: version 2 spending FINNEY:1 (confirmed at 899000, tip 900000)
+    # with relative height lock of 2000 blocks -> timelocked until block 901000.
+    _bip68_hex = (b'\x02\x00\x00\x00\x01' + bytes.fromhex(v.FINNEY)[::-1] + (1).to_bytes(4, 'little')
+                  + b'\x01\x51' + (2000).to_bytes(4, 'little') + b'\x01' + (120020).to_bytes(8, 'little')
+                  + b'\x19\x76\xa9\x14' + b'\x00' * 20 + b'\x88\xac\x00\x00\x00\x00').hex()
+    s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': _bip68_hex}, base=_ab43)
+    check('45d BIP 68: preview warns on active relative timelock',
+          s == 200 and any('BIP 68 relative timelock until block 901000' in w for w in (pv.get('warnings') or [])), pv)
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': _bip68_hex, 'label': '45d bip68', 'trigger': {'type': 'manual', 'params': {}}}, base=_ab43)
+    _bip68_id = r['tx']['id'] if s == 201 else None
+    s, one = _dry45(_bip68_id)
+    check('45d BIP 68: dry run reports verdict timelocked with unlock height 901000',
+          s == 200 and one.get('verdict') == 'timelocked' and one.get('timelockedUntil') == 901000
+          and 'BIP 68 relative timelock until block 901000' in (one.get('note') or ''), one)
+
     # Back to a mempool node.
     s, r = req('PUT', '/api/settings', {'primaryRpc': dict(_rpc_on, enabled=False)}, base=_ab43)
     s, st = req('GET', '/api/state', base=_ab43)

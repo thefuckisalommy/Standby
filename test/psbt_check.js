@@ -7,7 +7,7 @@
 'use strict';
 const crypto = require('crypto');
 const path = require('path');
-const { extractTxFromPsbt, parseTx, inspectInputScripts, checkInputAgainstPrevout, txValidationWarnings } = require(path.join(__dirname, '..', 'standby', 'lib', 'bitcoin', 'tx'));
+const { extractTxFromPsbt, parseTx, inspectInputScripts, checkInputAgainstPrevout, txValidationWarnings, relativeTimelockedUntil } = require(path.join(__dirname, '..', 'standby', 'lib', 'bitcoin', 'tx'));
 
 const failures = [];
 function check(name, cond, detail) {
@@ -439,6 +439,71 @@ const ms = Buffer.concat([Buffer.from([0x52]), ...[4, 5, 6].map((i) => pushData(
   const spkP2shWsh = Buffer.concat([Buffer.from([0xa9, 0x14]), hash160(redeemWsh), Buffer.from([0x87])]);
   check('checkInputAgainstPrevout: P2SH-P2WSH multisig missing sig flagged',
     checkInputAgainstPrevout({ scriptSig: pushData(redeemWsh), witness: [Buffer.alloc(0), sig(4), ms] }, spkP2shWsh.toString('hex'), 0).some((m) => /expected at least 4/.test(m)));
+
+  // --- BIP 68 relativeTimelockedUntil ---
+  const relParsed = (version, seqs) => ({
+    version,
+    inputs: seqs.map((sequence, idx) => ({ prevTxid: 'aa'.repeat(32), prevVout: idx, sequence })),
+  });
+  const parentH = { confirmed: true, blockHeight: 899000, blockTime: 1762800000 };
+  const rHeightLocked = relativeTimelockedUntil(relParsed(2, [10]), [parentH], 899008, new Date(1762800000 * 1000));
+  check('BIP 68 height lock active at H + N - 2',
+    rHeightLocked.timelocked === true && rHeightLocked.relative === true && rHeightLocked.until === 899010, JSON.stringify(rHeightLocked));
+  const rHeightOpen = relativeTimelockedUntil(relParsed(2, [10]), [parentH], 899009, new Date(1762800000 * 1000));
+  check('BIP 68 height lock clears at H + N - 1', rHeightOpen.timelocked === false, JSON.stringify(rHeightOpen));
+
+  const rTimeLocked = relativeTimelockedUntil(relParsed(2, [0x00400000 | 10]), [parentH], 900000, new Date((1762800000 + 5119) * 1000));
+  check('BIP 68 time lock active before blockTime + N*512',
+    rTimeLocked.timelocked === true && rTimeLocked.relative === true && rTimeLocked.until instanceof Date && rTimeLocked.until.getTime() === (1762800000 + 5120) * 1000,
+    JSON.stringify(rTimeLocked));
+  const rTimeOpen = relativeTimelockedUntil(relParsed(2, [0x00400000 | 10]), [parentH], 900000, new Date((1762800000 + 5120) * 1000));
+  check('BIP 68 time lock clears at blockTime + N*512', rTimeOpen.timelocked === false, JSON.stringify(rTimeOpen));
+
+  const rDisabled = relativeTimelockedUntil(relParsed(2, [0x80000000 | 10]), [parentH], 899000, new Date(1762800000 * 1000));
+  check('BIP 68 disable bit (0x80000000) ignores relative lock', rDisabled.timelocked === false, JSON.stringify(rDisabled));
+  const rV1 = relativeTimelockedUntil(relParsed(1, [10]), [parentH], 899000, new Date(1762800000 * 1000));
+  check('BIP 68 version 1 ignores relative lock', rV1.timelocked === false, JSON.stringify(rV1));
+
+  const rUnconf = relativeTimelockedUntil(relParsed(2, [10]), [{ confirmed: false, blockHeight: null, blockTime: null }], 900000, new Date(1762800000 * 1000));
+  check('BIP 68 unconfirmed parent reports timelocked with null until',
+    rUnconf.timelocked === true && rUnconf.relative === true && rUnconf.until === null && /parent unconfirmed/.test(rUnconf.reason || ''),
+    JSON.stringify(rUnconf));
+
+  const rMulti = relativeTimelockedUntil(relParsed(2, [10, 25]), [parentH, parentH], 899000, new Date(1762800000 * 1000));
+  check('BIP 68 multiple inputs returns most restrictive height',
+    rMulti.timelocked === true && rMulti.until === 899025, JSON.stringify(rMulti));
+
+  // --- P2SH-P2WSH PSBT finalization & validation ---
+  const wshMs2 = Buffer.concat([Buffer.from([0x52]), pushData(pubkey(4)), pushData(pubkey(5)), Buffer.from([0x52, 0xae])]);
+  const redeemWsh2 = Buffer.concat([Buffer.from([0x00, 0x20]), sha256(wshMs2)]);
+  const spkP2shWsh2 = Buffer.concat([Buffer.from([0xa9, 0x14]), hash160(redeemWsh2), Buffer.from([0x87])]);
+  const p2shWshMsInp = finalize('P2SH-P2WSH 2-of-2 multisig', buildPsbt(spkP2shWsh2, [[0x04, null, redeemWsh2], [0x05, null, wshMs2], partial(5), partial(4)]));
+  check('P2SH-P2WSH 2-of-2 multisig scriptSig pushes redeem_script',
+    !!p2shWshMsInp && eq(p2shWshMsInp.scriptSig, pushData(redeemWsh2)), p2shWshMsInp && p2shWshMsInp.scriptSig.toString('hex'));
+  check('P2SH-P2WSH 2-of-2 multisig witness is [empty, sig4, sig5, wscript]',
+    !!p2shWshMsInp && p2shWshMsInp.witness.length === 4 && p2shWshMsInp.witness[0].length === 0 && eq(p2shWshMsInp.witness[1], sig(4)) && eq(p2shWshMsInp.witness[2], sig(5)) && eq(p2shWshMsInp.witness[3], wshMs2),
+    p2shWshMsInp && hexes(p2shWshMsInp.witness));
+
+  const wshSingle = Buffer.concat([pushData(pubkey(6)), Buffer.from([0xac])]);
+  const redeemWshSingle = Buffer.concat([Buffer.from([0x00, 0x20]), sha256(wshSingle)]);
+  const spkP2shWshSingle = Buffer.concat([Buffer.from([0xa9, 0x14]), hash160(redeemWshSingle), Buffer.from([0x87])]);
+  const p2shWshSingleInp = finalize('P2SH-P2WSH single-key', buildPsbt(spkP2shWshSingle, [[0x04, null, redeemWshSingle], [0x05, null, wshSingle], partial(6)]));
+  check('P2SH-P2WSH single-key scriptSig pushes redeem_script',
+    !!p2shWshSingleInp && eq(p2shWshSingleInp.scriptSig, pushData(redeemWshSingle)), p2shWshSingleInp && p2shWshSingleInp.scriptSig.toString('hex'));
+  check('P2SH-P2WSH single-key witness is [sig6, wscript]',
+    !!p2shWshSingleInp && p2shWshSingleInp.witness.length === 2 && eq(p2shWshSingleInp.witness[0], sig(6)) && eq(p2shWshSingleInp.witness[1], wshSingle),
+    p2shWshSingleInp && hexes(p2shWshSingleInp.witness));
+
+  expectThrow('P2SH-P2WSH multisig missing signature is refused',
+    () => extractTxFromPsbt(buildPsbt(spkP2shWsh2, [[0x04, null, redeemWsh2], [0x05, null, wshMs2], partial(4)])), /has 1 of 2/);
+  expectThrow('P2SH-P2WSH single-key missing signature is refused',
+    () => extractTxFromPsbt(buildPsbt(spkP2shWshSingle, [[0x04, null, redeemWshSingle], [0x05, null, wshSingle]])), /has 0 of 1/);
+  expectThrow('P2SH-P2WSH mismatched witness_script is refused',
+    () => extractTxFromPsbt(buildPsbt(spkP2shWsh2, [[0x04, null, redeemWsh2], [0x05, null, wshSingle], partial(6)])), /does not match the redeem_script/);
+  expectThrow('P2SH-P2WSH finalized missing final_scriptWitness is refused',
+    () => extractTxFromPsbt(buildPsbt(spkP2shWsh2, [[0x04, null, redeemWsh2], [0x07, null, pushData(redeemWsh2)]])), /no final_scriptWitness/);
+  expectThrow('P2SH-P2WSH finalized missing final_scriptSig is refused',
+    () => extractTxFromPsbt(buildPsbt(spkP2shWsh2, [[0x04, null, redeemWsh2], [0x08, null, serWit2([Buffer.alloc(0), sig(4), sig(5), wshMs2])]])), /no final_scriptSig/);
 }
 
 console.log();

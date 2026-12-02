@@ -130,6 +130,9 @@ async function txInfo(base, txid, timeoutMs) {
     status.confirmed = true;
     status.block_height = header.height;
     status.block_hash = tx.blockhash;
+    status.block_time = typeof header.mediantime === 'number'
+      ? header.mediantime
+      : (typeof header.time === 'number' ? header.time : null);
   }
   return {
     txid: tx.txid,
