@@ -17,13 +17,14 @@ async function testConnection(endpoints, opts) {
   // checked' placeholder is not carried forward.
   const probeOutputLookup = !opts || opts.probeOutputLookup !== false;
   const prevResults = (opts && Array.isArray(opts.prevResults)) ? opts.prevResults : [];
-  const results = [];
-  for (const ep of endpoints) {
+  // Primary and secondary are independent: test them together (order kept),
+  // so a slow or dead primary does not delay the secondary.
+  const results = await Promise.all(endpoints.map(async (ep) => {
     const prev = prevResults.find((x) => x && x.endpoint === ep.label && x.base === ep.base);
     const prevCheck = prev && prev.checks ? prev.checks.outputLookup : null;
     const prevOutputLookup = (prevCheck && typeof prevCheck === 'object' && prevCheck.value !== '—') ? prevCheck : null;
-    results.push({ endpoint: ep.label, base: ep.base, ...(await testOnePath(ep.base, probeOutputLookup, prevOutputLookup)) });
-  }
+    return { endpoint: ep.label, base: ep.base, ...(await testOnePath(ep.base, probeOutputLookup, prevOutputLookup)) };
+  }));
   const ok = results.some((r) => r.ok);
   const detail = results
     .map((r) => (r.endpoint === 'primary' ? 'Primary' : 'Secondary') + ' (' + mempoolHostLabel(r.base) + '): ' + r.status.toUpperCase() + ' — ' + r.detail)
@@ -45,18 +46,17 @@ async function testOnePath(apiBase, probeOutputLookup, prevOutputLookup) {
       checks: { height, fees: { ok: false, detail: 'not checked — height failed', value: '—' }, broadcast: { ok: false, detail: 'not checked — height failed', value: '—' }, outputLookup: { ok: false, detail: 'not checked — height failed', value: '—' } },
     };
   }
-  const fees = await testNodeFees(apiBase);
-  const broadcast = await testNodeBroadcast(apiBase);
-  // Output lookup is only probed by Test connection; the tick reuses the
-  // last probe. Never probed means absent (no value, does not block OK).
-  const outputLookup = probeOutputLookup ? await testNodeOutputLookup(apiBase) : (prevOutputLookup || null);
+  // Once height answers, the remaining probes are read-only and independent.
+  const [fees, broadcast, outputLookup, rpcUser] = await Promise.all([
+    testNodeFees(apiBase),
+    testNodeBroadcast(apiBase),
+    probeOutputLookup ? testNodeOutputLookup(apiBase) : Promise.resolve(prevOutputLookup || null),
+    rpc.isRpcBase(apiBase) ? testRpcUser(apiBase) : Promise.resolve(null),
+  ]);
   const checks = { height, fees, broadcast };
   if (outputLookup) checks.outputLookup = outputLookup;
   // Advice only: an unrestricted RPC login does not change the status.
-  if (rpc.isRpcBase(apiBase)) {
-    const rpcUser = await testRpcUser(apiBase);
-    if (rpcUser) checks.rpcUser = rpcUser;
-  }
+  if (rpcUser) checks.rpcUser = rpcUser;
   const allOk = fees.ok && broadcast.ok && (outputLookup ? outputLookup.ok : true);
   let detail;
   if (outputLookup && outputLookup.warn && outputLookup.kind === 'rpc' && fees.ok && broadcast.ok) {

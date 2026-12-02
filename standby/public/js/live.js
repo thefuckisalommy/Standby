@@ -621,28 +621,35 @@ async function liveRefresh() {
   if (liveRefreshInFlight) return;
   liveRefreshInFlight = true;
   try {
-    var ns = await api('GET', '/api/state');
-    var nstatus = await api('GET', '/api/status');
-    var ncheckins = await api('GET', '/api/checkins');
-    var nblog = await api('GET', '/api/broadcast/log');
-    var nkeys = apiKeys;
-    try { nkeys = await api('GET', '/api/checkin-keys'); } catch (e) { nkeys = apiKeys; }
-    // Commit the fresh data first — the signature and every
-    // patch below read S / lastStatus.
-    S = ns;
-    lastStatus = nstatus;
-    apiKeys = nkeys;
-    lastFetchAt = Date.now();
-    var sig = liveSignature(S, nstatus, nkeys);
+    var res = await fetchAllState();
+    var ns = res[0];
+    var nstatus = res[1];
+    var ncheckins = res[2];
+    var nblog = res[3];
+    var nkeys = res[4] === null ? apiKeys : res[4];
+    var sig = liveSignature(ns, nstatus, nkeys);
     if (sig === lastLiveSignature) {
+      // Commit the fresh data first — every patch below reads S / lastStatus.
+      S = ns;
+      lastStatus = nstatus;
+      apiKeys = nkeys;
+      lastFetchAt = Date.now();
       patchLive(nstatus, ncheckins, nblog);
       pendingStructural = false;
     } else if (safeToRestructure()) {
-      await loadPreservingScroll();
+      // Reuse the data already fetched above rather than fetching all five
+      // endpoints a second time, holding scroll across the redraw.
+      var y = (typeof window !== 'undefined' && typeof window.scrollY === 'number') ? window.scrollY : 0;
+      applyFullLoad(ns, nstatus, ncheckins, nblog, nkeys);
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, y);
       pendingStructural = false;
     } else {
       // Values keep updating behind a popup or while typing; structure
       // waits for a safe moment.
+      S = ns;
+      lastStatus = nstatus;
+      apiKeys = nkeys;
+      lastFetchAt = Date.now();
       patchLive(nstatus, ncheckins, nblog);
       pendingStructural = true;
     }

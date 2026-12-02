@@ -3,12 +3,20 @@
 // Dashboard, the log, and the Add transaction popup.
 
 // ---------- load & render ----------
-async function load() {
-  S = await api('GET', '/api/state');
-  var status = await api('GET', '/api/status');
-  var checkins = await api('GET', '/api/checkins');
-  var blog = await api('GET', '/api/broadcast/log');
-  try { apiKeys = await api('GET', '/api/checkin-keys'); } catch (e) { apiKeys = []; }
+// All five reads are independent; fetching them together turns five serial
+// round-trips into one (shared with liveRefresh).
+function fetchAllState() {
+  return Promise.all([
+    api('GET', '/api/state'),
+    api('GET', '/api/status'),
+    api('GET', '/api/checkins'),
+    api('GET', '/api/broadcast/log'),
+    api('GET', '/api/checkin-keys').catch(function () { return null; }),
+  ]);
+}
+function applyFullLoad(state, status, checkins, blog, keys) {
+  S = state;
+  apiKeys = keys;
   lastStatus = status;
   lastFetchAt = Date.now();
   renderDashboard(status);
@@ -19,6 +27,10 @@ async function load() {
   lastLiveSignature = liveSignature(S, status, apiKeys);
   syncSetup();
   renderAlerts();
+}
+async function load() {
+  var res = await fetchAllState();
+  applyFullLoad(res[0], res[1], res[2], res[3], res[4] === null ? [] : res[4]);
 }
 
 // State could not load and nothing was recovered: offer restore or start
@@ -74,8 +86,11 @@ async function restoreBackupFile(file) {
     backup.password = await askBackupPassword();
   }
   showRestoreProgress();
-  // Old dry-run lines belong to the old data.
+  // Old dry-run lines and cached device/update info belong to the old state.
   dryRunResults = {};
+  remoteCheckin = null;
+  desktopInfo = null;
+  updateInfo = null;
   try { return await api('POST', '/api/restore', backup); }
   catch (e) { showRestoreFailed(e.message); throw e; }
 }
@@ -671,9 +686,27 @@ $('btn-checkin').addEventListener('click', async function () {
   try {
     await api('POST', '/api/checkin', { method: 'app' });
     await load();
-    // A check-in also re-tests the nodes (best-effort).
-    try { await api('POST', '/api/bitcoin/connection/test', {}); } catch (e) { /* node test failed; check-in stands */ }
-    await load();
+    // A check-in also re-tests the nodes in the background (best-effort)
+    // and patches the node status lines when it settles, without blocking
+    // the button or triggering a second full reload.
+    api('POST', '/api/bitcoin/connection/test', {}).then(function (r) {
+      if (!r || !S || !S.bitcoin) return;
+      var nowIso = new Date().toISOString();
+      var prevStamps = (S.bitcoin.connection && S.bitcoin.connection.nodeCheckedAt) || {};
+      var stamps = { primary: prevStamps.primary || null, secondary: prevStamps.secondary || null };
+      (r.results || []).forEach(function (res) {
+        if (res && res.ok && (res.endpoint === 'primary' || res.endpoint === 'secondary')) stamps[res.endpoint] = nowIso;
+      });
+      var conn = { ok: r.ok, checkedAt: nowIso, detail: r.detail, results: r.results, nodeCheckedAt: stamps };
+      S.bitcoin.connection = conn;
+      var bases = (lastStatus && lastStatus.nodeBases) || S.bitcoin.nodeBases;
+      renderNodeStatus('readiness-', 'primary', nodeBase('primary', bases), conn);
+      renderNodeStatus('readiness-', 'secondary', nodeBase('secondary', bases), conn);
+      renderNodeStatus('btc-', 'primary', nodeBase('primary', S.bitcoin.nodeBases), conn);
+      renderNodeStatus('btc-', 'secondary', nodeBase('secondary', S.bitcoin.nodeBases), conn);
+      setvRefresh();
+      renderAlerts();
+    }).catch(function () { /* node test failed; check-in stands */ });
   } catch (e) { setMsg($('checkin-msg'), e.message, false); }
 });
 

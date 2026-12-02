@@ -12,6 +12,9 @@ const { checkInputsUnspent } = require('./outspends');
 
 async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
   const parsed = parseTx(tx.hex);
+  // Input check and parent fee lookup are independent: start both together
+  // (attach a catch so a failed input check never leaves an unhandled fee rejection).
+  const feePromise = computeFee(parsed, endpoints).catch(() => null);
   const check = await checkInputsUnspent(parsed, endpoints, ttlMs);
   const fellBack = check.checkedVia !== 'primary';
   const viaNote = 'Checked via the ' + check.checkedVia + ' node (' + mempoolHostLabel(check.checkedBase) + ')'
@@ -65,7 +68,7 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
           : check.unknown.length + ' input(s) could not be verified — ' + attempt + ' would be attempted, but the network is the arbiter. ' + viaNote;
   // The fee, recomputed from the parents on every dry run, so a wrongly
   // stored fee corrects itself (the caller records it).
-  const fee = await computeFee(parsed, endpoints);
+  const fee = await feePromise;
   appendBroadcastLog(dataDir, {
     ts: new Date().toISOString(),
     kind: 'dry-run',

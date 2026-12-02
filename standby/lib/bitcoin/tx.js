@@ -47,10 +47,20 @@ function readVarint(buf, off) {
   return { value, size: 9 };
 }
 
+// Bounded memoization for parseTx: a given hex string always parses to
+// the same immutable structure, and GET /api/state parses every stored
+// transaction twice (overlaps + IO detail). Never caches failures.
+const PARSE_CACHE_MAX = 500;
+const parseCache = new Map();
+
 // Parse a raw signed transaction (legacy or segwit) and compute its txid.
 // Throws on anything that is not a well-formed transaction. Returns:
 // { txid, version, segwit, inputs, outputs, totalOutSats, locktime, size, vsize }
 function parseTx(hex) {
+  if (typeof hex === 'string') {
+    const hit = parseCache.get(hex);
+    if (hit) return hit;
+  }
   if (typeof hex !== 'string' || !/^[0-9a-fA-F]+$/.test(hex)) {
     throw new Error('transaction must be a hex string');
   }
@@ -132,19 +142,22 @@ function parseTx(hex) {
   const hash = crypto.createHash('sha256').update(stripped).digest();
   const txid = crypto.createHash('sha256').update(hash).digest().reverse().toString('hex');
 
-  return {
+  const out = Object.freeze({
     txid,
     version,
     segwit,
-    inputs,
-    outputs,
+    inputs: Object.freeze(inputs.map((i) => Object.freeze(i))),
+    outputs: Object.freeze(outputs.map((o) => Object.freeze(o))),
     totalOutSats: totalOut.toString(),
     locktime,
     size: buf.length,
     // vsize: the serialized size, or for segwit ceil((3 * base + total) /
     // 4), where base is the `stripped` serialization without witness data.
     vsize: segwit ? Math.ceil((3 * stripped.length + buf.length) / 4) : buf.length,
-  };
+  });
+  if (parseCache.size >= PARSE_CACHE_MAX) parseCache.delete(parseCache.keys().next().value);
+  parseCache.set(hex, out);
+  return out;
 }
 
 // PSBT (BIP 174) import. extractTxFromPsbt(data) takes raw bytes, base64,
@@ -607,18 +620,25 @@ function scriptPubKeyInfo(scriptHex) {
   return { type: 'nonstandard', address: null };
 }
 
+const ioDetailCache = new WeakMap();
+
 // Inputs and outputs of a parsed tx: outputs with value (satoshis as a
 // string), address and type; inputs with their outpoint and valueSats
-// null. Null if unusable.
+// null. Null if unusable. Cached per parsed object (auto-evicted with
+// parseCache entries).
 function txIoDetail(parsed) {
   if (!parsed || !Array.isArray(parsed.inputs) || !Array.isArray(parsed.outputs)) return null;
-  return {
-    inputs: parsed.inputs.map((inp) => ({ prevTxid: inp.prevTxid, prevVout: inp.prevVout, valueSats: null })),
-    outputs: parsed.outputs.map((out) => {
+  const cached = ioDetailCache.get(parsed);
+  if (cached) return cached;
+  const detail = Object.freeze({
+    inputs: Object.freeze(parsed.inputs.map((inp) => Object.freeze({ prevTxid: inp.prevTxid, prevVout: inp.prevVout, valueSats: null }))),
+    outputs: Object.freeze(parsed.outputs.map((out) => {
       const info = scriptPubKeyInfo(out.script);
-      return { valueSats: out.value, address: info.address, type: info.type };
-    }),
-  };
+      return Object.freeze({ valueSats: out.value, address: info.address, type: info.type });
+    })),
+  });
+  ioDetailCache.set(parsed, detail);
+  return detail;
 }
 
 // Decided, so left out of the shared-input warning: out (broadcast) or

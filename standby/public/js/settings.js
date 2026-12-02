@@ -4,9 +4,11 @@
 
 // ---------- settings ----------
 function renderSettings() {
-  loadRemoteCheckin();
-  loadDesktop();
-  loadUpdate();
+  // These three only change from their own controls (or a restore): fetch
+  // once on first load, then re-render from the cached values.
+  if (remoteCheckin === null) loadRemoteCheckin(); else renderRemoteCheckin();
+  if (desktopInfo === null) loadDesktop(); else renderDesktop();
+  if (updateInfo === null) loadUpdate(); else renderUpdate();
   $('set-vacation').checked = !!S.settings.vacationMode;
   $('set-vacation-until').value = S.settings.vacationUntil || '';
   // No end date means indefinite; the checkbox mirrors it and disables

@@ -88,16 +88,18 @@ module.exports = async function txsRoutes(ctx) {
     }
     const tx = newTxRecord(parsed, hex, body.label, body.notes, body.broadcastVia, body.publicFallbackDays,
       target ? 'Added to "' + (target.label || 'Untitled set') + '"' : triggerConditionText(trigger));
-    const fee = await feeFor(parsed);
-    if (fee) { tx.feeSats = fee.feeSats; tx.feeRateSatVb = fee.feeRateSatVb; }
     const armed = target ? !!target.enabled : body.enabled !== false;
+    // Fee lookup and the trigger gate are independent read-only checks: run
+    // them together.
+    const [fee, gate] = await Promise.all([
+      feeFor(parsed),
+      armed ? setGateCheck(trigger, state, now, 'add').catch(() => null) : Promise.resolve(null),
+    ]);
+    if (fee) { tx.feeSats = fee.feeSats; tx.feeRateSatVb = fee.feeRateSatVb; }
     let triggerWarning = null;
-    if (armed) {
-      try {
-        const gate = await setGateCheck(trigger, state, now, 'add');
-        if (gate.chk && gate.chk.warning) triggerWarning = gate.chk.warning;
-        if (gate.blocked && body.triggerConfirmed !== true) return sendError(res, 400, gate.message);
-      } catch (e) { /* best-effort: the add proceeds without the warning */ }
+    if (gate) {
+      if (gate.chk && gate.chk.warning) triggerWarning = gate.chk.warning;
+      if (gate.blocked && body.triggerConfirmed !== true) return sendError(res, 400, gate.message);
     }
     let checkinReset = false;
     let dupTx = null;
