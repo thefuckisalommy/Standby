@@ -27,21 +27,29 @@ function timelockedUntil(tx, tipHeight, now) {
   return now.getTime() < locktime * 1000 ? { timelocked: true, until } : { timelocked: false, until: null };
 }
 
+const MAX_MONEY = 2100000000000000n;
+const NULL_TXID = '00'.repeat(32);
+
 function readVarint(buf, off) {
   if (off >= buf.length) throw new Error('truncated varint');
   const first = buf[off];
   if (first < 0xfd) return { value: first, size: 1 };
   if (first === 0xfd) {
     if (off + 3 > buf.length) throw new Error('truncated varint');
-    return { value: buf.readUInt16LE(off + 1), size: 3 };
+    const value = buf.readUInt16LE(off + 1);
+    if (value < 0xfd) throw new Error('non-canonical varint');
+    return { value, size: 3 };
   }
   if (first === 0xfe) {
     if (off + 5 > buf.length) throw new Error('truncated varint');
-    return { value: buf.readUInt32LE(off + 1), size: 5 };
+    const value = buf.readUInt32LE(off + 1);
+    if (value <= 0xffff) throw new Error('non-canonical varint');
+    return { value, size: 5 };
   }
   if (off + 9 > buf.length) throw new Error('truncated varint');
   const lo = buf.readUInt32LE(off + 1);
   const hi = buf.readUInt32LE(off + 5);
+  if (hi === 0) throw new Error('non-canonical varint');
   const value = hi * 0x100000000 + lo;
   if (!Number.isSafeInteger(value) || value > 1e9) throw new Error('varint too large');
   return { value, size: 9 };
@@ -84,16 +92,26 @@ function parseTx(hex) {
   const vin = readVarint(buf, off); off += vin.size;
   if (vin.value === 0 || vin.value > 10000) throw new Error('implausible input count');
   const inputs = [];
+  const seenInputs = new Set();
   for (let i = 0; i < vin.value; i++) {
     if (off + 36 > buf.length) throw new Error('truncated input');
     const prevTxid = Buffer.from(buf.subarray(off, off + 32)).reverse().toString('hex');
     off += 32;
     const prevVout = buf.readUInt32LE(off); off += 4;
+    if (prevTxid === NULL_TXID && prevVout === 0xffffffff) {
+      throw new Error('coinbase transactions cannot be broadcast');
+    }
+    const outpointKey = prevTxid + ':' + prevVout;
+    if (seenInputs.has(outpointKey)) {
+      throw new Error('transaction spends the same input more than once');
+    }
+    seenInputs.add(outpointKey);
     const sl = readVarint(buf, off); off += sl.size;
     if (off + sl.value + 4 > buf.length) throw new Error('truncated input script');
+    const scriptSigHex = buf.subarray(off, off + sl.value).toString('hex');
     off += sl.value;
     const sequence = buf.readUInt32LE(off); off += 4;
-    inputs.push({ prevTxid, prevVout, sequence, scriptSigBytes: sl.value });
+    inputs.push({ prevTxid, prevVout, sequence, scriptSigBytes: sl.value, scriptSigHex, witness: Object.freeze([]) });
   }
 
   const vout = readVarint(buf, off); off += vout.size;
@@ -103,30 +121,39 @@ function parseTx(hex) {
   for (let i = 0; i < vout.value; i++) {
     if (off + 8 > buf.length) throw new Error('truncated output');
     const value = buf.readBigUInt64LE(off); off += 8;
+    if (value > MAX_MONEY) throw new Error('output value exceeds maximum bitcoin supply');
     const sl = readVarint(buf, off); off += sl.size;
     if (off + sl.value > buf.length) throw new Error('truncated output script');
     const script = buf.subarray(off, off + sl.value).toString('hex');
     off += sl.value;
     totalOut += value;
+    if (totalOut > MAX_MONEY) throw new Error('output value exceeds maximum bitcoin supply');
     outputs.push({ value: value.toString(), script });
   }
   const outputsEnd = off;
 
   if (segwit) {
     // Witness data: one stack per input. Skipped for the txid, which
-    // commits to the non-witness serialization only.
+    // commits to the non-witness serialization only. BIP 141 requires at
+    // least one non-empty witness stack when marker/flag are present.
+    let anyWitness = false;
     for (let i = 0; i < vin.value; i++) {
       const n = readVarint(buf, off); off += n.size;
       if (n.value > 10000) throw new Error('implausible witness stack size');
+      if (n.value > 0) anyWitness = true;
       let witnessBytes = 0;
+      const witness = [];
       for (let j = 0; j < n.value; j++) {
         const l = readVarint(buf, off); off += l.size;
         if (off + l.value > buf.length) throw new Error('truncated witness data');
+        witness.push(buf.subarray(off, off + l.value).toString('hex'));
         off += l.value;
         witnessBytes += l.value;
       }
       inputs[i].witnessBytes = witnessBytes;
+      inputs[i].witness = Object.freeze(witness);
     }
+    if (!anyWitness) throw new Error('segwit transaction has no witness data');
   }
 
   if (off + 4 !== buf.length) throw new Error('trailing bytes after locktime');
@@ -160,6 +187,15 @@ function parseTx(hex) {
   return out;
 }
 
+// Per-input scripts as Buffers: [{ scriptSig: Buffer, witness: Buffer[] }].
+function inspectInputScripts(hex) {
+  const parsed = parseTx(hex);
+  return parsed.inputs.map((inp) => ({
+    scriptSig: Buffer.from(inp.scriptSigHex || '', 'hex'),
+    witness: (inp.witness || []).map((w) => Buffer.from(w, 'hex')),
+  }));
+}
+
 // PSBT (BIP 174) import. extractTxFromPsbt(data) takes raw bytes, base64,
 // or raw bytes as latin1 (the JSON API carries text) and returns { hex,
 // txid } for a fully signed PSBT; anything else throws, naming the inputs
@@ -180,8 +216,37 @@ function hash160(buf) {
 function pushData(buf) {
   if (buf.length < 0x4c) return Buffer.concat([Buffer.from([buf.length]), buf]);
   if (buf.length <= 0xff) return Buffer.concat([Buffer.from([0x4c, buf.length]), buf]);
+  if (buf.length > 0xffff) throw new Error('script push exceeds 65535 bytes');
   const len = Buffer.alloc(2); len.writeUInt16LE(buf.length, 0);
   return Buffer.concat([Buffer.from([0x4d]), len, buf]);
+}
+
+function isValidPubkey(buf) {
+  if (!Buffer.isBuffer(buf)) return false;
+  if (buf.length === 33 && (buf[0] === 0x02 || buf[0] === 0x03)) return true;
+  if (buf.length === 65 && buf[0] === 0x04) return true;
+  return false;
+}
+
+const VALID_SIGHASH_TYPES = new Set([0x01, 0x02, 0x03, 0x81, 0x82, 0x83]);
+
+// Strict DER-encoded ECDSA signature plus 1-byte Bitcoin sighash flag.
+// Returns { sighash } if structurally valid, or null.
+function parseDerEcdsaSig(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 9 || buf.length > 73) return null;
+  if (buf[0] !== 0x30) return null;
+  const derLen = buf[1];
+  if (derLen + 3 !== buf.length) return null;
+  if (buf[2] !== 0x02) return null;
+  const rLen = buf[3];
+  if (rLen === 0 || 4 + rLen + 2 > buf.length - 1) return null;
+  const sOff = 4 + rLen;
+  if (buf[sOff] !== 0x02) return null;
+  const sLen = buf[sOff + 1];
+  if (sLen === 0 || sOff + 2 + sLen !== buf.length - 1) return null;
+  const sighash = buf[buf.length - 1];
+  if (!VALID_SIGHASH_TYPES.has(sighash)) return null;
+  return { sighash };
 }
 
 function u32le(n) { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; }
@@ -198,6 +263,7 @@ function serVarint(n) {
 // past the 0x00 terminator.
 function readPsbtMap(buf, off) {
   const map = [];
+  const seenKeys = new Set();
   for (;;) {
     if (off >= buf.length) throw new Error('PSBT is truncated (a map has no terminator)');
     const kl = readVarint(buf, off); off += kl.size;
@@ -208,6 +274,9 @@ function readPsbtMap(buf, off) {
     if (off + vl.value > buf.length) throw new Error('PSBT is truncated (a value overruns the buffer)');
     const value = buf.subarray(off, off + vl.value); off += vl.value;
     if (key.length === 0) throw new Error('PSBT has a key with no type byte');
+    const keyHex = key.toString('hex');
+    if (seenKeys.has(keyHex)) throw new Error('PSBT has a duplicate key');
+    seenKeys.add(keyHex);
     map.push({ type: key[0], keydata: Buffer.from(key.subarray(1)), value: Buffer.from(value) });
   }
   return { map, next: off };
@@ -258,25 +327,31 @@ function parseMultisigScript(script) {
 // The scriptPubKey an input spends, from witness_utxo, else the
 // non_witness_utxo parent. Null without either: then only final scripts
 // can finalize it.
-function inputScriptPubKey(inputMap, prevVout) {
+function inputScriptPubKey(inputMap, prevVout, expectedPrevTxid) {
   const wit = inputMap.find((e) => e.type === 0x01);
+  let witScript = null;
   if (wit) {
     if (wit.value.length < 8) throw new Error('witness_utxo is truncated');
     let off = 8;
     const sl = readVarint(wit.value, off); off += sl.size;
     if (off + sl.value > wit.value.length) throw new Error('witness_utxo script overruns its value');
-    return Buffer.from(wit.value.subarray(off, off + sl.value));
+    if (off + sl.value !== wit.value.length) throw new Error('witness_utxo has trailing bytes');
+    witScript = Buffer.from(wit.value.subarray(off, off + sl.value));
   }
   const nonwit = inputMap.find((e) => e.type === 0x00);
+  let nonwitScript = null;
   if (nonwit) {
     let prev;
     try { prev = parseTx(nonwit.value.toString('hex')); }
     catch (e) { throw new Error('non_witness_utxo does not parse: ' + e.message); }
+    if (expectedPrevTxid && prev.txid !== expectedPrevTxid) {
+      throw new Error('non_witness_utxo txid does not match input prevTxid');
+    }
     const out = prev.outputs[prevVout];
     if (!out) throw new Error('non_witness_utxo has no output ' + prevVout);
-    return Buffer.from(out.script, 'hex');
+    nonwitScript = Buffer.from(out.script, 'hex');
   }
-  return null;
+  return witScript || nonwitScript || null;
 }
 
 // Finalize one input: { scriptSig, witness }. Throws a message naming the
@@ -300,6 +375,7 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
     const isP2wpkh = scriptPubKey && scriptPubKey.length === 22 && scriptPubKey[0] === 0x00 && scriptPubKey[1] === 0x14;
     const isP2sh = scriptPubKey && scriptPubKey.length === 23 && scriptPubKey[0] === 0xa9 && scriptPubKey[1] === 0x14 && scriptPubKey[22] === 0x87;
     const isP2wsh = scriptPubKey && scriptPubKey.length === 34 && scriptPubKey[0] === 0x00 && scriptPubKey[1] === 0x20;
+    const isP2tr = scriptPubKey && scriptPubKey.length === 34 && scriptPubKey[0] === 0x51 && scriptPubKey[1] === 0x20;
     if (isP2pkh) {
       if (!hasSig) throw new Error(at + ' is a P2PKH input with no final_scriptSig, so it is not fully signed');
       if (hasWit) throw new Error(at + ' is a P2PKH input with a final_scriptWitness, which it should not have');
@@ -326,8 +402,14 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
     } else if (isP2wsh) {
       if (!hasWit) throw new Error(at + ' is a P2WSH input with no final_scriptWitness, so it is not fully signed');
       if (hasSig) throw new Error(at + ' is a P2WSH input with a final_scriptSig, which it should not have');
+    } else if (isP2tr) {
+      if (!hasWit) throw new Error(at + ' is a P2TR input with no final_scriptWitness, so it is not fully signed');
+      if (hasSig) throw new Error(at + ' is a P2TR input with a final_scriptSig, which it should not have');
+      if (witItems.length === 1 && witItems[0].length !== 64 && witItems[0].length !== 65) {
+        throw new Error(at + ' is a P2TR key-path input whose final_scriptWitness signature is not 64 or 65 bytes');
+      }
     } else {
-      // Unknown script type (taproot) or no spent-output info: accept if
+      // Unknown script type or no spent-output info: accept if
       // at least one final field is non-empty.
       if (!hasSig && !hasWit) throw new Error(at + ' has no usable final_scriptSig or final_scriptWitness, so it is not fully signed');
     }
@@ -338,7 +420,12 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
   }
   const partials = new Map(); // pubkey hex -> signature Buffer
   for (const e of inputMap) {
-    if (e.type === 0x02) partials.set(e.keydata.toString('hex'), e.value);
+    if (e.type === 0x02) {
+      if (!isValidPubkey(e.keydata)) throw new Error(at + ' has a partial signature with an invalid public key');
+      if (e.value.length === 0) throw new Error(at + ' has an empty partial signature');
+      if (!parseDerEcdsaSig(e.value)) throw new Error(at + ' has a malformed DER partial signature');
+      partials.set(e.keydata.toString('hex'), e.value);
+    }
   }
   if (!scriptPubKey) {
     throw new Error(at + ' cannot be finalized: no final scripts, and no spent-output info (witness_utxo / non_witness_utxo) to match signatures against');
@@ -426,6 +513,15 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
     }
     throw new Error(at + ' has an unsupported witness_script type, so it cannot be finalized');
   }
+  // P2TR: 51 20 <32-byte x-only pubkey>. Key-path signature is PSBT_IN_TAP_KEY_SIG (0x13).
+  if (scriptPubKey.length === 34 && scriptPubKey[0] === 0x51 && scriptPubKey[1] === 0x20) {
+    const tapSig = inputMap.find((e) => e.type === 0x13 && e.keydata.length === 0);
+    if (!tapSig) throw new Error(at + ' is missing its taproot signature (has 0 of 1)');
+    if (tapSig.value.length !== 64 && tapSig.value.length !== 65) {
+      throw new Error(at + ' has a malformed taproot key-path signature (must be 64 or 65 bytes)');
+    }
+    return { scriptSig: Buffer.alloc(0), witness: [tapSig.value] };
+  }
   throw new Error(at + ' has an unsupported script type, so it cannot be finalized');
 }
 
@@ -452,11 +548,23 @@ function extractTxFromPsbt(data) {
   }
   let off = 5;
   const g = readPsbtMap(buf, off); off = g.next;
+  // Explicit PSBTv2 detection (BIP 370): key type 0xfb (PSBT_GLOBAL_VERSION).
+  const verEntry = g.map.find((e) => e.type === 0xfb && e.keydata.length === 0);
+  if (verEntry) {
+    if (verEntry.value.length !== 4) throw new Error('PSBT version field is malformed');
+    if (verEntry.value.readUInt32LE(0) >= 2) {
+      throw new Error('PSBTv2 is not supported yet — export as PSBTv0 or a signed raw transaction hex');
+    }
+  }
   const unsignedEntry = g.map.find((e) => e.type === 0x00);
   if (!unsignedEntry) throw new Error('PSBT has no unsigned transaction');
   let unsigned;
   try { unsigned = parseTx(unsignedEntry.value.toString('hex')); }
   catch (e) { throw new Error('PSBT unsigned transaction does not parse: ' + e.message); }
+  if (unsigned.segwit) throw new Error('PSBT unsigned transaction must not include witness data');
+  if (unsigned.inputs.some((inp) => inp.scriptSigBytes !== 0)) {
+    throw new Error('PSBT unsigned transaction must have empty scriptSigs');
+  }
   const inputMaps = [];
   for (let i = 0; i < unsigned.inputs.length; i++) {
     const m = readPsbtMap(buf, off); off = m.next;
@@ -470,7 +578,7 @@ function extractTxFromPsbt(data) {
   const finals = [];
   for (let i = 0; i < unsigned.inputs.length; i++) {
     let spk = null;
-    try { spk = inputScriptPubKey(inputMaps[i], unsigned.inputs[i].prevVout); }
+    try { spk = inputScriptPubKey(inputMaps[i], unsigned.inputs[i].prevVout, unsigned.inputs[i].prevTxid); }
     catch (e) { missing.push('input ' + i + ' has an unreadable spent output (' + e.message + ')'); finals.push(null); continue; }
     try { finals.push(finalizePsbtInput(inputMaps[i], spk, i)); }
     catch (e) { missing.push(e.message); finals.push(null); }
@@ -681,4 +789,291 @@ function unsignedError(parsed) {
     + ' has no signature) — sign it in your wallet and paste the signed transaction';
 }
 
-module.exports = { unsignedError, timelockedUntil, parseTx, extractTxFromPsbt, scriptPubKeyInfo, txIoDetail, isArchivedTx, findSharedInputs };
+// Parse a push-only scriptSig into its pushed byte buffers, or null if
+// malformed or containing non-push opcodes.
+function parseScriptPushes(buf) {
+  if (!Buffer.isBuffer(buf)) return null;
+  const pushes = [];
+  let off = 0;
+  while (off < buf.length) {
+    const op = buf[off++];
+    if (op === 0x00) {
+      pushes.push(Buffer.alloc(0));
+    } else if (op >= 0x01 && op <= 0x4b) {
+      if (off + op > buf.length) return null;
+      pushes.push(Buffer.from(buf.subarray(off, off + op)));
+      off += op;
+    } else if (op === 0x4c) {
+      if (off + 1 > buf.length) return null;
+      const len = buf[off++];
+      if (off + len > buf.length) return null;
+      pushes.push(Buffer.from(buf.subarray(off, off + len)));
+      off += len;
+    } else if (op === 0x4d) {
+      if (off + 2 > buf.length) return null;
+      const len = buf.readUInt16LE(off); off += 2;
+      if (off + len > buf.length) return null;
+      pushes.push(Buffer.from(buf.subarray(off, off + len)));
+      off += len;
+    } else if (op === 0x4e) {
+      if (off + 4 > buf.length) return null;
+      const len = buf.readUInt32LE(off); off += 4;
+      if (off + len > buf.length) return null;
+      pushes.push(Buffer.from(buf.subarray(off, off + len)));
+      off += len;
+    } else if (op === 0x4f) {
+      pushes.push(Buffer.from([0x81]));
+    } else if (op >= 0x51 && op <= 0x60) {
+      pushes.push(Buffer.from([op - 0x50]));
+    } else {
+      return null;
+    }
+  }
+  return pushes;
+}
+
+// Cross-check one input's scriptSig and witness against its parent output's
+// scriptPubKey. Pure function; returns an array of human-readable problem
+// strings (empty when matching or when parentScriptPubKeyHex is absent).
+function checkInputAgainstPrevout(inputScripts, parentScriptPubKeyHex, inputIndex) {
+  if (!inputScripts || typeof parentScriptPubKeyHex !== 'string' || !parentScriptPubKeyHex) return [];
+  if (!/^[0-9a-fA-F]+$/.test(parentScriptPubKeyHex) || parentScriptPubKeyHex.length % 2 !== 0) return [];
+  const spk = Buffer.from(parentScriptPubKeyHex, 'hex');
+  const sigBuf = Buffer.isBuffer(inputScripts.scriptSig)
+    ? inputScripts.scriptSig
+    : Buffer.from(inputScripts.scriptSigHex || '', 'hex');
+  const wit = (inputScripts.witness || []).map((w) => (Buffer.isBuffer(w) ? w : Buffer.from(w || '', 'hex')));
+  const problems = [];
+  const label = 'input ' + ((typeof inputIndex === 'number' ? inputIndex : 0) + 1);
+
+  // P2PKH: 76 a9 14 <20> 88 ac
+  if (spk.length === 25 && spk[0] === 0x76 && spk[1] === 0xa9 && spk[2] === 0x14 && spk[23] === 0x88 && spk[24] === 0xac) {
+    if (sigBuf.length === 0) problems.push(label + ' spends a P2PKH output but has an empty scriptSig');
+    if (wit.length > 0) problems.push(label + ' spends a P2PKH output but includes witness data');
+    if (sigBuf.length > 0) {
+      const pushes = parseScriptPushes(sigBuf);
+      if (!pushes) {
+        problems.push(label + ' spends a P2PKH output with a non-push or malformed scriptSig');
+      } else if (pushes.length === 2) {
+        if (!hash160(pushes[1]).equals(spk.subarray(3, 23))) {
+          problems.push(label + ' spends a P2PKH output but the scriptSig pubkey hash does not match the parent scriptPubKey');
+        }
+      } else {
+        problems.push(label + ' spends a P2PKH output but scriptSig has ' + pushes.length + ' push(es) instead of 2 (signature + pubkey)');
+      }
+    }
+    return problems;
+  }
+
+  // P2WPKH: 00 14 <20>
+  if (spk.length === 22 && spk[0] === 0x00 && spk[1] === 0x14) {
+    if (sigBuf.length > 0) problems.push(label + ' spends a P2WPKH output but has a non-empty scriptSig');
+    if (wit.length !== 2) {
+      problems.push(label + ' spends a P2WPKH output but witness has ' + wit.length + ' item(s) instead of 2 (signature + pubkey)');
+    } else {
+      const pk = wit[1];
+      if (pk.length !== 33 || (pk[0] !== 0x02 && pk[0] !== 0x03)) {
+        problems.push(label + ' spends a P2WPKH output but the witness pubkey is not a 33-byte compressed key');
+      } else if (!hash160(pk).equals(spk.subarray(2, 22))) {
+        problems.push(label + ' spends a P2WPKH output but the witness pubkey hash does not match the parent scriptPubKey');
+      }
+    }
+    return problems;
+  }
+
+  // P2SH: a9 14 <20> 87
+  if (spk.length === 23 && spk[0] === 0xa9 && spk[1] === 0x14 && spk[22] === 0x87) {
+    if (sigBuf.length === 0) {
+      problems.push(label + ' spends a P2SH output but has an empty scriptSig');
+      return problems;
+    }
+    const pushes = parseScriptPushes(sigBuf);
+    if (!pushes || pushes.length === 0) {
+      problems.push(label + ' spends a P2SH output with a non-push or malformed scriptSig');
+      return problems;
+    }
+    const redeem = pushes[pushes.length - 1];
+    if (!hash160(redeem).equals(spk.subarray(2, 22))) {
+      problems.push(label + ' spends a P2SH output but the redeemScript hash does not match the parent scriptPubKey');
+      return problems;
+    }
+    // P2SH-P2WPKH
+    if (redeem.length === 22 && redeem[0] === 0x00 && redeem[1] === 0x14) {
+      if (pushes.length !== 1) problems.push(label + ' spends a P2SH-P2WPKH output but scriptSig has extra pushes beyond the redeemScript');
+      if (wit.length !== 2) {
+        problems.push(label + ' spends a P2SH-P2WPKH output but witness has ' + wit.length + ' item(s) instead of 2');
+      } else if (!hash160(wit[1]).equals(redeem.subarray(2, 22))) {
+        problems.push(label + ' spends a P2SH-P2WPKH output but the witness pubkey hash does not match the redeemScript');
+      }
+      return problems;
+    }
+    // P2SH-P2WSH
+    if (redeem.length === 34 && redeem[0] === 0x00 && redeem[1] === 0x20) {
+      if (pushes.length !== 1) problems.push(label + ' spends a P2SH-P2WSH output but scriptSig has extra pushes beyond the redeemScript');
+      if (wit.length < 2) {
+        problems.push(label + ' spends a P2SH-P2WSH output but witness has fewer than 2 items');
+      } else {
+        const wscript = wit[wit.length - 1];
+        const whash = crypto.createHash('sha256').update(wscript).digest();
+        if (!whash.equals(redeem.subarray(2, 34))) {
+          problems.push(label + ' spends a P2SH-P2WSH output but the witnessScript hash does not match the redeemScript');
+        }
+      }
+      return problems;
+    }
+    // P2SH multisig
+    const ms = parseMultisigScript(redeem);
+    if (ms) {
+      if (wit.length > 0) problems.push(label + ' spends a P2SH multisig output but includes witness data');
+      if (pushes.length < ms.m + 2) {
+        problems.push(label + ' spends a P2SH ' + ms.m + '-of-' + ms.pubkeys.length + ' multisig output but scriptSig has fewer than ' + ms.m + ' signature(s)');
+      }
+    }
+    return problems;
+  }
+
+  // P2WSH: 00 20 <32>
+  if (spk.length === 34 && spk[0] === 0x00 && spk[1] === 0x20) {
+    if (sigBuf.length > 0) problems.push(label + ' spends a P2WSH output but has a non-empty scriptSig');
+    if (wit.length === 0) {
+      problems.push(label + ' spends a P2WSH output but has an empty witness');
+    } else {
+      const wscript = wit[wit.length - 1];
+      const whash = crypto.createHash('sha256').update(wscript).digest();
+      if (!whash.equals(spk.subarray(2, 34))) {
+        problems.push(label + ' spends a P2WSH output but the witnessScript hash does not match the parent scriptPubKey');
+      } else {
+        const ms = parseMultisigScript(wscript);
+        if (ms && wit.length < ms.m + 2) {
+          problems.push(label + ' spends a P2WSH ' + ms.m + '-of-' + ms.pubkeys.length + ' multisig output but witness has ' + wit.length + ' item(s) (expected at least ' + (ms.m + 2) + ')');
+        }
+      }
+    }
+    return problems;
+  }
+
+  // P2TR: 51 20 <32>
+  if (spk.length === 34 && spk[0] === 0x51 && spk[1] === 0x20) {
+    if (sigBuf.length > 0) problems.push(label + ' spends a P2TR output but has a non-empty scriptSig');
+    if (wit.length === 0) {
+      problems.push(label + ' spends a P2TR output but has an empty witness');
+    } else if (wit.length === 1 && wit[0].length !== 64 && wit[0].length !== 65) {
+      problems.push(label + ' spends a P2TR output (key-path) but the witness signature is ' + wit[0].length + ' bytes instead of 64 or 65');
+    }
+    return problems;
+  }
+
+  return problems;
+}
+
+const DUST_THRESHOLDS = {
+  P2PKH: 546n,
+  P2SH: 540n,
+  P2WPKH: 294n,
+  P2WSH: 330n,
+  P2TR: 330n,
+};
+const CORE_MAX_TX_FEE_SATS = 10000000; // 0.1 BTC default maxtxfee
+
+// Offline signature-shape, standardness and fee-cap warnings. Never throws
+// or hard-rejects; returns an array of human-readable warning strings.
+function txValidationWarnings(parsed, inputScripts, feeInfo) {
+  if (!parsed) return [];
+  const warnings = [];
+  const scripts = Array.isArray(inputScripts)
+    ? inputScripts
+    : (parsed.inputs || []).map((inp) => ({
+      scriptSig: Buffer.from(inp.scriptSigHex || '', 'hex'),
+      witness: (inp.witness || []).map((w) => Buffer.from(w, 'hex')),
+    }));
+
+  // Per-input signature shape & unusual sighash checks.
+  for (let i = 0; i < scripts.length; i++) {
+    const label = 'input ' + (i + 1);
+    const s = scripts[i] || {};
+    const sigBuf = Buffer.isBuffer(s.scriptSig) ? s.scriptSig : Buffer.from(s.scriptSigHex || '', 'hex');
+    const wit = (s.witness || []).map((w) => (Buffer.isBuffer(w) ? w : Buffer.from(w || '', 'hex')));
+
+    if (wit.length > 0 && wit.every((b) => b.length === 0)) {
+      warnings.push(label + ' has a witness stack with only empty items — it may not carry a valid signature');
+      continue;
+    }
+
+    const candidates = [];
+    if (sigBuf.length > 0) {
+      const pushes = parseScriptPushes(sigBuf);
+      if (pushes) candidates.push(...pushes);
+    }
+    if (wit.length > 0) candidates.push(...wit);
+
+    let hasPlausibleSig = false;
+    let sawNone = false;
+    let sawSingle = false;
+    for (const item of candidates) {
+      const der = parseDerEcdsaSig(item);
+      if (der) {
+        hasPlausibleSig = true;
+        if (der.sighash === 0x02 || der.sighash === 0x82) sawNone = true;
+        else if (der.sighash === 0x03 || der.sighash === 0x83) sawSingle = true;
+      } else if (item.length === 64 || item.length === 65) {
+        hasPlausibleSig = true;
+      }
+    }
+    if (!hasPlausibleSig) {
+      warnings.push(label + ' does not appear to carry a valid ECDSA or Schnorr signature');
+    }
+    if (sawNone) {
+      warnings.push(label + ' uses SIGHASH_NONE — outputs are not committed by the signature');
+    }
+    if (sawSingle) {
+      warnings.push(label + ' uses SIGHASH_SINGLE — only the matching output is committed by the signature');
+    }
+  }
+
+  // Output dust and nonstandard script checks.
+  for (let i = 0; i < (parsed.outputs || []).length; i++) {
+    const out = parsed.outputs[i];
+    const info = scriptPubKeyInfo(out.script);
+    if (info.type === 'OP_RETURN') continue;
+    if (info.type === 'nonstandard') {
+      warnings.push('output ' + (i + 1) + ' uses a nonstandard script — most nodes will not relay it');
+      continue;
+    }
+    const threshold = DUST_THRESHOLDS[info.type];
+    if (threshold !== undefined && BigInt(out.value) < threshold) {
+      warnings.push('output ' + (i + 1) + ' (' + info.type + ') is ' + out.value + ' sats, below the standard dust limit of ' + threshold.toString() + ' sats — nodes may reject it as dust');
+    }
+  }
+
+  // Standard weight and version checks.
+  if (parsed.vsize > 100000) {
+    warnings.push('transaction virtual size (' + parsed.vsize + ' vB) exceeds the 100,000 vB (400,000 WU) standardness limit');
+  }
+  if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) {
+    warnings.push('transaction version ' + parsed.version + ' is nonstandard (standard versions are 1, 2, or 3)');
+  }
+  if (parsed.version === 3 && parsed.vsize > 10000) {
+    warnings.push('version 3 (TRUC) transaction virtual size (' + parsed.vsize + ' vB) exceeds the 10,000 vB TRUC limit');
+  }
+
+  // Bitcoin Core default maxtxfee (0.1 BTC).
+  if (feeInfo && typeof feeInfo.feeSats === 'number' && feeInfo.feeSats > CORE_MAX_TX_FEE_SATS) {
+    warnings.push('transaction fee (' + (feeInfo.feeSats / 1e8).toFixed(8) + ' BTC) exceeds Bitcoin Core\'s default maxtxfee (0.1 BTC) and is unusually high');
+  }
+
+  return warnings;
+}
+
+module.exports = {
+  unsignedError,
+  timelockedUntil,
+  parseTx,
+  inspectInputScripts,
+  extractTxFromPsbt,
+  scriptPubKeyInfo,
+  txIoDetail,
+  isArchivedTx,
+  findSharedInputs,
+  checkInputAgainstPrevout,
+  txValidationWarnings,
+};

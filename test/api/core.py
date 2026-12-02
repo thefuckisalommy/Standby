@@ -439,6 +439,101 @@ def run():
     rr = subprocess.run(['node', '-e', known_js], cwd=APP, capture_output=True, text=True, timeout=30)
     check('45 already known: a second send of the same transaction answers 400 and reads as already out',
           rr.stdout.strip() == '[200,400,true]', rr.stdout + rr.stderr)
+
+    # --- 45d. Transaction validity: testmempoolaccept, parent scriptPubKey,
+    # fee/vout errors, preview warnings, and consensus rejections ---
+    req('POST', '/__test__/reset', {}, base=_rpc_base)
+    _clear45()
+    _val_hex = v.craft(1, 120010)
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': _val_hex, 'label': '45d validity', 'trigger': {'type': 'manual', 'params': {}}}, base=_ab43)
+    check('45d validity: tx added over RPC (201)', s == 201, (s, r))
+    _val45 = r['tx']['id'] if s == 201 else None
+
+    # testmempoolaccept: hard consensus/script rejection vs temporary policy rejection.
+    req('POST', '/__test__/mempool-reject', {'reason': 'mandatory-script-verify-flag-failed'}, base=_rpc_base)
+    s, one = _dry45(_val45)
+    check('45d testmempoolaccept: consensus rejection reports verdict rejected with exact reason',
+          s == 200 and one.get('verdict') == 'rejected'
+          and (one.get('mempoolAccept') or {}).get('allowed') is False
+          and (one.get('mempoolAccept') or {}).get('kind') == 'consensus'
+          and 'mandatory-script-verify-flag-failed' in (one.get('note') or ''), one)
+    t_val = state_tx(_val45, base=_ab43)
+    check('45d testmempoolaccept: rejection never marks the transaction stale',
+          t_val and (t_val.get('release') or {}).get('status') != 'stale', t_val and t_val.get('release'))
+    s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': _val_hex}, base=_ab43)
+    check('45d testmempoolaccept: preview surfaces rejection in warnings',
+          s == 200 and any('mandatory-script-verify-flag-failed' in w for w in (pv.get('warnings') or [])), pv)
+
+    req('POST', '/__test__/mempool-reject', {'reason': 'dust'}, base=_rpc_base)
+    s, one = _dry45(_val45)
+    check('45d testmempoolaccept: policy rejection reports verdict policy-rejected',
+          s == 200 and one.get('verdict') == 'policy-rejected'
+          and (one.get('mempoolAccept') or {}).get('kind') == 'policy'
+          and 'dust' in (one.get('note') or ''), one)
+
+    # testmempoolaccept: fail-open on METHOD_NOT_FOUND (-32601) and HTTP 403 (not in rpcwhitelist).
+    req('POST', '/__test__/mempool-reject', {'mode': 'unsupported'}, base=_rpc_base)
+    s, one = _dry45(_val45)
+    check('45d testmempoolaccept: METHOD_NOT_FOUND fails open to ready',
+          s == 200 and one.get('verdict') == 'ready' and one.get('mempoolAccept') is None, one)
+    req('POST', '/__test__/mempool-reject', {'mode': 'forbidden'}, base=_rpc_base)
+    s, one = _dry45(_val45)
+    check('45d testmempoolaccept: HTTP 403 fails open to ready',
+          s == 200 and one.get('verdict') == 'ready' and one.get('mempoolAccept') is None, one)
+    req('POST', '/__test__/mempool-reject', {}, base=_rpc_base)
+
+    # Parent scriptPubKey mismatch surfaced in dry run and preview.
+    req('POST', '/__test__/parent-script', {'txid': v.FINNEY, 'vout': 1, 'scriptPubKey': '0014' + '11' * 20}, base=_rpc_base)
+    s, one = _dry45(_val45)
+    check('45d scriptPubKey: dry run reports parent P2WPKH mismatch in scriptProblems and note',
+          s == 200 and any('P2WPKH' in p for p in (one.get('scriptProblems') or []))
+          and 'Script mismatch' in (one.get('note') or ''), one)
+    s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': _val_hex}, base=_ab43)
+    check('45d scriptPubKey: preview surfaces parent P2WPKH mismatch in warnings',
+          s == 200 and any('P2WPKH' in w for w in (pv.get('warnings') or [])), pv)
+    req('POST', '/__test__/parent-script', {'txid': v.FINNEY, 'vout': 1}, base=_rpc_base)
+
+    # Negative fee (outputs > inputs) and out-of-range prevVout surfaced in preview and dry run.
+    _neg_hex = v.craft(1, 250000)
+    s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': _neg_hex}, base=_ab43)
+    check('45d negative fee: preview warns that outputs exceed inputs',
+          s == 200 and pv.get('fee') is None and any('negative fee' in w for w in (pv.get('warnings') or [])), pv)
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': _neg_hex, 'label': '45d neg fee', 'trigger': {'type': 'manual', 'params': {}}}, base=_ab43)
+    _neg45 = r['tx']['id'] if s == 201 else None
+    s, one = _dry45(_neg45)
+    check('45d negative fee: dry run surfaces feeError and note',
+          s == 200 and one.get('fee') is None and 'negative fee' in (one.get('feeError') or '')
+          and 'negative fee' in (one.get('note') or ''), one)
+
+    _bad_vout_hex = v.craft(5, 100000)
+    s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': _bad_vout_hex}, base=_ab43)
+    check('45d invalid prevVout: preview warns about out-of-range output index',
+          s == 200 and any('only has 2 output' in w for w in (pv.get('warnings') or [])), pv)
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': _bad_vout_hex, 'label': '45d bad vout', 'trigger': {'type': 'manual', 'params': {}}}, base=_ab43)
+    _badv45 = r['tx']['id'] if s == 201 else None
+    s, one = _dry45(_badv45)
+    check('45d invalid prevVout: dry run surfaces missing-vout warning in note',
+          s == 200 and 'only 2 output' in (one.get('note') or ''), one)
+
+    # Preview warnings: confirmed-spent input, unknown 404 parent, and offline dust/signature warnings.
+    s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': v.craft(0, 100000)}, base=_ab43)
+    check('45d preview: warns when input is already confirmed spent',
+          s == 200 and any('confirmed spent' in w for w in (pv.get('warnings') or [])), pv)
+    s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': v.craft_prev('de' * 32, 0, 100000)}, base=_ab43)
+    check('45d preview: warns when parent tx is 404 on all configured nodes',
+          s == 200 and any('not found' in w for w in (pv.get('warnings') or [])), pv)
+    s, pv = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': v.craft(1, 200)}, base=_ab43)
+    check('45d preview: warns on sub-dust output and placeholder signature',
+          s == 200 and any('dust limit' in w for w in (pv.get('warnings') or []))
+          and any('valid ECDSA or Schnorr' in w for w in (pv.get('warnings') or [])), pv)
+
+    # Hard consensus rejections on POST /api/bitcoin/txs (coinbase null outpoint).
+    _coinbase_hex = (b'\x01\x00\x00\x00\x01' + b'\x00' * 32 + b'\xff\xff\xff\xff'
+                     + b'\x01\x51\xff\xff\xff\xff\x01' + (5000).to_bytes(8, 'little')
+                     + b'\x19\x76\xa9\x14' + b'\x00' * 20 + b'\x88\xac\x00\x00\x00\x00').hex()
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': _coinbase_hex, 'label': '45d coinbase', 'trigger': {'type': 'manual', 'params': {}}}, base=_ab43)
+    check('45d consensus: coinbase tx is hard-rejected (400)', s == 400 and 'coinbase' in (r.get('error') or ''), (s, r))
+
     # Back to a mempool node.
     s, r = req('PUT', '/api/settings', {'primaryRpc': dict(_rpc_on, enabled=False)}, base=_ab43)
     s, st = req('GET', '/api/state', base=_ab43)

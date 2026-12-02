@@ -243,4 +243,26 @@ async function getConfirmations(txid, endpoints) {
   throw new Error('could not check confirmations (' + errors.join('; ') + ')');
 }
 
-module.exports = { DEFAULT_PUBLIC_API_URL, DEFAULT_SECONDARY_API_URL, normalizePublicApiUrl, mempoolBase, endpointsFor, nodeBases, mempoolHostLabel, mempoolReq, nodeCheckedAt, ESPLORA_FEE_TARGETS, mempoolTxStatus, mempoolTipHeight, fetchTipHeights, combineTipHeights, getTipHeight, getConfirmations };
+// Ask a configured Bitcoin Core RPC node whether a raw transaction would
+// enter its mempool (NEVER broadcasts). Tries preferredBase first if it is
+// RPC, then any other RPC endpoints. Returns { allowed, rejectReason, fees,
+// checkedBase } or null when no RPC node is configured or the call is
+// unavailable.
+async function testMempoolAccept(hex, endpoints, { preferredBase = null, timeoutMs = 5000 } = {}) {
+  const eps = Array.isArray(endpoints) ? endpoints : [];
+  const order = [];
+  if (preferredBase && rpc.isRpcBase(preferredBase)) order.push(preferredBase);
+  for (const ep of eps) {
+    if (ep && rpc.isRpcBase(ep.base) && !order.includes(ep.base)) order.push(ep.base);
+  }
+  for (const base of order) {
+    const r = await rpc.testMempoolAccept(base, hex, timeoutMs);
+    if (r !== null) {
+      nodeCheckedAtByBase[base] = new Date().toISOString();
+      return { ...r, checkedBase: base };
+    }
+  }
+  return null;
+}
+
+module.exports = { DEFAULT_PUBLIC_API_URL, DEFAULT_SECONDARY_API_URL, normalizePublicApiUrl, mempoolBase, endpointsFor, nodeBases, mempoolHostLabel, mempoolReq, nodeCheckedAt, ESPLORA_FEE_TARGETS, mempoolTxStatus, mempoolTipHeight, fetchTipHeights, combineTipHeights, getTipHeight, getConfirmations, testMempoolAccept };

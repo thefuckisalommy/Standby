@@ -4,6 +4,7 @@ const bitcoin = require('../bitcoin');
 const { checkinLiveOffsetMs, inDangerZone, resetCheckin, syncCheckinFreeze } = require('../checkin');
 const { forwardMemberHistory, pushHistory } = require('../history');
 const { saveMutation } = require('../http');
+const { checkCadenceSecondsOf } = require('../prices');
 
 const { serveSet, serveTx, triggerConditionText } = require('../triggers');
 const { asStr, readBody, sendError, sendJson, validBroadcastVia, validPublicFallbackDays } = require('../util');
@@ -190,8 +191,8 @@ module.exports = async function txsRoutes(ctx) {
   // or finalize a transaction and return its raw hex without storing
   // anything (the UI then adds it via the paste path). Also, for the check
   // before saving: its inputs, the stored transaction it duplicates
-  // (null if none), and the active stored ones spending any of the same
-  // inputs, by name.
+  // (null if none), the active stored ones spending any of the same
+  // inputs, and best-effort online/offline validity warnings.
   if (req.method === 'POST' && pathname === '/api/bitcoin/txs/preview') {
     const body = await readBody(req);
     if (body.format !== 'hex' && body.format !== 'psbt') return sendError(res, 400, 'import format must be hex or psbt');
@@ -220,7 +221,59 @@ module.exports = async function txsRoutes(ctx) {
       try { p = bitcoin.parseTx(t.hex); } catch { continue; }
       if (p.inputs.some((i) => inputs.includes(i.prevTxid + ':' + i.prevVout))) sharesInputWith.push(nameOf(t));
     }
-    return sendJson(res, 200, { hex, txid: parsed.txid, inputs, duplicateOf: dup ? nameOf(dup) : null, sharesInputWith });
+    // Best-effort online checks (short timeout, completely fail-open if nodes
+    // are unreachable or unconfigured).
+    const PREVIEW_TIMEOUT_MS = 4000;
+    const withTimeout = (p) => {
+      let timer;
+      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), PREVIEW_TIMEOUT_MS); });
+      p.catch(() => {});
+      return Promise.race([p, late]).finally(() => clearTimeout(timer));
+    };
+    const endpoints = bitcoin.endpointsFor(state.settings);
+    const ttlMs = checkCadenceSecondsOf(state.settings) * 1000;
+    const [check, feeInspect, ma] = await Promise.all([
+      withTimeout(bitcoin.checkInputsUnspent(parsed, endpoints, ttlMs).catch(() => null)),
+      withTimeout(bitcoin.inspectTxFee(parsed, endpoints, PREVIEW_TIMEOUT_MS).catch(() => null)),
+      bitcoin.testMempoolAccept(hex, endpoints, { timeoutMs: PREVIEW_TIMEOUT_MS }).catch(() => null),
+    ]);
+    const warnings = [];
+    if (check) {
+      if (check.spent && check.spent.length) {
+        warnings.push(check.spent.length + ' input(s) are already confirmed spent — this transaction is stale and will never confirm');
+      }
+      if (check.conflict && check.conflict.length) {
+        warnings.push(check.conflict.length + ' input(s) have an unconfirmed conflicting spend in the mempool');
+      }
+      if (check.own && check.own.length) {
+        warnings.push('This transaction is already known to the node (in the mempool or confirmed)');
+      }
+    }
+    const fee = feeInspect ? feeInspect.fee : null;
+    if (feeInspect) {
+      for (const mv of feeInspect.missingVouts || []) {
+        warnings.push('input ' + (mv.inputIndex + 1) + ' references output ' + mv.prevVout + ', but parent transaction only has ' + mv.voutCount + ' output(s)');
+      }
+      if (feeInspect.feeError) warnings.push(feeInspect.feeError);
+      if (feeInspect.notFoundParents && feeInspect.notFoundParents.length) {
+        warnings.push(feeInspect.notFoundParents.length + ' parent transaction(s) were not found on any configured node — verify the network (mainnet vs. testnet/signet) and that the parent is broadcast');
+      }
+      for (const sp of feeInspect.scriptProblems || []) warnings.push(sp);
+    }
+    if (ma && !ma.allowed) {
+      warnings.push('Bitcoin Core testmempoolaccept rejected this transaction: ' + ma.rejectReason);
+    }
+    for (const w of bitcoin.txValidationWarnings(parsed, null, fee)) warnings.push(w);
+    return sendJson(res, 200, {
+      hex,
+      txid: parsed.txid,
+      inputs,
+      duplicateOf: dup ? nameOf(dup) : null,
+      sharesInputWith,
+      fee,
+      mempoolAccept: ma ? { allowed: ma.allowed, rejectReason: ma.rejectReason } : null,
+      warnings,
+    });
   }
 
   // PUT /api/bitcoin/txs/:id { notes }: a transaction's own notes.

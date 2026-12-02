@@ -32,10 +32,14 @@ function logsBlogItem(e) {
     var map = {
       'would-broadcast': ['Ready', 'Ready', 'ok'],
       spent: ['an input is already spent', 'Spent', 'bad'],
+      blocked: ['an input is already spent', 'Spent', 'bad'],
+      rejected: ['rejected by Bitcoin Core', 'Rejected', 'bad'],
+      'policy-rejected': ['rejected by mempool policy', 'Policy', 'warn'],
       conflict: ['an input is spent by an unconfirmed transaction', 'Conflict', 'warn'],
       timelocked: ['timelocked, the node would refuse it for now', 'Timelocked', 'warn'],
       unknown: ['some inputs could not be checked', 'Unverified', 'warn'],
       own: ['already in the mempool or confirmed', 'Sent', 'ok'],
+      broadcast: ['already in the mempool or confirmed', 'Sent', 'ok'],
     };
     var m = map[e.status] || [e.status || '', e.status || '', 'muted'];
     return { group: 'dryrun', kind: 'Dry run', kcls: 'dr', name: name, what: m[0] + (via ? ' · checked on the ' + via : ''), result: { text: m[1], cls: m[2] } };

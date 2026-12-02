@@ -230,7 +230,8 @@ function selectAddTrigger(v) {
 // first; tests not about that confirm go on.
 async function acceptSharedCoins() {
   if (els['confirm-modal'] && els['confirm-modal'].classList.contains('open')
-      && els['confirm-title'].textContent === 'Spends the same coins as another transaction?') {
+      && (els['confirm-title'].textContent === 'Spends the same coins as another transaction?'
+        || els['confirm-title'].textContent === 'Transaction warning')) {
     els['confirm-proceed'].click();
     await waitForRender();
   }

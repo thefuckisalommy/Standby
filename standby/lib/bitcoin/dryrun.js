@@ -6,15 +6,31 @@
 
 const rpc = require('../rpc');
 const { appendBroadcastLog } = require('../store');
-const { timelockedUntil, parseTx } = require('./tx');
-const { mempoolHostLabel, mempoolReq, mempoolTxStatus, mempoolTipHeight } = require('./nodes');
+const { timelockedUntil, parseTx, checkInputAgainstPrevout, txValidationWarnings } = require('./tx');
+const { mempoolHostLabel, mempoolReq, mempoolTxStatus, mempoolTipHeight, testMempoolAccept } = require('./nodes');
 const { checkInputsUnspent } = require('./outspends');
+
+// Classify a Bitcoin Core testmempoolaccept reject-reason as a temporary/policy
+// rejection vs. a hard consensus/script failure.
+const POLICY_REJECT_RE = /^(non-final|non-BIP68-final|min relay fee not met|mempool min fee not met|dust|max-fee-exceeded|txn-mempool-conflict|missing-inputs|bad-txns-inputs-missingorspent|txn-already-in-mempool|txn-already-known|too-long-mempool-chain)/i;
+const CONSENSUS_REJECT_RE = /^(mandatory-script-verify-flag-failed|non-mandatory-script-verify-flag|bad-txns-|bad-txns|scriptsig-size|witness-|script-verify|tx-size|oversize)/i;
+
+function classifyMempoolRejection(reason) {
+  const r = String(reason || '').trim();
+  if (POLICY_REJECT_RE.test(r)) return 'policy';
+  if (CONSENSUS_REJECT_RE.test(r)) return 'consensus';
+  return 'policy';
+}
 
 async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
   const parsed = parseTx(tx.hex);
-  // Input check and parent fee lookup are independent: start both together
-  // (attach a catch so a failed input check never leaves an unhandled fee rejection).
-  const feePromise = computeFee(parsed, endpoints).catch(() => null);
+  // Input check, parent fee/script lookup, and RPC testmempoolaccept are
+  // independent: start all three together (attach catches so a failed input
+  // check never leaves unhandled rejections).
+  const feePromise = inspectTxFee(parsed, endpoints).catch(() => null);
+  const mempoolPromise = testMempoolAccept(tx.hex, endpoints, {
+    preferredBase: endpoints && endpoints[0] ? endpoints[0].base : null,
+  }).catch(() => null);
   const check = await checkInputsUnspent(parsed, endpoints, ttlMs);
   const fellBack = check.checkedVia !== 'primary';
   const viaNote = 'Checked via the ' + check.checkedVia + ' node (' + mempoolHostLabel(check.checkedBase) + ')'
@@ -29,6 +45,9 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
   //   until it passes
   // - broadcast: the node already has our txid; nothing to send
   // - blocked: an input spent by a confirmed transaction; stale
+  // - rejected / policy-rejected: inputs unspent, but Bitcoin Core's
+  //   testmempoolaccept rejected the transaction (consensus/script vs policy);
+  //   never recorded as stale
   // Precedence: blocked, broadcast, timelocked, conflict, unknown. The tip
   // is fetched only for a height locktime with a live sequence; if that
   // fetch fails the timelock check is skipped and the broadcast decides.
@@ -42,33 +61,77 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
     && (parsed.inputs || []).some((i) => (i.sequence >>> 0) !== 0xffffffff)) {
     timelock = timelockedUntil(parsed, null, new Date());
   }
-  const verdict = check.spent.length ? 'blocked'
+  const baseVerdict = check.spent.length ? 'blocked'
     : check.own.length ? 'broadcast'
     : timelock.timelocked ? 'timelocked'
     : check.conflict.length ? 'conflict'
     : check.unknown.length ? 'unknown' : 'ready';
   const wouldBroadcast = check.spent.length === 0 && check.own.length === 0;
+  // The fee, parent script checks, and RPC testmempoolaccept settle here.
+  const [feeInspect, maRaw] = await Promise.all([feePromise, mempoolPromise]);
+  let ma = maRaw;
+  if (!ma && rpc.isRpcBase(check.checkedBase)) {
+    ma = await testMempoolAccept(tx.hex, [{ label: check.checkedVia, base: check.checkedBase }], { preferredBase: check.checkedBase }).catch(() => null);
+  }
+  const mempoolAccept = ma
+    ? { allowed: ma.allowed, rejectReason: ma.rejectReason, ...(ma.allowed ? {} : { kind: classifyMempoolRejection(ma.rejectReason) }) }
+    : null;
+  let verdict = baseVerdict;
+  if (baseVerdict === 'ready' && mempoolAccept && !mempoolAccept.allowed) {
+    verdict = mempoolAccept.kind === 'consensus' ? 'rejected' : 'policy-rejected';
+  }
   // The route only changes the note's wording ("would submit to
   // Slipstream"); the freshness gate is the same.
   const viaSlipstream = tx.broadcastVia === 'slipstream';
   const attempt = viaSlipstream ? 'a submission to Slipstream (MARA)' : 'a broadcast';
   const rejecter = viaSlipstream ? 'Slipstream' : 'the node';
-  const note = verdict === 'ready'
+  let note = verdict === 'ready'
     ? 'All ' + check.checked + ' input(s) unspent — ' + attempt + ' would be attempted. ' + viaNote
-    : verdict === 'blocked'
-      ? check.spent.length + ' input(s) spent by another transaction that is confirmed — this transaction is stale and will not be ' + (viaSlipstream ? 'submitted to Slipstream' : 'broadcast') + '. ' + viaNote
-      : verdict === 'broadcast'
-        ? 'This transaction is already out there — the node knows its txid, in the mempool or a block — so it is recorded as broadcast. Nothing was sent. ' + viaNote
-        : verdict === 'timelocked'
-          ? 'This transaction is timelocked until ' + (typeof timelock.until === 'number' ? 'block ' + timelock.until : timelock.until.toISOString()) + ' — ' + rejecter + ' would reject it as non-final until then, so ' + attempt + ' would be attempted and rejected; it will be retried on the next hourly check. ' + viaNote
-          : verdict === 'conflict'
-          ? check.conflict.some((c) => c.unverified)
-            ? check.conflict.length + ' input(s) are spent by another transaction, and this node cannot say whether that spend is confirmed, so it is treated as unconfirmed — this transaction stays active with a warning and ' + attempt + ' will still be attempted. ' + viaNote
-            : check.conflict.length + ' input(s) are spent by another transaction that is not confirmed yet — the spend may still be evicted, so this transaction stays active with a warning and ' + attempt + ' will still be attempted. ' + viaNote
-          : check.unknown.length + ' input(s) could not be verified — ' + attempt + ' would be attempted, but the network is the arbiter. ' + viaNote;
-  // The fee, recomputed from the parents on every dry run, so a wrongly
-  // stored fee corrects itself (the caller records it).
-  const fee = await feePromise;
+    : verdict === 'rejected'
+      ? 'All ' + check.checked + ' input(s) unspent, but Bitcoin Core rejected this transaction (' + mempoolAccept.rejectReason + ') — consensus/script check failed, so ' + attempt + ' would fail. ' + viaNote
+      : verdict === 'policy-rejected'
+        ? 'All ' + check.checked + ' input(s) unspent, but Bitcoin Core currently rejects this transaction under mempool policy (' + mempoolAccept.rejectReason + ') — this may be temporary, and ' + attempt + ' would still be attempted when triggered. ' + viaNote
+        : verdict === 'blocked'
+          ? check.spent.length + ' input(s) spent by another transaction that is confirmed — this transaction is stale and will not be ' + (viaSlipstream ? 'submitted to Slipstream' : 'broadcast') + '. ' + viaNote
+          : verdict === 'broadcast'
+            ? 'This transaction is already out there — the node knows its txid, in the mempool or a block — so it is recorded as broadcast. Nothing was sent. ' + viaNote
+            : verdict === 'timelocked'
+              ? 'This transaction is timelocked until ' + (typeof timelock.until === 'number' ? 'block ' + timelock.until : timelock.until.toISOString()) + ' — ' + rejecter + ' would reject it as non-final until then, so ' + attempt + ' would be attempted and rejected; it will be retried on the next hourly check. ' + viaNote
+              : verdict === 'conflict'
+              ? check.conflict.some((c) => c.unverified)
+                ? check.conflict.length + ' input(s) are spent by another transaction, and this node cannot say whether that spend is confirmed, so it is treated as unconfirmed — this transaction stays active with a warning and ' + attempt + ' will still be attempted. ' + viaNote
+                : check.conflict.length + ' input(s) are spent by another transaction that is not confirmed yet — the spend may still be evicted, so this transaction stays active with a warning and ' + attempt + ' will still be attempted. ' + viaNote
+              : check.unknown.length + ' input(s) could not be verified — ' + attempt + ' would be attempted, but the network is the arbiter. ' + viaNote;
+
+  const fee = feeInspect ? feeInspect.fee : null;
+  const feeError = feeInspect ? feeInspect.feeError : null;
+  const missingVouts = feeInspect ? feeInspect.missingVouts : [];
+  const scriptProblems = feeInspect ? feeInspect.scriptProblems : [];
+
+  if (mempoolAccept && !mempoolAccept.allowed && baseVerdict !== 'ready' && verdict !== 'blocked' && verdict !== 'broadcast') {
+    note += ' Bitcoin Core testmempoolaccept rejected: ' + mempoolAccept.rejectReason + '.';
+  }
+  if (missingVouts.length) {
+    note += ' Invalid input: ' + missingVouts.map((m) => 'input ' + (m.inputIndex + 1) + ' references output ' + m.prevVout + ', but parent has only ' + m.voutCount + ' output(s)').join('; ') + '.';
+  }
+  if (feeError) {
+    note += ' Invalid fee: ' + feeError + '.';
+  }
+  if (scriptProblems.length) {
+    note += ' Script mismatch: ' + scriptProblems.join('; ') + '.';
+  }
+
+  const warnings = [];
+  if (mempoolAccept && !mempoolAccept.allowed) {
+    warnings.push('Bitcoin Core testmempoolaccept rejected this transaction: ' + mempoolAccept.rejectReason);
+  }
+  for (const mv of missingVouts) {
+    warnings.push('input ' + (mv.inputIndex + 1) + ' references output ' + mv.prevVout + ', but parent transaction only has ' + mv.voutCount + ' output(s)');
+  }
+  if (feeError) warnings.push(feeError);
+  for (const sp of scriptProblems) warnings.push(sp);
+  for (const w of txValidationWarnings(parsed, null, fee)) warnings.push(w);
+
   appendBroadcastLog(dataDir, {
     ts: new Date().toISOString(),
     kind: 'dry-run',
@@ -92,6 +155,10 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
     timelockedUntil: timelock.timelocked ? (timelock.until instanceof Date ? timelock.until.toISOString() : timelock.until) : null,
     txid: tx.txid,
     fee,
+    feeError,
+    mempoolAccept,
+    scriptProblems,
+    warnings,
     checked: check.checked,
     checkedVia: check.checkedVia,
     checkedBase: check.checkedBase,
@@ -104,9 +171,10 @@ async function dryRun(dataDir, { tx, endpoints, ttlMs }) {
   };
 }
 
-// Transaction fee: input values minus outputs. Input values live in the
-// parent transactions (GET /api/tx/:txid). Best-effort: any failure gives
-// null and the add or dry run still succeeds.
+// Transaction fee & parent script inspection: input values and parent
+// scriptPubKeys live in the parent transactions (GET /api/tx/:txid, with
+// RPC /api/prevouts fallback when txindex is off). Each unique prevTxid is
+// fetched once with bounded concurrency.
 
 // A vout value in satoshis as a BigInt, or null. The API returns satoshis,
 // not BTC.
@@ -115,63 +183,184 @@ function satsValue(value) {
   return BigInt(value);
 }
 
-// One input's prevout value in satoshis. An endpoint that 404s the parent
-// or is down falls through to the next; a known parent with a missing vout
-// is an answer (null).
-async function parentOutputValue(prevTxid, prevVout, endpoints, timeoutMs) {
-  for (const ep of endpoints) {
+async function rpcPrevoutsBatch(txid, vouts, base, timeoutMs) {
+  const out = new Map();
+  try {
+    const body = JSON.stringify(vouts.map((vout) => ({ txid, vout })));
+    const res = await mempoolReq('/api/prevouts', 'POST', body, base, timeoutMs, 'application/json');
+    if (res.status !== 200) return out;
+    const arr = JSON.parse(res.body);
+    if (!Array.isArray(arr) || arr.length !== vouts.length) return out;
+    for (let i = 0; i < vouts.length; i++) {
+      const entry = arr[i];
+      if (!entry || !entry.prevout) continue;
+      const val = satsValue(entry.prevout.value);
+      if (val === null) continue;
+      const spk = (typeof entry.prevout.scriptpubkey === 'string' && entry.prevout.scriptpubkey) ? entry.prevout.scriptpubkey : null;
+      out.set(vouts[i], { value: val, scriptpubkey: spk });
+    }
+  } catch { /* fall through */ }
+  return out;
+}
+
+// Fetch one unique parent tx (or its RPC prevouts when txindex is off) across
+// configured endpoints. Distinguishes found tx, RPC prevouts, 404 on every
+// endpoint ('not-found'), and unreachable endpoints ('unreachable').
+async function fetchParent(prevTxid, voutsNeeded, endpoints, timeoutMs) {
+  const eps = Array.isArray(endpoints) ? endpoints : [];
+  let anyNotFound = false;
+  let anyUnreachable = false;
+  const rpcPrevouts = new Map();
+  for (const ep of eps) {
     let st;
     try {
       st = await mempoolTxStatus(prevTxid, ep.base, timeoutMs);
     } catch {
-      continue; // endpoint down — try the next
+      anyUnreachable = true;
+      continue;
     }
     if (st === null) {
-      // Without txindex an RPC node knows only mempool transactions; an
-      // unspent output's value is still in its UTXO set.
+      anyNotFound = true;
       if (rpc.isRpcBase(ep.base)) {
-        const v = await rpcPrevoutValue(prevTxid, prevVout, ep.base, timeoutMs);
-        if (v !== null) return v;
+        const missing = voutsNeeded.filter((v) => !rpcPrevouts.has(v));
+        if (missing.length) {
+          const found = await rpcPrevoutsBatch(prevTxid, missing, ep.base, timeoutMs);
+          for (const [v, info] of found) rpcPrevouts.set(v, info);
+          if (voutsNeeded.every((v) => rpcPrevouts.has(v))) {
+            return { kind: 'prevouts', prevouts: rpcPrevouts };
+          }
+        }
       }
-      continue; // unknown here — maybe the other endpoint knows it
+      continue;
     }
-    const vouts = st.vout || [];
-    const out = vouts[prevVout];
-    if (!out) return null;
-    return satsValue(out.value);
+    return { kind: 'tx', tx: st };
   }
-  return null;
+  if (rpcPrevouts.size > 0) {
+    return { kind: 'prevouts', prevouts: rpcPrevouts, anyNotFound, anyUnreachable };
+  }
+  if (anyNotFound && !anyUnreachable) return { kind: 'not-found' };
+  return { kind: 'unreachable' };
 }
 
-async function rpcPrevoutValue(txid, vout, base, timeoutMs) {
-  try {
-    const res = await mempoolReq('/api/prevouts', 'POST', JSON.stringify([{ txid, vout }]), base, timeoutMs, 'application/json');
-    const [out] = JSON.parse(res.body);
-    return out && out.prevout ? satsValue(out.prevout.value) : null;
-  } catch { return null; }
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const idx = next++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  }
+  const count = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: count }, worker));
+  return results;
 }
 
-// { feeSats, feeRateSatVb } or null. Parents are fetched in parallel, each
-// capped at FEE_LOOKUP_TIMEOUT_MS so a hung node cannot stall an add.
-// Never throws.
+// Inspect parent outputs, fee, missing vouts, unknown parents, and input
+// scriptPubKey mismatches. Each unique prevTxid is fetched at most once
+// with bounded concurrency (5). Never throws.
 const FEE_LOOKUP_TIMEOUT_MS = 5000;
-async function computeFee(parsed, endpoints) {
+const PARENT_FETCH_CONCURRENCY = 5;
+
+async function inspectTxFee(parsed, endpoints, timeoutMs = FEE_LOOKUP_TIMEOUT_MS) {
+  const empty = { fee: null, feeError: null, missingVouts: [], notFoundParents: [], scriptProblems: [], inputs: [] };
   try {
-    if (!parsed || !Array.isArray(parsed.inputs) || !parsed.inputs.length) return null;
-    const values = await Promise.all(
-      parsed.inputs.map((inp) => parentOutputValue(inp.prevTxid, inp.prevVout, endpoints, FEE_LOOKUP_TIMEOUT_MS))
+    if (!parsed || !Array.isArray(parsed.inputs) || !parsed.inputs.length) return empty;
+    // Group needed vouts by unique prevTxid.
+    const voutsByTxid = new Map();
+    for (const inp of parsed.inputs) {
+      let set = voutsByTxid.get(inp.prevTxid);
+      if (!set) { set = new Set(); voutsByTxid.set(inp.prevTxid, set); }
+      set.add(inp.prevVout);
+    }
+    const entries = [...voutsByTxid.entries()];
+    const fetched = await mapLimit(entries, PARENT_FETCH_CONCURRENCY, ([txid, vset]) =>
+      fetchParent(txid, [...vset], endpoints, timeoutMs)
     );
-    if (values.some((v) => v === null)) return null;
-    let inSats = 0n;
-    for (const v of values) inSats += v;
-    const fee = inSats - BigInt(parsed.totalOutSats);
-    if (fee < 0n) return null;
-    const vsize = parsed.vsize;
-    if (!vsize || vsize <= 0) return null;
-    return { feeSats: Number(fee), feeRateSatVb: Number(fee) / vsize };
+    const parentByTxid = new Map();
+    entries.forEach(([txid], idx) => parentByTxid.set(txid, fetched[idx]));
+
+    const inputs = [];
+    const missingVouts = [];
+    const notFoundSet = new Set();
+    const scriptProblems = [];
+
+    for (let i = 0; i < parsed.inputs.length; i++) {
+      const inp = parsed.inputs[i];
+      const p = parentByTxid.get(inp.prevTxid);
+      if (p && p.kind === 'tx') {
+        const vouts = Array.isArray(p.tx.vout) ? p.tx.vout : null;
+        if (!vouts) {
+          inputs.push({ ok: false, reason: 'unreachable', prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i });
+          continue;
+        }
+        if (inp.prevVout >= vouts.length) {
+          const mv = { ok: false, reason: 'missing-vout', prevTxid: inp.prevTxid, prevVout: inp.prevVout, voutCount: vouts.length, inputIndex: i };
+          inputs.push(mv);
+          missingVouts.push(mv);
+          continue;
+        }
+        const out = vouts[inp.prevVout];
+        const value = out ? satsValue(out.value) : null;
+        const scriptpubkey = (out && typeof out.scriptpubkey === 'string' && out.scriptpubkey) ? out.scriptpubkey : null;
+        if (scriptpubkey) {
+          scriptProblems.push(...checkInputAgainstPrevout(inp, scriptpubkey, i));
+        }
+        if (value !== null) {
+          inputs.push({ ok: true, value, scriptpubkey, inputIndex: i });
+        } else {
+          inputs.push({ ok: false, reason: 'unreachable', prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i });
+        }
+      } else if (p && p.kind === 'prevouts') {
+        const pv = p.prevouts.get(inp.prevVout);
+        if (pv) {
+          if (pv.scriptpubkey) {
+            scriptProblems.push(...checkInputAgainstPrevout(inp, pv.scriptpubkey, i));
+          }
+          inputs.push({ ok: true, value: pv.value, scriptpubkey: pv.scriptpubkey, inputIndex: i });
+        } else {
+          const reason = (p.anyNotFound && !p.anyUnreachable) ? 'not-found' : 'unreachable';
+          if (reason === 'not-found') notFoundSet.add(inp.prevTxid);
+          inputs.push({ ok: false, reason, prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i });
+        }
+      } else if (p && p.kind === 'not-found') {
+        notFoundSet.add(inp.prevTxid);
+        inputs.push({ ok: false, reason: 'not-found', prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i });
+      } else {
+        inputs.push({ ok: false, reason: 'unreachable', prevTxid: inp.prevTxid, prevVout: inp.prevVout, inputIndex: i });
+      }
+    }
+
+    let fee = null;
+    let feeError = null;
+    if (inputs.every((r) => r.ok)) {
+      let inSats = 0n;
+      for (const r of inputs) inSats += r.value;
+      const diff = inSats - BigInt(parsed.totalOutSats);
+      if (diff < 0n) {
+        feeError = 'outputs exceed inputs (negative fee)';
+      } else if (parsed.vsize && parsed.vsize > 0) {
+        fee = { feeSats: Number(diff), feeRateSatVb: Number(diff) / parsed.vsize };
+      }
+    }
+
+    return {
+      fee,
+      feeError,
+      missingVouts,
+      notFoundParents: [...notFoundSet],
+      scriptProblems,
+      inputs,
+    };
   } catch {
-    return null;
+    return empty;
   }
 }
 
-module.exports = { dryRun, computeFee };
+// { feeSats, feeRateSatVb } or null. Never throws.
+async function computeFee(parsed, endpoints) {
+  const res = await inspectTxFee(parsed, endpoints);
+  return res ? res.fee : null;
+}
+
+module.exports = { dryRun, computeFee, inspectTxFee, classifyMempoolRejection };
