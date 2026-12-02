@@ -129,9 +129,10 @@ async function mempoolTxStatus(txid, apiBase, timeoutMs) {
 async function mempoolTipHeight(apiBase) {
   const res = await mempoolReq('/api/blocks/tip/height', 'GET', undefined, apiBase);
   if (res.status !== 200) throw new Error('mempool tip height failed (HTTP ' + res.status + ')');
-  const h = parseInt(res.body.trim(), 10);
-  if (!Number.isFinite(h)) throw new Error('mempool tip height unparseable');
-  return h;
+  // Only a bare number: a proxy or portal page ("502 Bad Gateway") is not a height.
+  const body = res.body.trim();
+  if (!/^\d{1,9}$/.test(body)) throw new Error('mempool tip height unparseable');
+  return Number(body);
 }
 
 // Tip height, primary first; the secondary only when the primary has no

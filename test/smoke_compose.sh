@@ -59,6 +59,8 @@ echo "== generic Docker install"
 G="$WORK/generic"
 mkdir -p "$G/data" "$G/checkin"
 cp "$ROOT/docker-compose.yml" "$G/"
+# Drop the digest pin, so the image built above is the one that runs.
+sed -i -E 's/@sha256:[0-9a-f]{64}//' "$G/docker-compose.yml"
 cd "$G"
 # Not owned by UID 1000 (root's, or the CI runner's): must refuse to start.
 $SUDO chown -R 0:0 data checkin

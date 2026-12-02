@@ -111,13 +111,13 @@ function hexLE(n, bytes) {
 function revHex(h) { return h.match(/../g).reverse().join(''); }
 const P2PKH = '76a914' + '00'.repeat(20) + '88ac';
 function craftHex(vout, value, prevTxid) {
-  return '01000000' + '01' + revHex(prevTxid || FINNEY) + hexLE(vout, 4) + '00' + 'ffffffff'
+  return '01000000' + '01' + revHex(prevTxid || FINNEY) + hexLE(vout, 4) + '0151' + 'ffffffff'
     + '01' + hexLE(value, 8) + '19' + P2PKH + '00000000';
 }
 // Like craftHex with a locktime and sequence 0; above the stub tip
 // (900000) it dry-runs as timelocked.
 function craftLocktimeHex(vout, locktime, value) {
-  return '01000000' + '01' + revHex(FINNEY) + hexLE(vout, 4) + '00' + '00000000'
+  return '01000000' + '01' + revHex(FINNEY) + hexLE(vout, 4) + '0151' + '00000000'
     + '01' + hexLE(value, 8) + '19' + P2PKH + hexLE(locktime, 4);
 }
 // Each check file adds its sections; runChecks runs them in order once the

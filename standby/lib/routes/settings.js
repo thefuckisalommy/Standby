@@ -10,7 +10,10 @@ const autostart = require('../autostart');
 const updates = require('../updates');
 const desktop = require('../desktop');
 const { STANDALONE } = require('../config');
-const { CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_MIN, GRACE_DURATION_DAYS, GRACE_OFFLINE_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_MIN, asStr, readBody, sendError, sendJson } = require('../util');
+const { CHECK_CADENCE_SECONDS_MAX, CHECK_CADENCE_SECONDS_MIN, FEE_LOW_MULT_MAX, FEE_LOW_MULT_MIN, FEE_MED_MULT_MAX, FEE_MED_MULT_MIN, GRACE_DURATION_DAYS, GRACE_OFFLINE_DAYS, HIDE_AGAIN_MINUTES, PRICE_AGREEMENT_PCT_MAX, PRICE_AGREEMENT_PCT_MIN, readBody, sendError, sendJson } = require('../util');
+
+// One "test all" request tests at most this many price sources.
+const MAX_TEST_ALL = 10;
 const { NEXT } = require('./shared');
 
 module.exports = async function settingsRoutes(ctx) {
@@ -86,6 +89,7 @@ module.exports = async function settingsRoutes(ctx) {
     const body = await readBody(req);
     const ids = (body && Array.isArray(body.providers)) ? body.providers : [];
     if (!ids.length) return sendError(res, 400, 'providers must be a non-empty array');
+    if (ids.length > MAX_TEST_ALL) return sendError(res, 400, 'at most ' + MAX_TEST_ALL + ' price sources can be tested at once');
     const results = await Promise.all(ids.map(async (src) => {
       const prov = bitcoin.resolvePriceSource(src);
       if (!prov) {
@@ -223,7 +227,10 @@ module.exports = async function settingsRoutes(ctx) {
     // Vacation (check-in only) freezes the countdown; vacationUntil is the
     // last day away, null (or a legacy '') until back. A change re-syncs
     // every check-in tx's freeze.
-    if (body.vacationMode !== undefined) s.vacationMode = !!body.vacationMode;
+    if (body.vacationMode !== undefined) {
+      if (typeof body.vacationMode !== 'boolean') return sendError(res, 400, 'vacationMode must be true or false');
+      s.vacationMode = body.vacationMode;
+    }
     if (body.startAtLogin !== undefined) {
       if (typeof body.startAtLogin !== 'boolean') return sendError(res, 400, 'startAtLogin must be true or false');
       if (!autostart.AVAILABLE) return sendError(res, 400, 'starting with the computer is only for the Windows and Linux downloads');
@@ -241,8 +248,17 @@ module.exports = async function settingsRoutes(ctx) {
       }
       s.acceptRemoteCheckins = body.acceptRemoteCheckins;
     }
-    if (body.vacationUntil === null) s.vacationUntil = null;
-    else if (body.vacationUntil !== undefined) s.vacationUntil = asStr(body.vacationUntil, 10) || null;
+    // The last day away as YYYY-MM-DD (a real date), or null/'' for until
+    // back.
+    if (body.vacationUntil === null || body.vacationUntil === '') s.vacationUntil = null;
+    else if (body.vacationUntil !== undefined) {
+      const d = typeof body.vacationUntil === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.vacationUntil)
+        ? new Date(body.vacationUntil + 'T00:00:00Z') : null;
+      if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== body.vacationUntil) {
+        return sendError(res, 400, 'vacationUntil must be a date (YYYY-MM-DD) or null');
+      }
+      s.vacationUntil = body.vacationUntil;
+    }
     // Only the changed settings are saved into fresh state; the fee pair
     // is re-checked there if this request set half of it.
     const fresh = saveMutation((f) => {

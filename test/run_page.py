@@ -39,7 +39,7 @@ LOG = TMP + '/standby-test-dom-proc.log'
 # feature builds on the state the ones before it leave).
 PAGE_CHECKS = [os.path.join(TESTDIR, 'page', f + '.js') for f in (
     'lib', 'dashboard', 'add_form', 'checkin_freeze', 'edit_form', 'nodes_prices', 'layout', 'status',
-    'grace', 'settings', 'history_rules', 'live_view', 'trigger_sets', 'save_order')]
+    'grace', 'settings', 'history_rules', 'live_view', 'trigger_sets', 'save_order', 'small_fixes')]
 FINNEY_OUTPOINT = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16:1'
 
 # STANDBY_TEST_PROFILE=umbrel runs the app and receiver with

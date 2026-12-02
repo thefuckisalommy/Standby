@@ -32,6 +32,7 @@ run() {
 run node test/page_names_check.js
 run node test/mirror_check.js
 run node test/release_safety_check.js
+run node test/psbt_check.js
 run node test/bundle_check.js
 run node test/autostart_check.js
 if [ "$fast" = 0 ]; then

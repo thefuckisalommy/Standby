@@ -242,21 +242,4 @@ function combinePriceReadings(readings, agreementPct) {
     reason: '', readings };
 }
 
-// The display price for /api/state: the primary's when the sources agree,
-// the single valid one, or null.
-function priceConsensus(readings, agreementPct) {
-  const agree = (typeof agreementPct === 'number' && Number.isFinite(agreementPct) && agreementPct > 0) ? agreementPct / 100 : 0.05;
-  const valid = [];
-  for (const slot of ['source1', 'source2']) {
-    const r = (readings || {})[slot];
-    if (r && typeof r.price === 'number' && Number.isFinite(r.price)) valid.push({ slot, price: r.price });
-  }
-  if (valid.length === 0) return null;
-  if (valid.length === 1) return valid[0].price;
-  const lo = Math.min(valid[0].price, valid[1].price), hi = Math.max(valid[0].price, valid[1].price);
-  if ((hi - lo) / lo > agree) return null;
-  const primary = valid.find((v) => v.slot === 'source1') || valid[0];
-  return primary.price;
-}
-
-module.exports = { PRICE_PROVIDERS, priceProviderById, parseJsonPath, priceFromPath, customPriceProvider, normalizePriceSourceValue, priceSourceKey, resolvePriceSource, PRICE_USER_AGENT, DEFAULT_PRICE_API_URL, priceApiBase, fetchPriceFromProvider, fetchPriceReadings, combinePriceReadings, priceConsensus };
+module.exports = { PRICE_PROVIDERS, priceProviderById, parseJsonPath, priceFromPath, customPriceProvider, normalizePriceSourceValue, priceSourceKey, resolvePriceSource, PRICE_USER_AGENT, DEFAULT_PRICE_API_URL, priceApiBase, fetchPriceFromProvider, fetchPriceReadings, combinePriceReadings };

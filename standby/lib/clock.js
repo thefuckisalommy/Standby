@@ -1,4 +1,5 @@
 'use strict';
+const { within } = require('./util');
 // Is this device's clock right? Set-date and check-in triggers trust it, so
 // a clock far off could fire one early (a desktop just woken, a dead clock
 // battery). Node and RPC answers carry the node's time in their Date
@@ -64,7 +65,7 @@ function problem() {
 // off, so a corrected clock is noticed), and not asked in the last minute.
 let lastAskMs = 0;
 function shouldAsk() {
-  if (status() === 'verified' || Date.now() - lastAskMs < 60000) return false;
+  if (status() === 'verified' || within(lastAskMs, 60000)) return false;
   lastAskMs = Date.now();
   return true;
 }

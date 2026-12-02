@@ -10,7 +10,21 @@ const STANDALONE = (() => {
   try { return require('node:sea').isSea(); } catch { return false; }
 })();
 
-const PORT = parseInt(process.env.PORT || '3100', 10);
+// A port setting: a whole number from 1 to 65535, or the default when
+// unset. Anything else stops the app with the fix, rather than listening
+// on a random port (parseInt gives NaN).
+function envPort(name, def) {
+  const raw = (process.env[name] || '').trim();
+  if (!raw) return def;
+  const n = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  if (!(n >= 1 && n <= 65535)) {
+    console.error('Standby: ' + name + ' must be a port number from 1 to 65535 (it is ' + JSON.stringify(raw) + '). Fix it and start again.');
+    process.exit(1);
+  }
+  return n;
+}
+
+const PORT = envPort('PORT', 3100);
 // Bind address, default 127.0.0.1 so a bare run is not exposed to the LAN.
 // Docker sets 0.0.0.0 (a loopback bind would never see forwarded traffic);
 // there the port mapping or proxy, plus the app login, is the boundary.
@@ -59,7 +73,7 @@ const CHECKIN_DIR = process.env.CHECKIN_DIR || path.join(DATA_DIR, 'checkin');
 // The check-in port a desktop or plain run opens itself when "Accept
 // check-ins from other devices" is on (lib/remote-checkin.js); on all
 // network interfaces, so other devices can reach it.
-const CHECKIN_PORT = parseInt(process.env.STANDBY_CHECKIN_PORT || '3101', 10);
+const CHECKIN_PORT = envPort('STANDBY_CHECKIN_PORT', 3101);
 // --background: started at sign-in (lib/autostart.js), so no browser.
 const BACKGROUND = process.argv.includes('--background');
 // A standalone build opens the page in the browser once it is listening
@@ -79,8 +93,9 @@ const MAX_BODY = 1024 * 1024; // 1 MB
 // primary node (logged at startup). null when unset.
 const MEMPOOL_OVERRIDE = (() => {
   if (!process.env.MEMPOOL_HOST) return null;
-  const proto = process.env.MEMPOOL_PROTOCOL || 'https:';
-  const port = parseInt(process.env.MEMPOOL_PORT || (proto === 'https:' ? '443' : '80'), 10);
+  // 'http' or 'https', with or without the colon.
+  const proto = (process.env.MEMPOOL_PROTOCOL || 'https').replace(/:$/, '') === 'http' ? 'http:' : 'https:';
+  const port = envPort('MEMPOOL_PORT', proto === 'https:' ? 443 : 80);
   return proto + '//' + process.env.MEMPOOL_HOST + ':' + port;
 })();
 // How long a restore waits for its node check; transactions not checked by

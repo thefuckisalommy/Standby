@@ -18,6 +18,19 @@ const IMPORT_MAX_BYTES = 16 * 1024 * 1024;
 const EXPORT_MAX_BYTES = IMPORT_MAX_BYTES - 8192;
 
 const RELEASE_STATUSES = new Set(['stale', 'failed', 'broadcast', 'conflict', 'submitted-slipstream']);
+// The release record a restored transaction keeps: a Slipstream-pending
+// one on a Slipstream transaction, its dates parseable and not in the
+// future (a few minutes' clock difference allowed); otherwise none.
+function restoredRelease(rel, via, now) {
+  if (!rel || rel.status !== 'submitted-slipstream' || via !== 'slipstream') return null;
+  const notFuture = (v) => v === undefined || v === null
+    || (typeof v === 'string' && Number.isFinite(Date.parse(v)) && Date.parse(v) <= now.getTime() + 5 * 60000);
+  if (!rel.submittedAt || !notFuture(rel.submittedAt) || !notFuture(rel.lastAttemptAt)) return null;
+  // Known fields only (MARA's queue info is refreshed hourly).
+  const out = { status: rel.status, submittedAt: rel.submittedAt };
+  for (const k of ['kind', 'trigger', 'txid', 'method', 'lastAttemptAt']) if (typeof rel[k] === 'string') out[k] = rel[k];
+  return out;
+}
 // Release record kinds: 'release' (automatic), 'broadcast' (manual),
 // 'dryrun' (a dry-run verdict).
 const RELEASE_KINDS = new Set(['release', 'broadcast', 'dryrun']);
@@ -61,7 +74,13 @@ module.exports = async function backupRoutes(ctx) {
     if (Buffer.byteLength(JSON.stringify(backup, null, 2)) > EXPORT_MAX_BYTES) {
       return sendError(res, 413, 'Backup exceeds the 16 MiB restore limit; no partial backup was exported.');
     }
-    const output = encrypted ? await backupcrypto.encryptBackup(backup, password) : backup;
+    let output = backup;
+    if (encrypted) {
+      try { output = await backupcrypto.encryptBackup(backup, password); } catch (e) {
+        if (e instanceof backupcrypto.BackupCryptoError) return sendError(res, 400, e.message);
+        throw e;
+      }
+    }
     if (Buffer.byteLength(JSON.stringify(output, null, 2)) > EXPORT_MAX_BYTES) {
       return sendError(res, 413, 'Backup exceeds the 16 MiB restore limit; no partial backup was exported.');
     }
@@ -259,30 +278,33 @@ module.exports = async function backupRoutes(ctx) {
         feeRateSatVb: (typeof t.feeRateSatVb === 'number' && Number.isFinite(t.feeRateSatVb) && t.feeRateSatVb >= 0) ? t.feeRateSatVb : null,
         locktime: parsed.locktime,
         segwit: parsed.segwit,
-        enabled: typeof t.enabled === 'boolean' ? t.enabled : true,
+        enabled: store.unreadableTrigger(t) ? false : (typeof t.enabled === 'boolean' ? t.enabled : true),
         // Freeze offsets are validated here (missing means 0 / null); they
         // are reset to the new clock below.
         checkinOffsetMs: (typeof t.checkinOffsetMs === 'number' && Number.isFinite(t.checkinOffsetMs) && t.checkinOffsetMs >= 0) ? t.checkinOffsetMs : 0,
         checkinInactiveSince: (typeof t.checkinInactiveSince === 'string' && t.checkinInactiveSince && !Number.isNaN(new Date(t.checkinInactiveSince).getTime())) ? t.checkinInactiveSince : null,
         // Missing route restores as 'public'.
         broadcastVia: validBroadcastVia(t.broadcastVia),
-        // Missing fallback restores as Never. The first-attempt time rides
-        // along (dropped if unparseable), so a failing Slipstream submit
-        // keeps its deadline.
+        // Missing fallback restores as Never.
         publicFallbackDays: validPublicFallbackDays(t.publicFallbackDays),
-        slipstreamFirstAttemptAt: (typeof t.slipstreamFirstAttemptAt === 'string'
+        // The first-attempt time (a fallback's anchor) only with the record
+        // it belongs to: alone, it would start a fallback for a set that
+        // never fired here.
+        slipstreamFirstAttemptAt: (restoredRelease(t.release, validBroadcastVia(t.broadcastVia), now)
+          && typeof t.slipstreamFirstAttemptAt === 'string'
           && !Number.isNaN(new Date(t.slipstreamFirstAttemptAt).getTime())) ? t.slipstreamFirstAttemptAt : null,
-        // A valid trigger (single or set) rides along; missing or invalid
-        // falls back to a 35-day check-in rule rather than rejecting the
-        // restore. triggerState is normalized to the rule count.
+        // A valid trigger (single or set) rides along; a missing one is a
+        // 35-day check-in rule and an unreadable one is Manual (disarmed
+        // above), rather than rejecting the restore. triggerState is normalized to the rule count.
         trigger: restoredTrigger,
         triggerState: store.normalizeTriggerState(t.triggerState, restoredTrigger.rules.length),
-        // Broadcast and stale claims are not believed from a backup (a
-        // forged one could mark a tx sent or disable it for good): they
-        // are dropped and the post-restore node check re-derives them.
-        // Failed, conflict and Slipstream-pending records are transient
-        // and ride along.
-        release: (t.release && (t.release.status === 'broadcast' || t.release.status === 'stale')) ? null : (t.release ? t.release : null),
+        // Only a Slipstream-pending record rides along (MARA holds the tx;
+        // it is re-checked on the hourly refresh), and only on a Slipstream
+        // transaction with no future date in it. The rest are not believed
+        // from a backup: a forged broadcast or stale record would mark a tx
+        // sent or disable it, a failed one dated in the future would hold
+        // its retries back for good. The node check re-derives them.
+        release: restoredRelease(t.release, validBroadcastVia(t.broadcastVia), now),
         broadcasted: null,
         // History rides along when well formed (display only), minus
         // broadcast, confirmed and stale events, which the network re-
@@ -315,7 +337,8 @@ module.exports = async function backupRoutes(ctx) {
         restoredSets.push({
           id: asStr(bsSet.id, 40),
           label: asStr(bsSet.label || '', 80),
-          enabled: typeof bsSet.enabled === 'boolean' ? bsSet.enabled : true,
+          // An unreadable trigger restores as Manual and disarmed.
+          enabled: store.unreadableTrigger(bsSet) ? false : (typeof bsSet.enabled === 'boolean' ? bsSet.enabled : true),
           txIds: memberIds,
           trigger: restoredSetTrigger,
           triggerState: store.normalizeTriggerState(bsSet.triggerState, restoredSetTrigger.rules.length),

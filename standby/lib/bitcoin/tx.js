@@ -47,10 +47,20 @@ function readVarint(buf, off) {
   return { value, size: 9 };
 }
 
+// Bounded memoization for parseTx: a given hex string always parses to
+// the same immutable structure, and GET /api/state parses every stored
+// transaction twice (overlaps + IO detail). Never caches failures.
+const PARSE_CACHE_MAX = 500;
+const parseCache = new Map();
+
 // Parse a raw signed transaction (legacy or segwit) and compute its txid.
 // Throws on anything that is not a well-formed transaction. Returns:
 // { txid, version, segwit, inputs, outputs, totalOutSats, locktime, size, vsize }
 function parseTx(hex) {
+  if (typeof hex === 'string') {
+    const hit = parseCache.get(hex);
+    if (hit) return hit;
+  }
   if (typeof hex !== 'string' || !/^[0-9a-fA-F]+$/.test(hex)) {
     throw new Error('transaction must be a hex string');
   }
@@ -83,7 +93,7 @@ function parseTx(hex) {
     if (off + sl.value + 4 > buf.length) throw new Error('truncated input script');
     off += sl.value;
     const sequence = buf.readUInt32LE(off); off += 4;
-    inputs.push({ prevTxid, prevVout, sequence });
+    inputs.push({ prevTxid, prevVout, sequence, scriptSigBytes: sl.value });
   }
 
   const vout = readVarint(buf, off); off += vout.size;
@@ -108,11 +118,14 @@ function parseTx(hex) {
     for (let i = 0; i < vin.value; i++) {
       const n = readVarint(buf, off); off += n.size;
       if (n.value > 10000) throw new Error('implausible witness stack size');
+      let witnessBytes = 0;
       for (let j = 0; j < n.value; j++) {
         const l = readVarint(buf, off); off += l.size;
         if (off + l.value > buf.length) throw new Error('truncated witness data');
         off += l.value;
+        witnessBytes += l.value;
       }
+      inputs[i].witnessBytes = witnessBytes;
     }
   }
 
@@ -129,19 +142,22 @@ function parseTx(hex) {
   const hash = crypto.createHash('sha256').update(stripped).digest();
   const txid = crypto.createHash('sha256').update(hash).digest().reverse().toString('hex');
 
-  return {
+  const out = Object.freeze({
     txid,
     version,
     segwit,
-    inputs,
-    outputs,
+    inputs: Object.freeze(inputs.map((i) => Object.freeze(i))),
+    outputs: Object.freeze(outputs.map((o) => Object.freeze(o))),
     totalOutSats: totalOut.toString(),
     locktime,
     size: buf.length,
     // vsize: the serialized size, or for segwit ceil((3 * base + total) /
     // 4), where base is the `stripped` serialization without witness data.
     vsize: segwit ? Math.ceil((3 * stripped.length + buf.length) / 4) : buf.length,
-  };
+  });
+  if (parseCache.size >= PARSE_CACHE_MAX) parseCache.delete(parseCache.keys().next().value);
+  parseCache.set(hex, out);
+  return out;
 }
 
 // PSBT (BIP 174) import. extractTxFromPsbt(data) takes raw bytes, base64,
@@ -396,14 +412,17 @@ function finalizePsbtInput(inputMap, scriptPubKey, index) {
         if (sigs.length === ms.m) break;
       }
       if (sigs.length < ms.m) throw new Error(at + ' is missing ' + (ms.m - sigs.length) + ' of ' + ms.m + ' signatures (has ' + sigs.length + ' of ' + ms.m + ')');
-      return { scriptSig: Buffer.alloc(0), witness: [Buffer.alloc(0), ...sigs] };
+      // The witness script itself is the last item (BIP 141); the empty
+      // first item is CHECKMULTISIG's extra pop.
+      return { scriptSig: Buffer.alloc(0), witness: [Buffer.alloc(0), ...sigs, wscript] };
     }
-    // Single-key P2WSH: <pubkey> OP_CHECKSIG — the witness is just the signature.
+    // Single-key P2WSH: <pubkey> OP_CHECKSIG — the signature, then the
+    // witness script.
     if (wscript.length === 35 && wscript[0] === 0x21 && wscript[34] === 0xac) {
       const pk = wscript.subarray(1, 34);
       const sig = sigFor(pk);
       if (!sig) throw new Error(at + ' is missing its signature (has 0 of 1)');
-      return { scriptSig: Buffer.alloc(0), witness: [sig] };
+      return { scriptSig: Buffer.alloc(0), witness: [sig, wscript] };
     }
     throw new Error(at + ' has an unsupported witness_script type, so it cannot be finalized');
   }
@@ -573,8 +592,7 @@ function bech32Encode(hrp, witver, program) {
 // An output's destination: { type, address }, address null for OP_RETURN
 // and unknown scripts. No hashing needed.
 function scriptPubKeyInfo(scriptHex) {
-  let script;
-  try { script = Buffer.from(scriptHex || '', 'hex'); } catch { return { type: 'nonstandard', address: null }; }
+  const script = Buffer.from(scriptHex || '', 'hex');
   // P2PKH: OP_DUP OP_HASH160 <20> OP_EQUALVERIFY OP_CHECKSIG
   if (script.length === 25 && script[0] === 0x76 && script[1] === 0xa9 && script[2] === 0x14 && script[23] === 0x88 && script[24] === 0xac) {
     return { type: 'P2PKH', address: base58checkEncode(0x00, script.subarray(3, 23)) };
@@ -602,23 +620,31 @@ function scriptPubKeyInfo(scriptHex) {
   return { type: 'nonstandard', address: null };
 }
 
+const ioDetailCache = new WeakMap();
+
 // Inputs and outputs of a parsed tx: outputs with value (satoshis as a
 // string), address and type; inputs with their outpoint and valueSats
-// null. Null if unusable.
+// null. Null if unusable. Cached per parsed object (auto-evicted with
+// parseCache entries).
 function txIoDetail(parsed) {
   if (!parsed || !Array.isArray(parsed.inputs) || !Array.isArray(parsed.outputs)) return null;
-  return {
-    inputs: parsed.inputs.map((inp) => ({ prevTxid: inp.prevTxid, prevVout: inp.prevVout, valueSats: null })),
-    outputs: parsed.outputs.map((out) => {
+  const cached = ioDetailCache.get(parsed);
+  if (cached) return cached;
+  const detail = Object.freeze({
+    inputs: Object.freeze(parsed.inputs.map((inp) => Object.freeze({ prevTxid: inp.prevTxid, prevVout: inp.prevVout, valueSats: null }))),
+    outputs: Object.freeze(parsed.outputs.map((out) => {
       const info = scriptPubKeyInfo(out.script);
-      return { valueSats: out.value, address: info.address, type: info.type };
-    }),
-  };
+      return Object.freeze({ valueSats: out.value, address: info.address, type: info.type });
+    })),
+  });
+  ioDetailCache.set(parsed, detail);
+  return detail;
 }
 
-// Archived: broadcast, or a release record whose fate is decided (keep in
-// sync with RELEASE_STATUSES in lib/routes/backup.js).
-const ARCHIVED_RELEASE_STATUSES = new Set(['stale', 'failed', 'broadcast', 'conflict', 'submitted-slipstream']);
+// Decided, so left out of the shared-input warning: out (broadcast) or
+// never sendable (stale). Failed, conflict and Slipstream-pending
+// transactions can still go out, so they still count.
+const ARCHIVED_RELEASE_STATUSES = new Set(['stale', 'broadcast']);
 function isArchivedTx(tx) {
   return !!(tx && (tx.broadcasted || (tx.release && ARCHIVED_RELEASE_STATUSES.has(tx.release.status))));
 }
@@ -645,4 +671,14 @@ function findSharedInputs(txs) {
   return out;
 }
 
-module.exports = { timelockedUntil, parseTx, extractTxFromPsbt, scriptPubKeyInfo, txIoDetail, isArchivedTx, findSharedInputs };
+// Why a parsed transaction cannot be a signed one, or null: an input with
+// neither a scriptSig nor witness data carries no signature (an unsigned
+// export, not the finished transaction), and no node would accept it.
+function unsignedError(parsed) {
+  const idx = parsed.inputs.findIndex((i) => !i.scriptSigBytes && !i.witnessBytes);
+  if (idx === -1) return null;
+  return 'this transaction is not signed (input ' + (idx + 1) + ' of ' + parsed.inputs.length
+    + ' has no signature) — sign it in your wallet and paste the signed transaction';
+}
+
+module.exports = { unsignedError, timelockedUntil, parseTx, extractTxFromPsbt, scriptPubKeyInfo, txIoDetail, isArchivedTx, findSharedInputs };

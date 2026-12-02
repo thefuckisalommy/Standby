@@ -17,11 +17,12 @@ const zlib = require('zlib');
 const FORMAT = 'standby-backup-encrypted';
 const VERSION = 1;
 const KDF_DEFAULT = { N: 2 ** 17, r: 8, p: 1 }; // ~128 MB, about a second on a Raspberry Pi
-// Accepted on restore. The cap stops a crafted file from making the
-// device allocate an absurd amount of memory (N=2^18, r=8: 256 MB).
+// Accepted on restore. The caps stop a crafted file from making the
+// device allocate an absurd amount of memory: scrypt needs 128 * N * r
+// bytes, held to 256 MiB as for the login (N=2^18 with r=8 at most).
 const N_MIN = 2 ** 14, N_MAX = 2 ** 18, R_MIN = 1, R_MAX = 16, P_MIN = 1, P_MAX = 4;
-const MIN_PASSWORD_LENGTH = 12;
-const MAX_PASSWORD_LENGTH = 1024;
+const MAX_KDF_BYTES = 256 * 1024 * 1024;
+const { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } = require('./util');
 
 class BackupCryptoError extends Error {}
 
@@ -32,12 +33,21 @@ function passwordProblem(password) {
   return null;
 }
 
-function scryptAsync(password, salt, { N, r, p }) {
-  return new Promise((resolve, reject) => {
-    crypto.scrypt(password, salt, 32, { N, r, p, maxmem: 256 * N * r + 1024 * 1024 }, (err, key) => {
-      if (err) reject(err); else resolve(key);
+// One key derivation at a time: each can take hundreds of MB, and a few
+// at once could exhaust a small device. A second asks to try again.
+let deriving = false;
+async function scryptAsync(password, salt, { N, r, p }) {
+  if (deriving) throw new BackupCryptoError('another backup or restore is in progress — try again in a moment');
+  deriving = true;
+  try {
+    return await new Promise((resolve, reject) => {
+      crypto.scrypt(password, salt, 32, { N, r, p, maxmem: 256 * N * r + 1024 * 1024 }, (err, key) => {
+        if (err) reject(err); else resolve(key);
+      });
     });
-  });
+  } finally {
+    deriving = false;
+  }
 }
 
 // The additional authenticated data: the header fields in a fixed
@@ -88,7 +98,8 @@ async function decryptBackup(doc, password) {
   const isPow2 = (n) => Number.isSafeInteger(n) && n > 0 && (n & (n - 1)) === 0;
   if (!isPow2(kdf.N) || kdf.N < N_MIN || kdf.N > N_MAX
       || !Number.isSafeInteger(kdf.r) || kdf.r < R_MIN || kdf.r > R_MAX
-      || !Number.isSafeInteger(kdf.p) || kdf.p < P_MIN || kdf.p > P_MAX) {
+      || !Number.isSafeInteger(kdf.p) || kdf.p < P_MIN || kdf.p > P_MAX
+      || 128 * kdf.N * kdf.r > MAX_KDF_BYTES) {
     throw new BackupCryptoError('encrypted backup: key-derivation settings out of range');
   }
   const salt = b64(kdf.salt, 'salt');
@@ -118,6 +129,6 @@ async function decryptBackup(doc, password) {
 }
 
 module.exports = {
-  VERSION, MIN_PASSWORD_LENGTH, BackupCryptoError,
+  VERSION, BackupCryptoError,
   passwordProblem, encryptBackup, decryptBackup, isEncryptedBackup,
 };

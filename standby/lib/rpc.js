@@ -17,7 +17,8 @@ function isRpcBase(base) {
   return typeof base === 'string' && /^rpcs?:\/\//.test(base);
 }
 
-// "http://host:port" (a bare host gets http:// and port 8332) to the
+// "http://host:port" (a bare host gets http:// and port 8332; https with
+// no port is 443) to the
 // base. Throws on anything else.
 function rpcBaseFor(raw) {
   let s = String(raw || '').trim();
@@ -28,7 +29,12 @@ function rpcBaseFor(raw) {
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('RPC address must be http(s): ' + raw);
   if (!u.hostname) throw new Error('RPC address needs a host: ' + raw);
   if (u.pathname !== '/' || u.search || u.username || u.password) throw new Error('RPC address is host and port only: ' + raw);
-  return (u.protocol === 'https:' ? 'rpcs://' : 'rpc://') + u.hostname + ':' + (u.port || '8332');
+  // A URL drops a port that is its scheme's default (:443 for https, :80
+  // for http), so an explicit one is read from the text. With no port,
+  // https means 443 (a TLS proxy); http and a bare host mean Core's 8332.
+  const explicit = s.match(/^[a-z][a-z0-9+.-]*:\/\/(?:\[[^\]]*\]|[^/?#:@]*):(\d+)(?:[/?#]|$)/i);
+  const port = u.port || (explicit ? explicit[1] : (u.protocol === 'https:' ? '443' : '8332'));
+  return (u.protocol === 'https:' ? 'rpcs://' : 'rpc://') + u.hostname + ':' + port;
 }
 
 function register(base, user, password) {

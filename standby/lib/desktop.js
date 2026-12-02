@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { winSystem32 } = require('./util');
 
 let quitHandler = () => process.exit(0);
 // server.js passes the clean shutdown (heartbeat saved, lock released).
@@ -20,7 +21,7 @@ function quit() { quitHandler(); }
 function openBrowser(url) {
   let cmd = null;
   let args = [];
-  if (process.platform === 'win32') { cmd = 'cmd'; args = ['/c', 'start', '', url]; }
+  if (process.platform === 'win32') { cmd = winSystem32('cmd.exe'); args = ['/c', 'start', '', url]; }
   else if (process.platform === 'darwin') { cmd = 'open'; args = [url]; }
   else if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) { cmd = 'xdg-open'; args = [url]; }
   if (!cmd) return false;
@@ -73,7 +74,7 @@ let tray = null;
 function startTray({ iconFile, version, onOpen }) {
   if (process.platform !== 'win32' || tray) return;
   try {
-    tray = spawn('powershell.exe', [
+    tray = spawn(winSystem32('WindowsPowerShell\\v1.0\\powershell.exe'), [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
       '-EncodedCommand', Buffer.from(TRAY_SCRIPT, 'utf16le').toString('base64'),
     ], {

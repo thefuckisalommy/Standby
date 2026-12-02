@@ -115,6 +115,7 @@ function priceBody(id) {
 const UNCONFIRMED_TXID = (process.env.STUB_UNCONFIRMED_TXID || '').toLowerCase();
 const seen = new Set();
 if (SENTINEL_TXID) seen.add(SENTINEL_TXID.toLowerCase());
+if (UNCONFIRMED_TXID) seen.add(UNCONFIRMED_TXID);
 
 // Slipstream: STUB_SLIPSTREAM_REJECT=<reason> rejects every submission.
 // Submitted txids queue (position 12) and are not publicly visible;
@@ -550,6 +551,9 @@ const server = http.createServer((req, res) => {
       try { list = JSON.parse(raw); } catch { list = null; }
       if (!Array.isArray(list)) { res.writeHead(400); return res.end('Invalid outpoints format'); }
       const answers = list.map((o) => {
+        // Like Core's gettxout(include_mempool=false): an output of an
+        // unconfirmed parent is not in the confirmed UTXO set at all.
+        if (UNCONFIRMED_TXID && String(o.txid || '').toLowerCase() === UNCONFIRMED_TXID) return null;
         const e = outspendEntry(String(o.txid || '').toLowerCase(), String(o.vout));
         if (e === null) return null;
         if (e.spent && e.status && e.status.confirmed) return null;

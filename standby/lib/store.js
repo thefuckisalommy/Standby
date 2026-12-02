@@ -15,10 +15,14 @@ const HEARTBEAT_FILE = 'heartbeat.json';
 // are hours, so this costs nothing).
 const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 
+// The data format's version; raise it when a change would mislead an older
+// Standby reading the file.
+const STATE_VERSION = 7;
+
 function defaultState() {
   const now = new Date().toISOString();
   return {
-    version: 7,
+    version: STATE_VERSION,
     createdAt: now,
     updatedAt: now,
     settings: {
@@ -337,10 +341,20 @@ function normalizeTrigger(input) {
 // The tx's normalized rule set; missing or unusable means a 35-day check-
 // in rule, so no transaction is lost to an unreadable trigger. Mirrored in
 // public/js/dashboard.js (test/mirror_check.js checks they agree).
+// What an unreadable trigger becomes: a rule set that never fires on its
+// own. (A missing trigger is still the 35-day check-in: data from before
+// triggers had none.) An unreadable one, such as a rule type from a newer
+// version, must not become a time rule that could fire.
+function manualTriggerSet() {
+  return { op: 'OR', rules: [{ type: 'manual', params: {} }] };
+}
+function unreadableTrigger(x) {
+  return !!x && typeof x === 'object' && x.trigger !== undefined && x.trigger !== null && !normalizeTrigger(x.trigger).trigger;
+}
 function triggerOf(tx) {
-  if (!tx || typeof tx !== 'object') return defaultTriggerSet();
+  if (!tx || typeof tx !== 'object' || tx.trigger === undefined || tx.trigger === null) return defaultTriggerSet();
   const r = normalizeTrigger(tx.trigger);
-  return r.trigger || defaultTriggerSet();
+  return r.trigger || manualTriggerSet();
 }
 
 // The set's rules, normalized (the same fallback as triggerOf).
@@ -512,18 +526,29 @@ function pruneDailyBackups(dataDir) {
   }
 }
 
-// Rotate backups before the new state is written (saveState only).
-// Failures are logged, never thrown: a backup must not block the save.
+// Rotate backups before the new state is written (saveState only). Only
+// a current file that reads as a state is copied (a damaged one left in
+// place must not replace a good backup), each copy written whole (temp
+// file, then rename). Failures are logged, never thrown: a backup must
+// not block the save.
 function rotateStateBackups(dataDir) {
   const file = path.join(dataDir, STATE_FILE);
   if (!fs.existsSync(file)) return; // first save ever — nothing to back up
+  let content;
   try {
-    fs.copyFileSync(file, path.join(dataDir, BACKUP_FILE));
+    content = fs.readFileSync(file, 'utf8');
+    if (!isPlausibleState(JSON.parse(content))) throw new Error('not a Standby state document');
+  } catch (e) {
+    console.error('Standby: state backup skipped — the current state file is damaged (' + e.message + ')');
+    return;
+  }
+  try {
+    writeFileDurable(path.join(dataDir, BACKUP_FILE), content, DATA_FILE_MODE);
   } catch (e) { console.error('Standby: state backup rotation failed:', e.message); }
   try {
     const daily = path.join(dataDir, DAILY_BACKUP_PREFIX + todayStamp());
     if (!fs.existsSync(daily)) {
-      fs.copyFileSync(file, daily);
+      writeFileDurable(daily, content, DATA_FILE_MODE);
       pruneDailyBackups(dataDir);
     }
   } catch (e) { console.error('Standby: daily state snapshot failed:', e.message); }
@@ -546,6 +571,11 @@ function isPlausibleState(parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
   if (typeof parsed.version !== 'number') return false;
   if (!parsed.bitcoin || typeof parsed.bitcoin !== 'object' || Array.isArray(parsed.bitcoin)) return false;
+  // A settings or checkin section that is there but not an object (null
+  // included) is damage: merging defaults would keep it as it is.
+  for (const k of ['settings', 'checkin']) {
+    if (k in parsed && (!parsed[k] || typeof parsed[k] !== 'object' || Array.isArray(parsed[k]))) return false;
+  }
   return Array.isArray(parsed.bitcoin.txs)
     || (parsed.bitcoin.tx && typeof parsed.bitcoin.tx === 'object');
 }
@@ -559,14 +589,17 @@ function backupCandidates(dataDir) {
   return out;
 }
 
-// The first backup candidate that parses as a Standby state: { parsed,
-// file }, or null. Unreadable ones are skipped.
+// The first backup candidate that parses as a Standby state this version
+// can load: { parsed, file }, or null. Unreadable ones, and ones too old
+// or from a newer version (loading would refuse them after the recovery
+// had already been written), are skipped.
 function tryBackupCandidates(dataDir, candidates) {
   for (const cand of candidates) {
     let parsed;
     try {
       parsed = JSON.parse(fs.readFileSync(path.join(dataDir, cand), 'utf8'));
-      if (!isPlausibleState(parsed)) continue;
+      if (!isPlausibleState(parsed) || tooOldState(parsed)) continue;
+      if (typeof parsed.version === 'number' && parsed.version > STATE_VERSION) continue;
     } catch { continue; }
     return { parsed, file: cand };
   }
@@ -688,6 +721,11 @@ function loadState(dataDir) {
   if (tooOldState(saved)) {
     throw new Error('Standby: this data is from a Standby version older than 0.8.20. Install Standby 0.8.29 first (it upgrades the data), then this version. Nothing was changed.');
   }
+  // Data from a newer version is not relabelled as this one's: a newer
+  // data version must bump this number.
+  if (typeof saved.version === 'number' && saved.version > STATE_VERSION) {
+    throw new Error('Standby: this data was written by a newer Standby (data version ' + saved.version + '). Install that version or newer. Nothing was changed.');
+  }
   const state = mergeDefaults(defaultState(), saved);
   if (!saved.setup || typeof saved.setup !== 'object') state.setup = { done: true };
   // Sanitize the fee history on load, so hand-edited or old state cannot
@@ -698,7 +736,7 @@ function loadState(dataDir) {
   // otherwise hide a real outage). Read-only: writing it back would defeat
   // the save dedupe; it rides along on the next real save.
   mergeHeartbeat(state, dataDir);
-  if (state.version !== 7) state.version = 7;
+  if (state.version !== STATE_VERSION) state.version = STATE_VERSION;
   // Every tx has a history: a missing one (a restored backup without
   // it) starts with a bare 'added' event; a malformed one is sanitized
   // like a restore. Idempotent.
@@ -736,6 +774,17 @@ function loadState(dataDir) {
       if (typeof s.label !== 'string') { s.label = ''; setsNormalized = true; }
       if (typeof s.enabled !== 'boolean') { s.enabled = true; setsNormalized = true; }
       if (typeof s.createdAt !== 'string' || !s.createdAt) { s.createdAt = state.updatedAt; setsNormalized = true; }
+      // An unreadable trigger becomes Manual (below) and the set is
+      // disarmed, with a history note, so nothing fires on a guess.
+      if (unreadableTrigger(s)) {
+        console.error('Standby: set ' + s.id + ' has a trigger this version cannot read; it is set to Manual and disarmed');
+        s.enabled = false;
+        delete s.firedAt;
+        delete s.firedRuleTypes;
+        if (!Array.isArray(s.history)) s.history = [];
+        s.history.push({ ts: new Date().toISOString(), type: 'disarmed', detail: 'Its trigger could not be read (written by a newer Standby?), so it was set to Manual and disarmed' });
+        setsNormalized = true;
+      }
       const strg = triggerOf(s);
       if (JSON.stringify(strg) !== JSON.stringify(s.trigger)) { s.trigger = strg; setsNormalized = true; }
       const normSetState = normalizeTriggerState(s.triggerState, strg.rules.length);
@@ -1040,7 +1089,7 @@ module.exports = {
   loadState, saveState, writeFileDurable, renameReplacing, secureDataDir, DATA_DIR_MODE, DATA_FILE_MODE, writeHeartbeat, touchHeartbeat, defaultState, newTxId, newSetId, setOfTxId,
   appendCheckin, readCheckins, writeCheckins,
   appendBroadcastLog, readBroadcastLog, writeBroadcastLog,
-  normalizeTrigger, normalizeRule, triggerOf, triggerTypesOf, hasTriggerType,
+  normalizeTrigger, normalizeRule, triggerOf, unreadableTrigger, triggerTypesOf, hasTriggerType,
   serveTrigger, serveTriggerState, normalizeTriggerState, defaultTrigger, defaultTriggerSet,
   HISTORY_TYPES, HISTORY_MAX,
   sanitizeFeeHistory, FEE_HISTORY_WINDOW_DAYS, FEE_HISTORY_MIN_OBSERVATIONS, FEE_HISTORY_MAX_ENTRIES,

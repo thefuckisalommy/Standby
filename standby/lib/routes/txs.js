@@ -88,16 +88,18 @@ module.exports = async function txsRoutes(ctx) {
     }
     const tx = newTxRecord(parsed, hex, body.label, body.notes, body.broadcastVia, body.publicFallbackDays,
       target ? 'Added to "' + (target.label || 'Untitled set') + '"' : triggerConditionText(trigger));
-    const fee = await feeFor(parsed);
-    if (fee) { tx.feeSats = fee.feeSats; tx.feeRateSatVb = fee.feeRateSatVb; }
     const armed = target ? !!target.enabled : body.enabled !== false;
+    // Fee lookup and the trigger gate are independent read-only checks: run
+    // them together.
+    const [fee, gate] = await Promise.all([
+      feeFor(parsed),
+      armed ? setGateCheck(trigger, state, now, 'add').catch(() => null) : Promise.resolve(null),
+    ]);
+    if (fee) { tx.feeSats = fee.feeSats; tx.feeRateSatVb = fee.feeRateSatVb; }
     let triggerWarning = null;
-    if (armed) {
-      try {
-        const gate = await setGateCheck(trigger, state, now, 'add');
-        if (gate.chk && gate.chk.warning) triggerWarning = gate.chk.warning;
-        if (gate.blocked && body.triggerConfirmed !== true) return sendError(res, 400, gate.message);
-      } catch (e) { /* best-effort: the add proceeds without the warning */ }
+    if (gate) {
+      if (gate.chk && gate.chk.warning) triggerWarning = gate.chk.warning;
+      if (gate.blocked && body.triggerConfirmed !== true) return sendError(res, 400, gate.message);
     }
     let checkinReset = false;
     let dupTx = null;
@@ -115,6 +117,10 @@ module.exports = async function txsRoutes(ctx) {
         if (setOutTheDoor(f, set)) { saveError = 'locked'; return false; }
         set.txIds = (set.txIds || []).concat([tx.id]);
         pushHistory(set, 'edited', 'Members changed (+1)');
+        // A member change clears the fired mark, as on a set's own edit: a
+        // new member waits for the rule, it does not ride an old firing.
+        delete set.firedAt;
+        delete set.firedRuleTypes;
       } else {
         set = {
           id: store.newSetId(),
@@ -173,6 +179,8 @@ module.exports = async function txsRoutes(ctx) {
     let parsed;
     try { parsed = bitcoin.parseTx(hex); }
     catch (e) { return sendError(res, 400, 'invalid transaction: ' + e.message); }
+    const unsigned = bitcoin.unsignedError(parsed);
+    if (unsigned) return sendError(res, 400, unsigned);
     const dupErr = duplicateTx(parsed.txid);
     if (dupErr) return sendError(res, 400, dupErr);
     return addTx(body, hex, parsed);
@@ -200,6 +208,8 @@ module.exports = async function txsRoutes(ctx) {
     let parsed;
     try { parsed = bitcoin.parseTx(hex); }
     catch (e) { return sendError(res, 400, 'invalid transaction: ' + e.message); }
+    const unsigned = bitcoin.unsignedError(parsed);
+    if (unsigned) return sendError(res, 400, unsigned);
     const inputs = parsed.inputs.map((i) => i.prevTxid + ':' + i.prevVout);
     const nameOf = (t) => store.memberTag(store.setOfTxId(state, t.id), t);
     const dup = (state.bitcoin.txs || []).find((t) => t.txid === parsed.txid);

@@ -4,7 +4,7 @@ const bitcoin = require('../bitcoin');
 const { checkinLiveOffsetMs, inDangerZone, resetCheckin, syncCheckinFreeze } = require('../checkin');
 const { pushHistory } = require('../history');
 const { saveMutation } = require('../http');
-const { broadcastOne } = require('../rules');
+const { broadcastOne, summaryAction } = require('../rules');
 const { serveSet, setMembers, triggerConditionText } = require('../triggers');
 const { asStr, readBody, sendError, sendJson, validBroadcastVia, validPublicFallbackDays } = require('../util');
 const { NEXT, setGateCheck, setOutTheDoor } = require('./shared');
@@ -47,6 +47,11 @@ module.exports = async function setsRoutes(ctx) {
     // change. A stale member does not lock it (it will never go out). The
     // UI hides those controls; this is the server backstop.
     const outTheDoor = setOutTheDoor(state, set);
+    // A list naming a transaction twice is refused: it would pass a length
+    // check while dropping another member.
+    if (Array.isArray(body.txIds) && new Set(body.txIds).size !== body.txIds.length) {
+      return sendError(res, 400, 'txIds names a transaction more than once');
+    }
     // Route and fallback: one choice for every member that can still be
     // sent, like the Add form; a stale member keeps its own.
     const wantVia = typeof body.broadcastVia === 'string' ? validBroadcastVia(body.broadcastVia) : null;
@@ -118,12 +123,27 @@ module.exports = async function setsRoutes(ctx) {
     }
     if (setChanges.length) pushHistory(set, 'edited', setChanges.join('; '));
     let checkinReset = false;
+    let wentOut = false;
+    const triggerEdited = JSON.stringify(orig.trigger) !== JSON.stringify(set.trigger);
     const fresh = saveMutation((f) => {
       const fset = (f.bitcoin.sets || []).find((s) => s.id === set.id);
       if (!fset) return false;
+      // The lock again, on fresh state: a member may have gone out while
+      // this edit waited on the network.
+      if (setOutTheDoor(f, fset) && (triggerEdited || JSON.stringify(orig.txIds) !== JSON.stringify(set.txIds)
+          || orig.enabled !== set.enabled || viaChanged || fbChanged)) {
+        wentOut = true;
+        return false;
+      }
       const freshWasEnabled = fset.enabled;
       for (const k of ['label', 'txIds', 'trigger', 'triggerState', 'enabled', 'history']) {
         if (JSON.stringify(set[k]) !== JSON.stringify(orig[k])) fset[k] = set[k];
+      }
+      // Disarming or editing the trigger or members clears the fired mark
+      // (see the release loop): these are the owner's explicit stops.
+      if (fset.firedAt && (!fset.enabled || triggerEdited || JSON.stringify(orig.txIds) !== JSON.stringify(set.txIds))) {
+        delete fset.firedAt;
+        delete fset.firedRuleTypes;
       }
       // A removed member is deleted.
       if (removedIds.length) f.bitcoin.txs = (f.bitcoin.txs || []).filter((t) => !removedIds.includes(t.id));
@@ -135,13 +155,18 @@ module.exports = async function setsRoutes(ctx) {
       }
       syncCheckinFreeze(fset, f, now);
       const fsetCheckinThresholds = store.triggerOf(fset).rules.filter((r) => r.type === 'checkin').map((r) => r.params.thresholdDays);
-      if (body.enabled === true && freshWasEnabled === false
+      // Arming, or changing the trigger of an armed set, inside the
+      // check-in danger zone resets the check-in, as adding does: else a
+      // shortened or new check-in rule could fire on the next tick.
+      const arming = body.enabled === true && freshWasEnabled === false;
+      if ((arming || (triggerEdited && fset.enabled))
           && fsetCheckinThresholds.length > 0
           && inDangerZone(f, now, Math.min(...fsetCheckinThresholds), checkinLiveOffsetMs(fset, now))) {
-        resetCheckin(f, now, 'arm-reset');
+        resetCheckin(f, now, arming ? 'arm-reset' : 'edit-reset');
         checkinReset = true;
       }
     });
+    if (wentOut) return sendError(res, 400, 'a transaction in the set went out while saving — only its label can change now');
     if (!fresh) return sendError(res, 400, 'could not save the set — try again');
     const outSet = (fresh.bitcoin.sets || []).find((s) => s.id === set.id);
     const out = { set: serveSet(outSet) };
@@ -168,9 +193,7 @@ module.exports = async function setsRoutes(ctx) {
       }
       results.push(await broadcastOne(state, tx, endpoints, now, 'broadcast', { setId: set.id }));
     }
-    const action = results.some((r) => r.action === 'broadcast') ? 'broadcast'
-      : results.some((r) => r.action === 'failed') ? 'failed'
-      : results.some((r) => r.action === 'stale') ? 'stale' : 'skipped';
+    const action = summaryAction(results);
     return sendJson(res, 200, { ok: true, action, results });
   }
   return NEXT;

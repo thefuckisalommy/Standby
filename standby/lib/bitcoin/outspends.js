@@ -4,6 +4,7 @@
 // every lookup.
 
 const { mempoolHostLabel, mempoolReq, mempoolTxStatus } = require('./nodes');
+const { within } = require('../util');
 
 // One outspend cache for every lookup, keyed by endpoint and outpoint,
 // with the check cadence as TTL (default 60 s), so the trigger and
@@ -42,7 +43,7 @@ function outspendCacheTtlMs(ttlMs) {
 function outspendCacheGet(apiBase, prevTxid, prevVout, ttlMs) {
   const e = outspendCache.get(outspendCacheKey(apiBase, prevTxid, prevVout));
   if (!e) return undefined;
-  if (Date.now() - e.fetchedAtMs >= outspendCacheTtlMs(ttlMs)) {
+  if (!within(e.fetchedAtMs, outspendCacheTtlMs(ttlMs))) {
     outspendCache.delete(outspendCacheKey(apiBase, prevTxid, prevVout));
     return undefined;
   }
@@ -75,6 +76,12 @@ const PREVOUTS_MAX = 100; // the route's per-request limit
 function isBareSpent(entry) {
   return !!entry && typeof entry === 'object' && entry.spent === true && !entry.txid;
 }
+// An outspend entry as mempool serves it: an object with a boolean
+// spent. Anything else (null, false, [], an error string) is a bad reply,
+// never read as unspent.
+function validOutspend(e) {
+  return !!e && typeof e === 'object' && !Array.isArray(e) && typeof e.spent === 'boolean';
+}
 async function resolveBareSpends(prevTxid, entries, apiBase) {
   const bare = entries.filter(([, e]) => isBareSpent(e));
   for (let i = 0; i < bare.length; i += PREVOUTS_MAX) {
@@ -88,10 +95,24 @@ async function resolveBareSpends(prevTxid, entries, apiBase) {
         if (Array.isArray(parsed) && parsed.length === chunk.length) answers = parsed;
       }
     } catch (e) { /* unverifiable — treated as unconfirmed below */ }
+    // A null also means "not in the confirmed UTXO set" for an output
+    // whose parent is itself unconfirmed: then the spend can only be in
+    // the mempool. So a null counts as a confirmed spend only once the
+    // parent is known to be confirmed (asked once per call).
+    let parentConfirmed = null; // null: not asked yet or could not say
+    if (answers !== null && answers.some((a) => a === null)) {
+      try {
+        const parent = await mempoolTxStatus(prevTxid, apiBase);
+        parentConfirmed = parent ? !!(parent.status && parent.status.confirmed === true) : null;
+      } catch (e) { parentConfirmed = null; }
+    }
     chunk.forEach(([, entry], j) => {
       entry.bare = true;
-      entry.verified = answers !== null; // false: the node could not say — read as unconfirmed, but say so
-      entry.status = { confirmed: answers !== null && answers[j] === null };
+      const confirmedSpend = answers !== null && answers[j] === null && parentConfirmed === true;
+      // verified false: the node could not say — read as unconfirmed, but
+      // say so.
+      entry.verified = answers !== null && (answers[j] !== null || parentConfirmed !== null);
+      entry.status = { confirmed: confirmedSpend };
     });
   }
 }
@@ -110,7 +131,7 @@ async function mempoolOutspend(prevTxid, prevVout, apiBase, ttlMs, skipBatch) {
       if (shape === 'batch') {
         // Cache only the requested outpoint: caching its siblings would
         // plant answers nobody asked for.
-        const arr = await mempoolOutspends(prevTxid, apiBase, ttlMs, prevVout);
+        const arr = await mempoolOutspends(prevTxid, apiBase, prevVout);
         if (arr === null) continue; // batch cannot answer — try the singular
         // The batch answered, so this base serves it. A missing entry for
         // this vout still gets the singular, which may know an output the
@@ -120,7 +141,7 @@ async function mempoolOutspend(prevTxid, prevVout, apiBase, ttlMs, skipBatch) {
         const entry = Array.isArray(arr) ? arr[prevVout] : null;
         // Cache this outpoint here: a shared in-flight batch only caches
         // its own cacheVout.
-        if (entry && typeof entry === 'object') { outspendCachePut(apiBase, prevTxid, prevVout, entry); return entry; }
+        if (validOutspend(entry)) { outspendCachePut(apiBase, prevTxid, prevVout, entry); return entry; }
         continue;
       }
       const res = await mempoolReq('/api/tx/' + prevTxid + '/outspend/' + prevVout, 'GET', undefined, apiBase);
@@ -128,6 +149,7 @@ async function mempoolOutspend(prevTxid, prevVout, apiBase, ttlMs, skipBatch) {
       if (res.status === 405 || res.status === 501) continue; // singular route missing here — try the batch
       if (res.status !== 200) throw new Error('mempool outspend check failed (HTTP ' + res.status + ')');
       const parsed = JSON.parse(res.body);
+      if (!validOutspend(parsed)) throw new Error('mempool outspend reply is not usable');
       await resolveBareSpends(prevTxid, [[prevVout, parsed]], apiBase);
       // The singular answered while the batch did not, so the
       // batch route is missing on this base — remember it.
@@ -147,7 +169,7 @@ async function mempoolOutspend(prevTxid, prevVout, apiBase, ttlMs, skipBatch) {
 // caller can try the singular. With cacheVout only that output is cached,
 // so a batch fetched for one outpoint never plants answers for its
 // siblings.
-async function mempoolOutspends(prevTxid, apiBase, ttlMs, cacheVout) {
+async function mempoolOutspends(prevTxid, apiBase, cacheVout) {
   const key = apiBase + '|' + prevTxid;
   const inflight = outspendsInflight.get(key);
   if (inflight) return inflight;
@@ -156,11 +178,12 @@ async function mempoolOutspends(prevTxid, apiBase, ttlMs, cacheVout) {
     if (res.status === 404 || res.status === 405 || res.status === 501) return null; // unknown, or route missing — NEVER cached
     if (res.status !== 200) throw new Error('mempool outspends check failed (HTTP ' + res.status + ')');
     const arr = JSON.parse(res.body);
+    if (!Array.isArray(arr) || !arr.every(validOutspend)) throw new Error('mempool outspends reply is not usable');
     if (Array.isArray(arr)) await resolveBareSpends(prevTxid, arr.map((e, i) => [i, e]), apiBase);
     if (Array.isArray(arr)) {
       const only = (cacheVout === undefined || cacheVout === null) ? null : Number(cacheVout);
       arr.forEach((entry, i) => {
-        if (entry && typeof entry === 'object' && (only === null || i === only)) outspendCachePut(apiBase, prevTxid, i, entry);
+        if (validOutspend(entry) && (only === null || i === only)) outspendCachePut(apiBase, prevTxid, i, entry);
       });
     }
     return arr;
@@ -173,12 +196,12 @@ async function mempoolOutspends(prevTxid, apiBase, ttlMs, cacheVout) {
 // Batch outspend check, primary first: { txid, results, unknown,
 // checkedVia, checkedBase, error? } (results null when unknown). A 404 is
 // inconclusive, so the next endpoint is asked.
-async function checkOutspends(prevTxid, endpoints, ttlMs) {
+async function checkOutspends(prevTxid, endpoints) {
   const errors = [];
   let first404 = null;
   for (const ep of endpoints) {
     try {
-      const arr = await mempoolOutspends(prevTxid, ep.base, ttlMs);
+      const arr = await mempoolOutspends(prevTxid, ep.base);
       if (arr === null) {
         if (!first404) first404 = ep;
         continue;
@@ -229,7 +252,7 @@ async function checkOutspendsCached(prevTxid, endpoints, ttlMs, watched) {
       return { txid: prevTxid, results, unknown: false, checkedVia: primary.label, checkedBase: primary.base };
     }
   }
-  return checkOutspends(prevTxid, endpoints, ttlMs);
+  return checkOutspends(prevTxid, endpoints);
 }
 
 // One outspend answer as checkOutspend returns it. A missing entry is

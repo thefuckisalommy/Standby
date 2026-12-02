@@ -660,18 +660,23 @@ function wouldFireFor(state, tx, set, statuses, now) {
 // Tx-level status for the UI: a one-rule set reads as its rule; a multi-
 // rule set uses the evaluator's combine and lists each rule under rules.
 // Never-evaluated rules count as unknown.
+// A rule's outcome, for combineOutcomes, from a status it already has
+// (served or stored): due counts as satisfied, unknown or not evaluated as
+// unknown, grace / vacation / held as held.
+function outcomeFromStatus(index, rule, status, reason) {
+  const held = status === 'grace' ? 'grace' : status === 'vacation' ? 'vacation' : status === 'held' ? 'held' : null;
+  const cls = (status === 'due' || status === 'release-due') ? 'satisfied'
+    : (status === 'unknown' || status === 'not-evaluated') ? 'unknown'
+    : held ? 'held' : 'not';
+  return { index, rule, fire: cls === 'satisfied', status, reason, held, skipped: false, cls };
+}
+
 function triggerStatusFor(state, tx, now) {
   const set = store.triggerOf(tx);
   const statuses = set.rules.map((rule, i) => ruleStatusFor(state, tx, rule, ruleTriggerState(tx, i), now));
   const wouldFire = wouldFireFor(state, tx, set, statuses, now);
   if (set.rules.length === 1) return { ...statuses[0], wouldFire };
-  const outcomes = statuses.map((s, i) => {
-    const held = s.status === 'grace' ? 'grace' : s.status === 'vacation' ? 'vacation' : s.status === 'held' ? 'held' : null;
-    const cls = (s.status === 'due' || s.status === 'release-due') ? 'satisfied'
-      : (s.status === 'unknown' || s.status === 'not-evaluated') ? 'unknown'
-      : held ? 'held' : 'not';
-    return { index: i, rule: set.rules[i], fire: cls === 'satisfied', status: s.status, reason: s.reason, held, skipped: false, cls };
-  });
+  const outcomes = statuses.map((s, i) => outcomeFromStatus(i, set.rules[i], s.status, s.reason));
   const combined = combineOutcomes(set, outcomes);
   return {
     type: 'ruleset', op: set.op,
@@ -756,16 +761,24 @@ function preBroadcastCheck(tx, logKind, opts) {
     // when it went out; the arm no longer gates it.
     const authorizedFallback = opts && opts.forcePublic && ftx.release && ftx.release.status === 'submitted-slipstream';
     if (!fset.enabled && !authorizedFallback) return { ok: false, reason: 'trigger set was disabled' };
+    // The trigger that fired must still be the set's: an edit while the
+    // evaluation waited on the network is re-evaluated on the next check.
+    if (opts && opts.firedTrigger && JSON.stringify(fset.trigger) !== JSON.stringify(opts.firedTrigger)) {
+      return { ok: false, reason: 'trigger was changed — it is evaluated again on the next check' };
+    }
     // Vacation holds only the automatic release of a fired check-in rule
     // (a set that fired on price still broadcasts); manual broadcasts
     // bypass it. Without named fired rules (the fallback path), a set with
     // any check-in rule is held.
     const firedTypes = (opts && Array.isArray(opts.firedRuleTypes)) ? opts.firedRuleTypes : null;
     const holdsOnCheckin = firedTypes ? firedTypes.includes('checkin') : store.hasTriggerType(fset, 'checkin');
-    if (fresh.settings.vacationMode && holdsOnCheckin) return { ok: false, reason: 'vacation mode' };
+    // A set that already fired (opts.latched) and a public fallback
+    // (forcePublic: its set fired when it first went to Slipstream) are
+    // past the point of no return: vacation does not hold them.
+    if (fresh.settings.vacationMode && holdsOnCheckin && !(opts && (opts.latched || opts.forcePublic))) return { ok: false, reason: 'vacation mode' };
     // All-or-none: once a release run has decided, a check-in landing mid-
     // run is recorded (and resets the next cycle) but does not stop it.
-    // Disarm and vacation still apply: they are explicit owner actions.
+    // Disarm still applies: it is an explicit owner action.
   }
   return { ok: true, state: fresh, tx: ftx };
 }
@@ -808,8 +821,15 @@ async function broadcastOneInner(state, tx, endpoints, now, logKind, opts) {
   const trigType = releaseTriggerFor(state, tx, opts && opts.firedRuleTypes);
   let check;
   try {
-    check = await bitcoin.checkInputsUnspent(bitcoin.parseTx(tx.hex), endpoints, checkCadenceSecondsOf(state.settings) * 1000);
+    // Fresh spend data (1 ms cache), not the tick's: this is the last look
+    // before a send.
+    check = await bitcoin.checkInputsUnspent(bitcoin.parseTx(tx.hex), endpoints, 1);
   } catch (e) {
+    // A tx the send would skip anyway (already with MARA, broadcast,
+    // stale, deleted, replaced) is skipped, its record untouched: a node
+    // being down must not overwrite it with 'failed'.
+    const pre = preBroadcastCheck(tx, logKind, opts);
+    if (!pre.ok) return { id: tx.id, txid: tx.txid, label: tx.label || '', action: 'skipped', reason: pre.reason };
     // forcePublic writes no 'failed' record if the inputs cannot be
     // checked: the tx stays Slipstream-pending and the owner sees the
     // error.
@@ -957,11 +977,25 @@ async function broadcastOneInner(state, tx, endpoints, now, logKind, opts) {
       if (ftx && ftx.hex === tx.hex) {
         pushHistory(ftx, 'failed', String(e.message || '').slice(0, 120));
         forwardMemberHistory(fresh, ftx, 'failed', String(e.message || '').slice(0, 120));
-        recordRelease(fresh, ftx, record, null); // broadcastTx already logged the failure
+        // The public route's broadcastTx already logged the failure; a
+        // Slipstream attempt is logged here.
+        recordRelease(fresh, ftx, record, via !== 'slipstream' ? null : {
+          ts: now.toISOString(), kind: logKind, status: 'failed', method: 'slipstream', txid: tx.txid,
+          hexPreview: tx.hex.slice(0, 64), note: 'Slipstream submission failed: ' + String(e.message || ''),
+        });
       }
     }
     return { id: tx.id, txid: tx.txid, label: tx.label || '', action: 'failed', error: e.message };
   }
 }
 
-module.exports = { freshTriggerState, ruleTriggerState, setRuleTriggerState, combineOutcomes, evaluateTrigger, triggerStatusFor, checkTriggerNow, preBroadcastCheck, broadcastOne };
+// One action for a run's per-transaction results: broadcast, then a
+// Slipstream submission, then failed, stale, skipped.
+function summaryAction(results) {
+  for (const a of ['broadcast', 'submitted-slipstream', 'failed', 'stale']) {
+    if (results.some((r) => r.action === a)) return a;
+  }
+  return 'skipped';
+}
+
+module.exports = { summaryAction, outcomeFromStatus, freshTriggerState, ruleTriggerState, setRuleTriggerState, combineOutcomes, evaluateTrigger, triggerStatusFor, checkTriggerNow, preBroadcastCheck, broadcastOne };

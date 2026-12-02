@@ -36,13 +36,16 @@ async function setAmountsHidden(hidden) {
 
 $('btn-amounts').addEventListener('click', function () { setAmountsHidden(!amountsHidden()); });
 
+async function sendAmounts() {
+  S.settings = await api('PUT', '/api/settings', {
+    hideAmounts: $('set-hide-amounts').checked,
+    amountsEyeButton: $('set-amounts-eye').checked,
+    hideAgainMinutes: parseInt($('set-hide-again').value, 10) || 0,
+  });
+}
 $('btn-save-amounts').addEventListener('click', async function () {
   try {
-    await api('PUT', '/api/settings', {
-      hideAmounts: $('set-hide-amounts').checked,
-      amountsEyeButton: $('set-amounts-eye').checked,
-      hideAgainMinutes: parseInt($('set-hide-again').value, 10) || 0,
-    });
+    await sendAmounts();
     setMsg($('amounts-msg'), 'Saved.', true);
     await load();
   } catch (e) { setMsg($('amounts-msg'), e.message, false); }
@@ -56,6 +59,8 @@ function checkHideAgain() {
   if (!st || st.hideAmounts || !st.hideAgainMinutes || !st.amountsShownAt || amountsHiding) return;
   var at = new Date(st.amountsShownAt).getTime();
   if (!isFinite(at) || Date.now() - at < st.hideAgainMinutes * 60000) return;
+  // Hiding redraws the page: wait for a safe moment (checked every 5 s).
+  if (!safeToRestructure()) return;
   amountsHiding = true;
   setAmountsHidden(true).then(function () { amountsHiding = false; });
 }

@@ -266,7 +266,7 @@ $('btn-setup-prices-keep').addEventListener('click', async function () {
 $('btn-setup-prices-own').addEventListener('click', function () { setup.pricesOwn = true; renderSetupPrices(); });
 $('btn-setup-prices-default').addEventListener('click', function () { setup.pricesOwn = false; setMsg($('setup-prices-msg'), '', true); renderSetupPrices(); });
 $('btn-setup-prices-save').addEventListener('click', async function () {
-  try { await savePriceSources(); setupGo(1); } catch (e) { setMsg($('setup-prices-msg'), e.message, false); }
+  try { await sendPriceSources(); setupGo(1); } catch (e) { setMsg($('setup-prices-msg'), e.message, false); }
 });
 
 // Step: how triggers work (information only).
@@ -318,7 +318,7 @@ function openFreshModal(withBackup) {
   $('btn-fresh-go').disabled = false;
   $('fresh-modal').classList.add('open');
 }
-function closeFreshModal() { $('fresh-modal').classList.remove('open'); }
+function closeFreshModal() { $('fresh-modal').classList.remove('open'); clearFields(['fresh-confirm', 'fresh-password']); }
 $('btn-fresh-delete').addEventListener('click', function () { openFreshModal(true); });
 $('btn-fresh-backup').addEventListener('click', function () { $('btn-backup-download').click(); });
 $('btn-fresh-modal-backup').addEventListener('click', function () { $('btn-backup-download').click(); });

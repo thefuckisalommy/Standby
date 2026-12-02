@@ -217,23 +217,38 @@ async function broadcastSetNow(id) {
     'Broadcast — I understand');
 }
 
-// Broadcast a Slipstream-pending tx publicly: manual only, never part of
-// Broadcast Armed or the release. The confirm names the privacy cost. On
-// success it becomes a public pending tx; on failure it stays
-// Slipstream-pending.
-async function broadcastPublic(id) {
-  var tx = (S.bitcoin.txs || []).find(function (t) { return t.id === id; });
-  if (!tx || !(tx.release && tx.release.status === 'submitted-slipstream')) return;
-  var label = txDisplayName(tx);
-  showConfirm('Broadcast this transaction publicly?',
-    'This will broadcast "' + label + '" to the PUBLIC mempool for real — the funds move and it cannot be undone. It is currently waiting on MARA Slipstream, where it stays private until MARA mines it. Broadcasting publicly makes it visible to everyone in the public mempool — it gives up the Slipstream privacy. The inputs are re-checked first (a stale transaction is not sent), then it broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
+// Broadcast Slipstream-pending txs publicly (one id or several, e.g. a
+// set's waiting members): manual only, never part of Broadcast Armed or
+// the release. One confirm names each and the privacy cost; then each is
+// sent in turn. On success one becomes a public pending tx; on failure it
+// stays Slipstream-pending.
+async function broadcastPublic(ids) {
+  ids = Array.isArray(ids) ? ids : [ids];
+  var txs = ids.map(function (id) { return (S.bitcoin.txs || []).find(function (t) { return t.id === id; }); })
+    .filter(function (tx) { return tx && tx.release && tx.release.status === 'submitted-slipstream'; });
+  if (!txs.length) return;
+  var one = txs.length === 1;
+  var names = txs.map(txRefName).join(', ');
+  showConfirm(one ? 'Broadcast this transaction publicly?' : 'Broadcast these ' + txs.length + ' transactions publicly?',
+    'This will broadcast ' + names + ' to the PUBLIC mempool for real — the funds move and it cannot be undone. '
+      + (one ? 'It is' : 'They are') + ' currently waiting on MARA Slipstream, where ' + (one ? 'it stays' : 'they stay') + ' private until MARA mines '
+      + (one ? 'it' : 'them') + '. Broadcasting publicly makes ' + (one ? 'it' : 'them') + ' visible to everyone in the public mempool — it gives up the Slipstream privacy. The inputs are re-checked first (a stale transaction is not sent), then each broadcasts via the primary node, falling back to the secondary if the primary does not answer.',
     async function () {
-      try {
-        var r = await api('POST', '/api/bitcoin/txs/' + encodeURIComponent(id) + '/broadcast-public', {});
-        setMsg($('btc-all-msg'), broadcastResultText(r), r.action === 'broadcast');
-        await load();
-        await refreshConfirmations();
-      } catch (e) { setMsg($('btc-all-msg'), e.message, false); }
+      var sent = 0;
+      var problems = [];
+      var lastText = '';
+      for (var i = 0; i < txs.length; i++) {
+        try {
+          var r = await api('POST', '/api/bitcoin/txs/' + encodeURIComponent(txs[i].id) + '/broadcast-public', {});
+          lastText = broadcastResultText(r);
+          if (r.action === 'broadcast') sent++;
+          else problems.push(txDisplayName(txs[i]) + ': ' + lastText);
+        } catch (e) { lastText = e.message; problems.push(txDisplayName(txs[i]) + ': ' + e.message); }
+      }
+      var text = one ? lastText : sent + ' of ' + txs.length + ' broadcast publicly.' + (problems.length ? ' ' + problems.join(' ') : '');
+      setMsg($('btc-all-msg'), text, !problems.length);
+      await load();
+      await refreshConfirmations();
     },
     'Broadcast publicly — I understand');
 }
@@ -267,36 +282,31 @@ async function broadcastArmed() {
       + broadcastRouteText(toSend)
       + (staleN ? ' ' + plural(staleN, 'stale transaction') + ' ' + (staleN === 1 ? 'is' : 'are') + ' skipped.' : '')
       + ' The inputs are re-checked first; any found already spent is skipped, not sent.',
-    function () { runBroadcastAll([], true, 'Broadcast armed', armedSets); },
+    function () { runBroadcastAll('Broadcast armed', armedSets); },
     'Broadcast — I understand');
 }
 
-// The Broadcast Armed run after the confirm: armed txs via armedOnly,
-// armed sets one at a time; results combined in one pop-out.
-async function runBroadcastAll(targets, armedOnly, label, setTargets) {
-  setTargets = setTargets || [];
-  if (!targets.length && !setTargets.length) {
+// The Broadcast Armed run after the confirm: the armed sets one at a time
+// (every transaction is in a set); results combined in one pop-out.
+async function runBroadcastAll(label, setTargets) {
+  if (!setTargets.length) {
     setMsg($('arm-all-msg'), 'Nothing to broadcast — no armed transactions to broadcast.', true);
     return;
   }
-  // Standalone targets only; a label-less one reads its short txid.
-  var names = targets.map(txDisplayName);
+  var names = [];
   setTargets.forEach(function (s) {
-    names.push((s.label || 'Untitled set') + ' (set: ' + setMembersOf(s).length + ' transactions)');
+    var n = setMembersOf(s).length;
+    names.push((s.label || 'Untitled set') + ' (set: ' + n + ' transaction' + (n === 1 ? '' : 's') + ')');
   });
+  var txCount = setTargets.reduce(function (n, s) { return n + setSendable(s).toSend.length; }, 0);
   showDetails(label + ' — broadcasting',
-    'Attempting to broadcast ' + targets.length + ' transaction(s)' + (setTargets.length ? ' and ' + setTargets.length + ' trigger set(s)' : '') + '…',
+    'Attempting to broadcast ' + txCount + ' transaction' + (txCount === 1 ? '' : 's')
+      + (setTargets.length ? ' in ' + setTargets.length + ' trigger set' + (setTargets.length === 1 ? '' : 's') : '') + '…',
     '<ul class="plain-list">' + names.map(function (n) {
       return '<li>' + escapeHtml(n) + ' — pending…</li>';
     }).join('') + '</ul>');
   try {
     var allResults = [];
-    if (targets.length) {
-      var body = { ids: targets.map(function (t) { return t.id; }) };
-      if (armedOnly) body.armedOnly = true;
-      var r = await api('POST', '/api/broadcast/all', body);
-      allResults = allResults.concat(r.results || []);
-    }
     for (var si = 0; si < setTargets.length; si++) {
       var sr = await api('POST', '/api/bitcoin/sets/' + encodeURIComponent(setTargets[si].id) + '/broadcast', {});
       allResults = allResults.concat(sr.results || []);
@@ -342,7 +352,7 @@ $('btn-btc-test-all').addEventListener('click', async function () {
     // only when a tx errored.
     var anyTimelocked = (r.results || []).some(function (one) { return one.verdict === 'timelocked'; });
     var anyError = (r.results || []).some(function (one) { return one.error; });
-    setMsg($('btc-all-msg'), 'Dry-run: ' + (r.note || '') + ' Nothing was broadcast.', r.wouldBroadcast ? true : (anyError ? false : (anyTimelocked ? 'warn' : true)));
+    setMsg($('btc-all-msg'), 'Dry-run: ' + (r.note || ''), r.wouldBroadcast ? true : (anyError ? false : (anyTimelocked ? 'warn' : true)));
     await load();
     // The ones this run found spent move to Archived — pop up a
     // notice naming them (only the ones that moved in this run).
@@ -448,15 +458,18 @@ function liveSignature(state, status, keys) {
   });
 }
 // A full re-render is safe only with no popup open and no field focused.
+// Any pop-up open (every one is a .modal-overlay with .open).
 function anyModalOpen() {
-  return ['set-modal', 'confirm-modal'].some(function (id) {
-    var m = $(id);
-    return m && m.classList && m.classList.contains('open');
-  });
+  return typeof document !== 'undefined' && !!document.querySelector('.modal-overlay.open');
 }
+// A full redraw waits while a pop-up is open, Settings has unsaved
+// changes, the setup guide is open or a field has focus; values still
+// update in place.
 function safeToRestructure() {
   if (stateErrorShown) return false;
   if (anyModalOpen()) return false;
+  if (typeof setvDirty !== 'undefined' && Object.keys(setvDirty).some(function (k) { return setvDirty[k]; })) return false;
+  if (typeof setup !== 'undefined' && setup.open) return false;
   var ae = (typeof document !== 'undefined') ? document.activeElement : null;
   if (ae && ae.tagName && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return false;
   return true;
@@ -495,6 +508,7 @@ function patchCheckinBars(status) {
     var cap = block.children[2];
     if (cap) cap.textContent = daysSince + ' of ' + windowDays + ' days elapsed' + (frozen ? ' — disarmed, frozen' : b.state === 'grace' ? ' — held by grace' : '');
     block.dataset.nextDue = b.nextDue || '';
+    block.dataset.state = b.state || '';
     fillCkLeft(block.children[3], daysSince, windowDays, b.nextDue, frozen, b.state === 'grace');
   });
 }
@@ -515,7 +529,7 @@ function patchReadinessRows() {
       var ment = readinessEls[m.id];
       if (!ment) return;
       fillMemberLeft(ment.left, m, i + 1);
-      ment.amt.textContent = readinessMemberParts(m, i + 1).amt;
+      ment.amt.textContent = readinessMemberAmt(m);
       syncMemberFeePill(ment, m);
     });
   });
@@ -549,6 +563,7 @@ function patchLive(status, checkins, blog) {
   if (agreeSpan) agreeSpan.textContent = ((S.settings && typeof S.settings.priceAgreementPct === 'number') ? S.settings.priceAgreementPct : 5) + '%';
   updateFeeZoneBar();
   renderTxIndex();
+  renderApiKeys(); // a key's "last used" changes without a structural change
   renderSetNav();
   renderAlerts();
 }
@@ -580,15 +595,17 @@ function tickCheckinCountdownLocal() {
       var d = checkinDaysSince(tx, nowMs);
       if (d === null) return;
       var frozen = (block.className || '').split(' ').includes('frozen');
+      // A bar held by grace stays as rendered: amber, "Held by grace".
+      var grace = !!(block.dataset && block.dataset.state === 'grace');
       var fill = block.children[1] && block.children[1].children[0];
       if (fill) {
         fill.style.width = (Math.min(1, Math.max(0, d / windowDays)) * 100) + '%';
         var remaining = (windowDays - d) / windowDays;
-        fill.style.background = frozen ? 'var(--muted)' : remaining > 0.75 ? 'var(--ok)' : remaining > 0.25 ? 'var(--warn)' : 'var(--bad)';
+        fill.style.background = frozen ? 'var(--muted)' : grace ? 'var(--warn)' : remaining > 0.75 ? 'var(--ok)' : remaining > 0.25 ? 'var(--warn)' : 'var(--bad)';
       }
       var cap = block.children[2];
-      if (cap) cap.textContent = d + ' of ' + windowDays + ' days elapsed' + (frozen ? ' — disarmed, frozen' : '');
-      fillCkLeft(block.children[3], d, windowDays, block.dataset && block.dataset.nextDue, frozen, false);
+      if (cap) cap.textContent = d + ' of ' + windowDays + ' days elapsed' + (frozen ? ' — disarmed, frozen' : grace ? ' — held by grace' : '');
+      fillCkLeft(block.children[3], d, windowDays, block.dataset && block.dataset.nextDue, frozen, grace);
     });
   }
 }
@@ -604,28 +621,35 @@ async function liveRefresh() {
   if (liveRefreshInFlight) return;
   liveRefreshInFlight = true;
   try {
-    var ns = await api('GET', '/api/state');
-    var nstatus = await api('GET', '/api/status');
-    var ncheckins = await api('GET', '/api/checkins');
-    var nblog = await api('GET', '/api/broadcast/log');
-    var nkeys = apiKeys;
-    try { nkeys = await api('GET', '/api/checkin-keys'); } catch (e) { nkeys = apiKeys; }
-    // Commit the fresh data first — the signature and every
-    // patch below read S / lastStatus.
-    S = ns;
-    lastStatus = nstatus;
-    apiKeys = nkeys;
-    lastFetchAt = Date.now();
-    var sig = liveSignature(S, nstatus, nkeys);
+    var res = await fetchAllState();
+    var ns = res[0];
+    var nstatus = res[1];
+    var ncheckins = res[2];
+    var nblog = res[3];
+    var nkeys = res[4] === null ? apiKeys : res[4];
+    var sig = liveSignature(ns, nstatus, nkeys);
     if (sig === lastLiveSignature) {
+      // Commit the fresh data first — every patch below reads S / lastStatus.
+      S = ns;
+      lastStatus = nstatus;
+      apiKeys = nkeys;
+      lastFetchAt = Date.now();
       patchLive(nstatus, ncheckins, nblog);
       pendingStructural = false;
     } else if (safeToRestructure()) {
-      await loadPreservingScroll();
+      // Reuse the data already fetched above rather than fetching all five
+      // endpoints a second time, holding scroll across the redraw.
+      var y = (typeof window !== 'undefined' && typeof window.scrollY === 'number') ? window.scrollY : 0;
+      applyFullLoad(ns, nstatus, ncheckins, nblog, nkeys);
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, y);
       pendingStructural = false;
     } else {
       // Values keep updating behind a popup or while typing; structure
       // waits for a safe moment.
+      S = ns;
+      lastStatus = nstatus;
+      apiKeys = nkeys;
+      lastFetchAt = Date.now();
       patchLive(nstatus, ncheckins, nblog);
       pendingStructural = true;
     }

@@ -36,6 +36,7 @@ module.exports = {
   getTipHeight: nodes.getTipHeight,
   findSharedInputs: tx.findSharedInputs,
   isArchivedTx: tx.isArchivedTx,
+  unsignedError: tx.unsignedError,
   computeFee: dryrun.computeFee,
   txIoDetail: tx.txIoDetail,
   broadcastViaSlipstream: broadcast.broadcastViaSlipstream,
@@ -51,7 +52,6 @@ module.exports = {
   fetchPriceFromProvider: prices.fetchPriceFromProvider,
   fetchPriceReadings: prices.fetchPriceReadings,
   combinePriceReadings: prices.combinePriceReadings,
-  priceConsensus: prices.priceConsensus,
   normalizePriceSourceValue: prices.normalizePriceSourceValue,
   priceSourceKey: prices.priceSourceKey,
   resolvePriceSource: prices.resolvePriceSource,
@@ -65,4 +65,5 @@ module.exports = {
   nodeCheckedAt: nodes.nodeCheckedAt,
   clearOutspendCache: outspends.clearOutspendCache,
   DEFAULT_PUBLIC_API_URL: nodes.DEFAULT_PUBLIC_API_URL,
+  DEFAULT_SECONDARY_API_URL: nodes.DEFAULT_SECONDARY_API_URL,
 };

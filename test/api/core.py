@@ -204,6 +204,67 @@ def run():
     req('POST', '/__test__/outspend-delay', {'ms': 0}, base=_bs_base)
     stop(_app43)
     stop(_stub43)
+    # An unconfirmed parent: a node like Core answers the confirmed-UTXO
+    # lookup with null for every output of a parent still in the mempool,
+    # so a mempool spend of it must not read as a confirmed one (a
+    # 1-confirmation rule would fire at 0 confirmations).
+    _stub43u = start(['node', STUB, str(_bs_port)], env={'SENTINEL_TXID': SENTINEL_TXID, 'STUB_UNCONFIRMED_TXID': CONFLICT}, log=_bind_log)
+    check('43 unconfirmed parent: stub comes up', wait_up(_bs_base, path='/api/blocks/tip/height'))
+    req('POST', '/__test__/outspend-style', {'style': 'bitcoind'}, base=_bs_base)
+    _app43 = start(['node', 'server.js'], env=_e43, cwd=APP, log=_bind_log)
+    check('43 unconfirmed parent: instance comes up', wait_up(_ab43))
+    s, r = req('POST', '/api/triggers/check', {'trigger': {'type': 'utxo', 'params': {'outpoint': CONFLICT + ':0', 'confirmations': 1}}}, base=_ab43)
+    check('43 unconfirmed parent: a mempool spend of its output does not fire a 1-confirmation rule',
+          s == 200 and r.get('fire') is False, (s, r))
+    stop(_app43)
+    stop(_stub43u)
+
+    # --- 45a. RPC addresses on standard ports keep them ---
+    # A URL drops a scheme's default port, which made :443 and :80
+    # unusable (both became 8332).
+    for typed, want in (('https://rpc.example.com:443', 'https://rpc.example.com:443'),
+                        ('https://rpc.example.com', 'https://rpc.example.com:443'),
+                        ('http://rpc.example.com:80', 'http://rpc.example.com:80'),
+                        ('http://192.168.1.5', 'http://192.168.1.5:8332')):
+        s, r = req('PUT', '/api/settings', {'primaryRpc': {'enabled': False, 'url': typed, 'user': '', 'password': ''}})
+        got = ((req('GET', '/api/state')[1].get('settings') or {}).get('primaryRpc') or {}).get('url')
+        check('45a RPC address %s is saved as %s' % (typed, want), s == 200 and got == want, (s, got))
+    setting({'primaryRpc': {'enabled': False, 'url': '', 'user': '', 'password': ''}})
+
+    # --- 45b. Response size cap ---
+    # A 3 MB reply (the outspends of a parent with ~15,000 outputs) is
+    # read; a 9 MB one is refused as a faulty endpoint.
+    cap_js = ("const http=require('http');const {requestText}=require('./lib/net');"
+              "const srv=http.createServer((q,r)=>{r.end('x'.repeat(Number(q.url.slice(1))));});"
+              "srv.listen(0,'127.0.0.1',async()=>{const port=srv.address().port;const out=[];"
+              "for(const n of [3e6,9e6]){try{const r=await requestText({protocol:'http:',hostname:'127.0.0.1',port,path:'/'+n,method:'GET'});"
+              "out.push(r.body.length);}catch(e){out.push(e.message.includes('exceeded')?'CAPPED':e.message);}}"
+              "console.log(JSON.stringify(out));srv.close();});")
+    rr = subprocess.run(['node', '-e', cap_js], cwd=APP, capture_output=True, text=True, timeout=30)
+    check('45b net: a 3 MB reply is read, a 9 MB one refused',
+          rr.stdout.strip() == '[3000000,"CAPPED"]', rr.stdout + rr.stderr)
+
+    # --- 45c. Request and settings checks ---
+    # A JSON null body is a 400, not a 500; vacation settings must be real
+    # values; the icon is served as an icon.
+    s, r = raw_req('PUT', '/api/settings', BASE, host=BASE.split('//', 1)[1], headers={'Content-Type': 'application/json'}, body=b'null')
+    check('45c a null body is a 400', s == 400, (s, r))
+    for bad in ({'vacationMode': 'false'}, {'vacationUntil': '2026-99-99'}, {'vacationUntil': 'soon'}):
+        s, r = req('PUT', '/api/settings', bad)
+        check('45c settings %s is a 400' % json.dumps(bad), s == 400, (s, r))
+    s, r = req('PUT', '/api/settings', {'vacationUntil': '2026-12-24'})
+    s2, r2 = req('PUT', '/api/settings', {'vacationUntil': None})
+    check('45c a real vacation date and null are accepted', s == 200 and s2 == 200, (s, r, s2, r2))
+    # An unsigned transaction (an input with no scriptSig or witness) is
+    # refused on Add and in the preview, naming the input.
+    unsigned_hex = v.craft(1, 121400).replace('0151ffffffff', '00ffffffff')
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': unsigned_hex, 'label': '45c unsigned', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
+    check('45c an unsigned transaction is refused on Add', s == 400 and 'not signed' in (r.get('error') or ''), (s, r))
+    s, r = req('POST', '/api/bitcoin/txs/preview', {'format': 'hex', 'data': unsigned_hex})
+    check('45c an unsigned transaction is refused in the preview', s == 400 and 'not signed' in (r.get('error') or ''), (s, r))
+    with urllib.request.urlopen(BASE + '/standby.ico', timeout=10) as resp:
+        ctype = resp.headers.get('Content-Type')
+    check('45c the icon is served as image/x-icon', ctype == 'image/x-icon', ctype)
 
     # --- 45. Bitcoin Core RPC node ---
     # The primary node is the RPC stub (a tiny chain: FINNEY vout 0
@@ -358,6 +419,26 @@ def run():
     check('45 restore: ... and serves no password', 'stubpass' not in json.dumps(r), (r.get('state') or {}).get('settings', {}).get('primaryRpc'))
     with open(os.path.join(_bind_data, 'state.json')) as f:
         check('45 restore: ... with the RPC login stored', json.load(f)['settings']['primaryRpc'] == dict(_rpc_on, url=_rpc_base))
+    # Core before 24 (no gettxspendingprevout): a spend in a block still
+    # reads stale, through txindex.
+    req('POST', '/__test__/old-core', {'enabled': True}, base=_rpc_base)
+    _clear45()
+    s, one = _dry45(_stale45)
+    check('45 old Core: without gettxspendingprevout a spend in a block still reads stale',
+          s == 200 and one.get('verdict') == 'blocked' and len(one.get('spent', [])) == 1, one)
+    req('POST', '/__test__/old-core', {'enabled': False}, base=_rpc_base)
+    # Core's "already known" answers through the RPC route read as sent:
+    # the same transaction sent twice (a fresh stub world, so FINNEY:1 is
+    # unspent).
+    req('POST', '/__test__/reset', {}, base=_rpc_base)
+    known_js = ("const rpc=require('./lib/rpc');const {isAlreadyOut}=require('./lib/bitcoin/broadcast');"
+                "const base='rpc://127.0.0.1:%d';rpc.register(base,'standby','stubpass');(async()=>{"
+                "const a=await rpc.answer('/api/tx','POST',%s,base,5000);const b=await rpc.answer('/api/tx','POST',%s,base,5000);"
+                "console.log(JSON.stringify([a.status,b.status,isAlreadyOut(new Error(b.body))]));})();"
+                % (_rpc_port, json.dumps(v.craft(1, 120008)), json.dumps(v.craft(1, 120008))))
+    rr = subprocess.run(['node', '-e', known_js], cwd=APP, capture_output=True, text=True, timeout=30)
+    check('45 already known: a second send of the same transaction answers 400 and reads as already out',
+          rr.stdout.strip() == '[200,400,true]', rr.stdout + rr.stderr)
     # Back to a mempool node.
     s, r = req('PUT', '/api/settings', {'primaryRpc': dict(_rpc_on, enabled=False)}, base=_ab43)
     s, st = req('GET', '/api/state', base=_ab43)

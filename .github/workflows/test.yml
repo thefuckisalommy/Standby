@@ -94,6 +94,8 @@ jobs:
         run: node test/mirror_check.js
       - name: Recovery, revocation, bulk controls and backup fault checks
         run: node test/release_safety_check.js
+      - name: PSBT finalization for every supported script type
+        run: node test/psbt_check.js
 
   api:
     runs-on: ubuntu-latest

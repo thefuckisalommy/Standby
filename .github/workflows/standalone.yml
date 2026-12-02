@@ -11,11 +11,18 @@
 #     shows its tray icon.
 #   - Pull requests and manual runs stop there; the archives are kept as
 #     workflow artifacts for 30 days.
-#   - On main: SHA256SUMS.txt, a GitHub build attestation for every
-#     archive (verify with `gh attestation verify <file> --repo
-#     thefuckisalommy/Standby`), and a DRAFT release v<version> with the
-#     archives and the checksums. Publishing it is a manual step. An
-#     existing release is never changed.
+#   - On main: the test suites run first (the reusable test.yml); then,
+#     only if no release v<version> exists yet, SHA256SUMS.txt, a GitHub
+#     build attestation for every archive (verify with `gh attestation
+#     verify <file> --repo thefuckisalommy/Standby`), and a DRAFT release
+#     v<version> with the archives and the checksums. Publishing it is a
+#     manual step. An existing release is never changed, and nothing is
+#     attested for it.
+#   - Node is pinned to one exact version (NODE_VERSION below): it is
+#     built into every program, so all archives of a release carry the
+#     same Node. Raise it on purpose.
+#   - One run per branch at a time; a pull request's newer push cancels
+#     its older run, a run on main is never cancelled.
 #   - The builds are not code-signed yet.
 #   - Third-party actions are pinned to commit SHAs (tag in the comment).
 name: standalone
@@ -41,7 +48,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: standalone-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '26.13.1'
+
 jobs:
+  # On main only: pull requests run test.yml on their own.
+  test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yml
+
   build:
     strategy:
       fail-fast: false
@@ -61,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '26'
+          node-version: ${{ env.NODE_VERSION }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
@@ -80,7 +99,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -91,27 +110,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Is there a release for this version already?
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="$(node -p "require('./standby/package.json').version")"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "::warning::release v$v already exists; it was not changed and nothing was attested. Bump the version to release a change."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.exists.outputs.skip != 'true'
         with:
           path: dist
           merge-multiple: true
       - name: Checksums
+        if: steps.exists.outputs.skip != 'true'
         run: |
           cd dist
           sha256sum standby-* > SHA256SUMS.txt
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.exists.outputs.skip != 'true'
         with:
           subject-path: 'dist/standby-*'
       - name: Draft release
+        if: steps.exists.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="$(node -p "require('./standby/package.json').version")"
-          if gh release view "v$v" >/dev/null 2>&1; then
-            echo "::warning::release v$v already exists; it was not changed. Bump the version to release a change."
-            exit 0
-          fi
+          v="${{ steps.exists.outputs.version }}"
           # The release notes: this version's CHANGELOG section, then how
           # to check a download.
           awk -v h="## $v" '$0 == h {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md

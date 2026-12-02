@@ -6,10 +6,10 @@ const { DATA_DIR } = require('../config');
 const { pushHistory } = require('../history');
 const { saveMutation } = require('../http');
 const { refreshConfirmations } = require('../release');
-const { broadcastOne } = require('../rules');
+const { broadcastOne, summaryAction } = require('../rules');
 const { serveSets, serveTx, serveTxs } = require('../triggers');
 const { readBody, sendError, sendJson } = require('../util');
-const { NEXT } = require('./shared');
+const { NEXT, setOutTheDoor } = require('./shared');
 
 module.exports = async function broadcastRoutes(ctx) {
   const { req, res, pathname, now } = ctx;
@@ -37,10 +37,12 @@ module.exports = async function broadcastRoutes(ctx) {
         return t.release && t.release.status === 'submitted-slipstream' ? 'pending' : 'active';
       };
       const sets = f.bitcoin.sets || [];
+      // A set any of whose transactions has gone out keeps its arm (as on
+      // a set's own edit).
       const activeSets = sets.filter((s) => {
         const members = txs.filter((t) => (s.txIds || []).includes(t.id));
-        return !members.length || (!members.some((t) => category(t) === 'pending')
-          && !members.every((t) => category(t) === 'archived'));
+        return !setOutTheDoor(f, s) && (!members.length || (!members.some((t) => category(t) === 'pending')
+          && !members.every((t) => category(t) === 'archived')));
       });
       // A set's arm is its transactions' arm; only Active sets can change.
       const newlyArmedSets = [];
@@ -49,6 +51,7 @@ module.exports = async function broadcastRoutes(ctx) {
         const wasEnabled = s.enabled;
         s.enabled = body.enabled;
         if (wasEnabled !== body.enabled) pushHistory(s, body.enabled ? 'armed' : 'disarmed', '');
+        if (!body.enabled) { delete s.firedAt; delete s.firedRuleTypes; }
         syncCheckinFreeze(s, f, now);
         if (body.enabled === true && wasEnabled === false) newlyArmedSets.push(s);
       }
@@ -120,9 +123,7 @@ module.exports = async function broadcastRoutes(ctx) {
     for (const tx of targets) {
       results.push(await broadcastOne(state, tx, endpoints, now, 'broadcast'));
     }
-    const action = results.some((r) => r.action === 'broadcast') ? 'broadcast'
-      : results.some((r) => r.action === 'failed') ? 'failed'
-      : results.some((r) => r.action === 'stale') ? 'stale' : 'skipped';
+    const action = summaryAction(results);
     return sendJson(res, 200, { ok: true, action, results });
   }
 

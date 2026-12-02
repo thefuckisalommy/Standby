@@ -73,14 +73,46 @@ function cleanIp(ip) {
 
 function writeLastCheckin(checkinDir, keyId, label, sourceIp) {
   const now = new Date().toISOString();
-  const doc = { lastCheckinAt: now, keyId, label, receivedAt: now };
-  if (sourceIp) doc.sourceIp = sourceIp;
   fs.mkdirSync(checkinDir, { recursive: true });
   const file = path.join(checkinDir, 'last.json');
+  // Each key's latest check-in is kept (byKey), not just the last one:
+  // a key revoked in the app but not yet here must not overwrite a valid
+  // key's check-in before the app merges it. The top-level fields are the
+  // newest check-in, as before.
+  let byKey = {};
+  try {
+    const prev = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (prev && prev.byKey && typeof prev.byKey === 'object' && !Array.isArray(prev.byKey)) byKey = prev.byKey;
+    else if (prev && typeof prev.keyId === 'string' && typeof prev.lastCheckinAt === 'string') {
+      byKey[prev.keyId] = { lastCheckinAt: prev.lastCheckinAt, label: prev.label, sourceIp: prev.sourceIp };
+    }
+  } catch (e) { /* none yet, or unreadable: start over */ }
+  byKey[keyId] = { lastCheckinAt: now, label };
+  if (sourceIp) byKey[keyId].sourceIp = sourceIp;
+  const doc = { lastCheckinAt: now, keyId, label, receivedAt: now, byKey };
+  if (sourceIp) doc.sourceIp = sourceIp;
   // Durable write: a lost last.json would silently move the broadcast
   // clock forward.
   writeFileDurable(file, JSON.stringify(doc, null, 2) + '\n');
   return now;
+}
+
+// Rejected check-ins per source address: after FAIL_LIMIT in a minute,
+// that address is answered 429 for the rest of the minute, without
+// reading keys or logging each one (a flood would otherwise rotate the
+// log away). One line notes the limit. Valid check-ins are not counted.
+const FAIL_WINDOW_MS = 60000;
+const FAIL_LIMIT = 20;
+const failures = new Map(); // address -> { since, count, noted }
+function failureEntry(ip, nowMs) {
+  for (const [k, e] of failures) if (nowMs - e.since >= FAIL_WINDOW_MS || nowMs < e.since) failures.delete(k);
+  return failures.get(ip || '?');
+}
+function noteFailure(ip, nowMs) {
+  const key = ip || '?';
+  const e = failures.get(key) || { since: nowMs, count: 0, noted: false };
+  e.count++;
+  failures.set(key, e);
 }
 
 // The receiver as an HTTP server (not yet listening) for one check-in
@@ -123,26 +155,31 @@ function createReceiverServer(checkinDir) {
     if (pathname === '/checkin') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' });
       const sourceIp = cleanIp(req.socket && req.socket.remoteAddress);
+      const nowMs = Date.now();
+      const fe = failureEntry(sourceIp, nowMs);
+      if (fe && fe.count >= FAIL_LIMIT) {
+        if (!fe.noted) {
+          fe.noted = true;
+          console.warn('Standby receiver: too many rejected check-ins' + (sourceIp ? ' from ' + sourceIp : '') + ' — refusing that address for a minute');
+        }
+        return sendJson(res, 429, { error: 'too many rejected check-ins — wait a minute' });
+      }
+      const reject = (why) => {
+        noteFailure(sourceIp, nowMs);
+        console.log('check-in rejected: ' + why + (sourceIp ? ' from ' + sourceIp : ''));
+        return sendJson(res, 401, { error: 'invalid check-in key' });
+      };
       const plain = presentedKey(req);
-      if (!plain || plain.length > MAX_KEY_LEN) {
-        console.log('check-in rejected: no key' + (sourceIp ? ' from ' + sourceIp : ''));
-        return sendJson(res, 401, { error: 'invalid check-in key' });
-      }
+      if (!plain || plain.length > MAX_KEY_LEN) return reject('no key');
       const keys = readKeys(checkinDir);
-      if (!keys.length) {
-        console.log('check-in rejected: no keys configured' + (sourceIp ? ' from ' + sourceIp : ''));
-        return sendJson(res, 401, { error: 'invalid check-in key' });
-      }
+      if (!keys.length) return reject('no keys configured');
       const digest = hashKey(plain);
       const match = keys.find((k) => {
         try {
           return crypto.timingSafeEqual(Buffer.from(digest, 'hex'), Buffer.from(k.hash, 'hex'));
         } catch (e) { return false; }
       });
-      if (!match) {
-        console.log('check-in rejected: unknown key' + (sourceIp ? ' from ' + sourceIp : ''));
-        return sendJson(res, 401, { error: 'invalid check-in key' });
-      }
+      if (!match) return reject('unknown key');
       try {
         writeLastCheckin(checkinDir, match.id, match.label, sourceIp);
       } catch (e) {

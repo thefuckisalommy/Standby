@@ -21,6 +21,7 @@ const STALE_MS = 3 * REFRESH_MS;
 
 const ID = crypto.randomBytes(8).toString('hex');
 let lockPath = null;
+let lockMode; // the file mode acquire was given, kept on every refresh
 let timer = null;
 
 function alive(pid) {
@@ -51,17 +52,23 @@ function writeLock(file, mode) {
 }
 
 // Another live copy's lock, or null when the lock is absent, ours, left by
-// a dead process, or old and not refreshed within one more interval.
+// a dead process, or old and not refreshed within one more interval. Ours
+// means our id: in containers every copy runs as pid 1, so a lock with our
+// pid and another id is another container's (or our own previous run's)
+// and is watched for a refresh like any other.
 function holder(file) {
   const cur = readLock(file);
-  if (!cur || cur.unreadable || !Number.isInteger(cur.pid) || cur.pid === process.pid || !alive(cur.pid)) return null;
+  if (!cur || cur.unreadable || !Number.isInteger(cur.pid) || cur.id === ID) return null;
+  const samePid = cur.pid === process.pid;
+  if (!samePid && !alive(cur.pid)) return null;
   const age = Date.now() - Date.parse(cur.refreshedAt || '');
-  if (age < STALE_MS) return cur;
+  if (age < STALE_MS && !samePid) return cur;
   const deadline = Date.now() + REFRESH_MS + REFRESH_MS / 2;
   while (Date.now() < deadline) {
     sleep(Math.min(500, REFRESH_MS / 4));
     const now = readLock(file);
-    if (now && now.refreshedAt !== cur.refreshedAt) return now; // alive and refreshing
+    if (!now) return null; // removed: its holder exited
+    if (now.refreshedAt !== cur.refreshedAt) return now; // alive and refreshing
   }
   return null;
 }
@@ -94,6 +101,7 @@ function clearLeftovers(dataDir) {
 // the file atomically and then confirms it kept it.
 function acquire(dataDir, fileMode) {
   const file = path.join(dataDir, LOCK_FILE);
+  lockMode = fileMode;
   try {
     fs.writeFileSync(file, body(), { flag: 'wx', mode: fileMode });
     own(file);
@@ -115,7 +123,7 @@ function stillOwner() {
   if (!lockPath) return true; // no lock taken (library use, scripts)
   const cur = readLock(lockPath);
   if (cur === null) { // gone, so nobody else holds it: put ours back
-    try { writeLock(lockPath); } catch { /* the next refresh retries */ }
+    try { writeLock(lockPath, lockMode); } catch { /* the next refresh retries */ }
     return true;
   }
   return cur.id === ID;
@@ -133,7 +141,7 @@ function assertOwner() {
 function refresh() {
   if (!lockPath) return;
   assertOwner();
-  try { writeLock(lockPath); } catch (e) { console.warn('Standby: could not refresh ' + lockPath + ': ' + e.message); }
+  try { writeLock(lockPath, lockMode); } catch (e) { console.warn('Standby: could not refresh ' + lockPath + ': ' + e.message); }
 }
 
 function release() {

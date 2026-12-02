@@ -459,6 +459,10 @@ def run():
           s == 200 and isinstance(r.get('results'), list) and len(r['results']) == 2
           and [x.get('provider') for x in r['results']] == ['coingecko', 'coinbase']
           and all(x.get('price') == 98200 and x.get('error') is None for x in r['results']), (s, r))
+    # test-all tests at most 10 sources per request (11 is a 400).
+    s, r = req('POST', '/api/settings/price-sources/test-all', {'providers': ['coinbase'] * 11})
+    check('14f2 test-all: 11 sources in one request is a 400 naming the limit',
+          s == 400 and 'at most 10' in (r.get('error') or ''), (s, r))
     # test-all accepts any providers, not only the configured
     # ones — including Binance (now Binance US).
     s, r = req('POST', '/api/settings/price-sources/test-all', {'providers': ['binance', 'kraken']})

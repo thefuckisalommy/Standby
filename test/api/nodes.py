@@ -499,6 +499,7 @@ def run():
     mara23 = (r.get('tx') or {}).get('id')
     check('23 mara: a Slipstream transaction adds', s == 201 and bool(mara23), (s, r))
     s, r = broadcast_set(set_of(mara23))
+    check('23 mara: the summary says submitted to Slipstream, not skipped', s == 200 and r.get('action') == 'submitted-slipstream', (s, r))
     r = result_for(r, mara23)
     check('23 mara: Broadcast submits it to Slipstream', s == 200 and state_tx(mara23).get('release', {}).get('status') == 'submitted-slipstream', (s, r))
     s, r = req('POST', '/api/broadcast/test', {})
@@ -511,6 +512,20 @@ def run():
     s, r = req('POST', '/api/broadcast/test', {'id': mara23})
     check('23 mara: a single dry run says the same', s == 200 and r.get('note', '').startswith('Already broadcast to MARA via Slipstream'), r.get('note'))
     check('23 mara: the dry runs left it with MARA', state_tx(mara23).get('release', {}).get('status') == 'submitted-slipstream', state_tx(mara23).get('release'))
+    # (h) "Broadcast publicly", the escape hatch for a transaction with
+    # MARA: only for a Slipstream-pending one; it sends once via the
+    # public nodes and the route becomes public.
+    s, r = req('POST', '/api/bitcoin/txs/' + tip1 + '/broadcast-public', {})
+    check('23 public: refused for a transaction not with MARA', s == 400 and 'Slipstream-pending' in (r.get('error') or ''), (s, r))
+    sent = broadcast_counts()
+    s, r = req('POST', '/api/bitcoin/txs/' + mara23 + '/broadcast-public', {})
+    t23 = state_tx(mara23) or {}
+    check('23 public: Broadcast publicly sends it via the public node', s == 200 and r.get('action') == 'broadcast', (s, r))
+    check('23 public: exactly one public send', broadcast_counts() == (sent[0] + 1, sent[1]), (sent, broadcast_counts()))
+    check('23 public: recorded broadcast, route now public',
+          bool(t23.get('broadcasted')) and t23.get('broadcastVia') == 'public', (t23.get('broadcasted'), t23.get('broadcastVia')))
+    s, r = req('POST', '/api/bitcoin/txs/' + mara23 + '/broadcast-public', {})
+    check('23 public: a second press is refused (no longer with MARA)', s == 400, (s, r))
     # Cleanup: settings back to the stubs, cadence back to 60,
     # caches cold (restart) for the sections after this one.
     s, r = req('PUT', '/api/settings', {'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S,

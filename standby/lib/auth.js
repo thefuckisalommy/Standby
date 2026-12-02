@@ -27,8 +27,7 @@ const store = require('./store');
 const SESSION_FILE = 'session.key';
 const LOGIN_FILE = 'login.json';
 const LOGIN_FORMAT = 'standby-login';
-const MIN_PASSWORD_LENGTH = 12;
-const MAX_PASSWORD_LENGTH = 1024;
+const { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH } = require('./util');
 const KDF = { N: 2 ** 15, r: 8, p: 1, keylen: 32 };
 const SALT_BYTES = 16;
 const SCRYPT_MAXMEM = 256 * 1024 * 1024;
@@ -231,7 +230,6 @@ function recordLoginFailure(nowMs) {
 }
 
 module.exports = {
-  MIN_PASSWORD_LENGTH,
   source, enabled, passwordMatches, passwordProblem, setAppPassword, clearAppPassword, issueToken, requestAuthorized, routeIsPublic,
   rotateSessionSecret, loginLimited, recordLoginFailure,
 };

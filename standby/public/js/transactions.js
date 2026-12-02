@@ -371,12 +371,13 @@ function txStatus(tx) {
   if (dr && dr.unknown) return { label: 'Unverified', cls: 'muted', settled: false, pending: false };
   // Unarmed: the pill reads just "unarmed".
   if (!tx.enabled) return { label: 'unarmed', cls: 'muted', settled: false, pending: false };
-  // During a grace, an armed active tx with a held rule type reads Grace
-  // (amber); manual txs are not held.
-  if (graceActive()) {
-    if (hasRuleType(tx, 'price') || hasRuleType(tx, 'utxo') || hasRuleType(tx, 'blockheight') || hasRuleType(tx, 'setdate') || hasRuleType(tx, 'feemarket') || hasRuleType(tx, 'checkin')) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
-  }
+  if (heldByGrace(tx)) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
   return { label: 'Ready', cls: 'ok', settled: false, pending: false };
+}
+// During a grace, an armed active tx or set with any rule but Manual reads
+// Grace (amber); a manual one is not held.
+function heldByGrace(holder) {
+  return graceActive() && ['price', 'utxo', 'blockheight', 'setdate', 'feemarket', 'checkin'].some(function (t) { return hasRuleType(holder, t); });
 }
 
 // 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16:1'
@@ -460,10 +461,16 @@ function setStatus(set) {
   // Only all-stale makes the set Stale; one stale member just carries
   // its own pill.
   if (sts.every(function (s) { return s.label === 'Stale'; })) return { label: 'Stale', cls: 'bad', settled: true, pending: false };
-  if (sts.every(function (s) { return s.settled; })) return { label: 'Broadcasted', cls: 'ok', settled: true, pending: false };
+  // All settled: green only if none failed (a failed one is not found on
+  // the network after its broadcast).
+  if (sts.every(function (s) { return s.settled; })) {
+    return sts.some(function (s) { return s.label === 'Failed'; })
+      ? { label: 'Failed', cls: 'bad', settled: true, pending: false }
+      : { label: 'Broadcasted', cls: 'ok', settled: true, pending: false };
+  }
   if (sts.some(function (s) { return s.pending; })) return { label: 'Broadcast', cls: 'warn', settled: false, pending: true };
   if (!set.enabled) return { label: 'unarmed', cls: 'muted', settled: false, pending: false };
-  if (graceActive() && (hasRuleType(set, 'price') || hasRuleType(set, 'utxo') || hasRuleType(set, 'blockheight') || hasRuleType(set, 'setdate') || hasRuleType(set, 'feemarket') || hasRuleType(set, 'checkin'))) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
+  if (heldByGrace(set)) return { label: 'Grace', cls: 'warn', settled: false, pending: false };
   return { label: 'Ready', cls: 'ok', settled: false, pending: false };
 }
 // The set card's pill text — the txPillText rule, at set level (a set of
@@ -545,7 +552,8 @@ async function toggleSet(id, enabled) {
     return (async function () {
       try {
         var r = await api('PUT', '/api/bitcoin/sets/' + encodeURIComponent(id), { enabled: enabled });
-        setMsg($('btc-all-msg'), (enabled ? 'Armed.' : 'Unarmed.') + (enabled && r && r.checkinReset ? ' Your check-in was reset to today.' : ''), true);
+        if (enabled && r && r.checkinReset) setMsg($('btc-all-msg'), 'Your check-in was reset to today.', true);
+        else setMsg($('btc-all-msg'), '', true);
         await load();
       } catch (e) { setMsg($('btc-all-msg'), e.message, false); await load(); }
     })();

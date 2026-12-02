@@ -154,6 +154,18 @@ section('save order', async () => {
     check('check-in confirm: no "armed by default" wording', elText(els['confirm-modal']).indexOf('armed by default') === -1, elText(els['confirm-modal']));
     els['confirm-cancel'].click();
     els['btn-set-cancel'].click();
+    // Shortening an armed check-in rule inside its danger zone asks too.
+    const ckEdit = cardButton(selectCard('Dom Check-in'), 'Edit');
+    if (ckEdit) ckEdit.click();
+    const ckDays = doc().getElementById('set-rule-0-threshold');
+    if (ckDays) { ckDays.value = '30'; fireInput(ckDays); }
+    els['btn-set-save'].click();
+    await waitForRender();
+    check('check-in confirm: asked when shortening an armed check-in rule ("Save and reset")',
+      els['confirm-modal'].classList.contains('open') && els['confirm-title'].textContent === 'Reset your check-in?'
+      && els['confirm-proceed'].textContent === 'Save and reset', els['confirm-title'] && els['confirm-title'].textContent);
+    els['confirm-cancel'].click();
+    els['btn-set-cancel'].click();
   } finally { global.Date.now = now29; }
   const st29d = await (await fetch('/api/state')).json();
   for (const x of (st29d.bitcoin.sets || []).filter((y) => /^Dom (Order|Partial|Replace) Set$/.test(y.label) || (y.txIds.length === 1 && (st29d.bitcoin.txs || []).some((t) => t.id === y.txIds[0] && t.totalOutSats === '460005')))) {

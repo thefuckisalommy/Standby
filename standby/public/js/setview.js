@@ -13,17 +13,19 @@ var SETV_GROUPS = [
   { id: 'security', title: 'Security and data', cards: ['session', 'backup', 'fresh'] },
   { id: 'app', title: 'App', cards: ['desktop', 'version'] },
 ];
-// Each section's name in the list, and its Save button where it has one.
+// Each section's name in the list and, where it saves, its Save button,
+// the function that sends it (named; it throws on a refusal), its message
+// line and what that says once saved.
 var SETV_CARDS = {
-  vacation: { name: 'Vacation mode', save: 'btn-save-vacation' },
-  grace: { name: 'Grace period', save: 'btn-save-grace' },
+  vacation: { name: 'Vacation mode', save: 'btn-save-vacation', send: 'sendVacation', msg: 'vacation-msg', ok: 'Vacation settings saved.' },
+  grace: { name: 'Grace period', save: 'btn-save-grace', send: 'sendGrace', msg: 'grace-settings-msg', ok: 'Grace period saved.' },
   arm: { name: 'All transactions' },
-  amounts: { name: 'Hide BTC amounts', save: 'btn-save-amounts' },
-  nodes: { name: 'Bitcoin nodes', save: 'btn-btc-save-nodes' },
-  'price-sources': { name: 'Price sources', save: 'btn-save-price-sources' },
-  agreement: { name: 'Price agreement', save: 'btn-save-price-agreement' },
-  cadence: { name: 'Check cadence', save: 'btn-save-check-cadence' },
-  fee: { name: 'Broadcast fee risk', save: 'btn-save-fee-verdict' },
+  amounts: { name: 'Hide BTC amounts', save: 'btn-save-amounts', send: 'sendAmounts', msg: 'amounts-msg', ok: 'Saved.' },
+  nodes: { name: 'Bitcoin nodes', save: 'btn-btc-save-nodes', send: 'saveBitcoinSettings', msg: 'btc-nodes-msg', ok: 'Nodes saved.' },
+  'price-sources': { name: 'Price sources', save: 'btn-save-price-sources', send: 'sendPriceSources', msg: 'price-sources-msg', ok: 'Price sources saved.' },
+  agreement: { name: 'Price agreement', save: 'btn-save-price-agreement', send: 'sendPriceAgreement', msg: 'price-agreement-msg', ok: 'Price agreement saved.' },
+  cadence: { name: 'Check cadence', save: 'btn-save-check-cadence', send: 'sendCheckCadence', msg: 'check-cadence-msg', ok: 'Check cadence saved.' },
+  fee: { name: 'Broadcast fee risk', save: 'btn-save-fee-verdict', send: 'sendFeeVerdict', msg: 'fee-verdict-msg', ok: 'Broadcast fee risk saved.' },
   keys: { name: 'Check-ins from other devices' },
   session: { name: 'App login' },
   backup: { name: 'Backup and restore' },
@@ -92,13 +94,6 @@ function setvMatches(key, q) {
   return text.indexOf(q) !== -1;
 }
 
-function setvEl(tag, cls, text) {
-  var el = document.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
 function renderSetNav() {
   var box = $('setnav-groups');
   if (!box) return;
@@ -109,25 +104,25 @@ function renderSetNav() {
     var keys = g.cards.filter(function (k) { return setvCardShown(k) && setvMatches(k, q); });
     if (!keys.length) return;
     any = true;
-    var grp = setvEl('div', 'setnav-group');
-    grp.appendChild(setvEl('div', 'setnav-k', g.title));
-    var list = setvEl('div', 'setnav-list');
+    var grp = mkEl('div', 'setnav-group');
+    grp.appendChild(mkEl('div', 'setnav-k', g.title));
+    var list = mkEl('div', 'setnav-list');
     keys.forEach(function (k) {
-      var item = setvEl('button', 'setnav-item' + (k === setvCard ? ' on' : ''));
+      var item = mkEl('button', 'setnav-item' + (k === setvCard ? ' on' : ''));
       item.type = 'button';
       var st = setvState(k);
-      if (st.dot) item.appendChild(setvEl('span', 'dot ' + st.dot));
-      item.appendChild(setvEl('span', 'setnav-name', SETV_CARDS[k].name));
-      if (setvDirty[k]) item.appendChild(setvEl('span', 'setnav-dirty', '●'));
-      item.appendChild(setvEl('span', 'setnav-v', st.text));
-      item.appendChild(setvEl('span', 'setnav-chev', '›'));
+      if (st.dot) item.appendChild(mkEl('span', 'dot ' + st.dot));
+      item.appendChild(mkEl('span', 'setnav-name', SETV_CARDS[k].name));
+      if (setvDirty[k]) item.appendChild(mkEl('span', 'setnav-dirty', '●'));
+      item.appendChild(mkEl('span', 'setnav-v', st.text));
+      item.appendChild(mkEl('span', 'setnav-chev', '›'));
       item.addEventListener('click', function () { setvShow(g.id, k); });
       list.appendChild(item);
     });
     grp.appendChild(list);
     box.appendChild(grp);
   });
-  if (!any) box.appendChild(setvEl('p', 'muted setnav-none', 'No setting matches “' + setvQuery.trim() + '”.'));
+  if (!any) box.appendChild(mkEl('p', 'muted setnav-none', 'No setting matches “' + setvQuery.trim() + '”.'));
 }
 
 function setvApply() {
@@ -191,13 +186,31 @@ Object.keys(SETV_CARDS).forEach(function (key) {
   card.addEventListener('change', mark);
 });
 
-$('savebar-save').addEventListener('click', function () {
-  Object.keys(setvDirty).forEach(function (k) {
-    if (setvDirty[k] && SETV_CARDS[k].save) $(SETV_CARDS[k].save).click();
-  });
-  setvDirty = {};
-  renderSaveBar();
-  renderSetNav();
+// Save every changed section, one after another. A section saved stops
+// being unsaved; if any is refused, nothing is redrawn: the refused
+// section opens with its message, its values stay as typed, and the bar
+// stays to try again. When all saved, the page reloads from saved state.
+$('savebar-save').addEventListener('click', async function () {
+  var btn = this;
+  if (btn.disabled) return;
+  btn.disabled = true;
+  var keys = Object.keys(setvDirty).filter(function (k) { return setvDirty[k] && SETV_CARDS[k].send; });
+  var failed = [];
+  for (var i = 0; i < keys.length; i++) {
+    var c = SETV_CARDS[keys[i]];
+    try {
+      await window[c.send]();
+      setvDirty[keys[i]] = false;
+      setMsg($(c.msg), c.ok, true);
+    } catch (e) {
+      failed.push(keys[i]);
+      setMsg($(c.msg), e.message, false);
+    }
+  }
+  btn.disabled = false;
+  if (!failed.length) { await load(); return; }
+  var group = SETV_GROUPS.find(function (g) { return g.cards.indexOf(failed[0]) !== -1; });
+  setvShow(group.id, failed[0]);
 });
 $('savebar-discard').addEventListener('click', function () {
   renderBitcoin();

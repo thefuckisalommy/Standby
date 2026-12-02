@@ -103,8 +103,6 @@ select { max-width: 100%; }
 textarea { min-height: 110px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; }
 textarea.plain { font-family: inherit; }
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
-.row { display: flex; gap: 12px; flex-wrap: wrap; }
-.row > * { flex: 1 1 160px; }
 /* Input with inline unit. min-width: 0 lets the input shrink inside the
    flex row, so the price row fits a 390px phone. */
 .inline-unit { display: flex; align-items: center; gap: 8px; }
@@ -185,13 +183,6 @@ button.btn-checkin-big { width: 100%; padding: 16px 20px; font-size: 19px; }
 .kv { display: grid; grid-template-columns: 180px 1fr; gap: 4px 12px; font-size: 15px; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; }
-/* Phones: check-in rows stack label above value so the date fits one line
-   (Dashboard card only). */
-@media (max-width: 560px) {
-  #tab-dashboard .kv { grid-template-columns: 1fr; }
-  #tab-dashboard .kv dd { white-space: nowrap; }
-  #tab-dashboard .kv dd + dt { margin-top: 8px; }
-}
 .readiness-item { margin: 12px 0; }
 .readiness-label { color: var(--muted); font-size: 13px; margin-bottom: 2px; }
 /* Node capability rows under each node in Settings: indented, smaller;
@@ -401,7 +392,7 @@ p.inline-btns { display: flex; gap: 8px; flex-wrap: nowrap; align-items: center;
    a confirm opened while editing is visible. */
 #confirm-modal { z-index: 110; }
 /* The login screen covers everything, the other modals included. */
-#login-modal { z-index: 120; background: var(--bg, var(--bg)); }
+#login-modal { z-index: 120; background: var(--bg); }
 /* Modals never scroll or widen horizontally (a native select popout could
    otherwise widen the page); vertical scroll stays. */
 .modal {
@@ -418,7 +409,7 @@ p.inline-btns { display: flex; gap: 8px; flex-wrap: nowrap; align-items: center;
   color: var(--muted); font-size: 24px; line-height: 1;
   padding: 4px 8px; cursor: pointer;
 }
-.modal-x:hover { color: var(--fg); }
+.modal-x:hover { color: var(--ink); }
 /* The new key, shown in its pop-out: full width, monospace, so the
    whole 43-char key is readable at a glance. */
 #new-key-value {
@@ -693,9 +684,6 @@ button.btn-checkin-big { width: auto; flex: 0 0 auto; padding: 12px 22px; font-s
 .alerts-none { padding: 16px; color: var(--muted); font-size: 13.5px; }
 #appbar-brand { cursor: pointer; }
 @media (max-width: 720px) {
-  /* The tabs are at the bottom, so the top bar scrolls away with the
-     page. */
-  header.appbar { position: static; }
   .alerts-panel { position: fixed; left: 12px; right: 12px; top: 62px; width: auto; }
 }
 
@@ -998,3 +986,8 @@ input.set-search { width: 100%; padding: 8px 10px 8px 32px; font-size: 14px; -we
 .set-row-t small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
 .set-row .switch { flex: 0 0 auto; }
 #tab-settings .set-row select { width: auto; flex: 0 0 auto; }
+
+/* Broadcast status lines: confirmed, not found, unconfirmed. */
+.tx-sent { color: var(--ok); }
+.tx-bad { color: var(--bad); }
+.tx-warn { color: var(--warn); }

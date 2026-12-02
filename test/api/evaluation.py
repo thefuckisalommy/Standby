@@ -79,8 +79,8 @@ def run():
     save_state_file(stj)
     s, st = req('GET', '/api/state')
     tn = [t for t in st.get('bitcoin', {}).get('txs', []) if t.get('id') == txn][0]
-    check('3 migration: a tx with a bogus trigger also defaults to check-in at threshold 35',
-          tn.get('trigger') == {'type': 'checkin', 'params': {'thresholdDays': 35}}, tn.get('trigger'))
+    check('3 migration: a tx with an unreadable trigger reads as Manual, disarmed (never a rule that could fire)',
+          tn.get('trigger') == {'type': 'manual', 'params': {}} and tn.get('enabled') is False, (tn.get('trigger'), tn.get('enabled')))
 
     # --- 9. one release check evaluates per-tx triggers ------------
     delete_all_txs()

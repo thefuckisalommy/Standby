@@ -4,8 +4,8 @@ const store = require('./store');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { DATA_DIR, PUBLIC_DIR, ALLOWED_HOSTS_EXTRA } = require('./config');
-const { sendError } = require('./util');
+const { DATA_DIR, PUBLIC_DIR, ALLOWED_HOSTS_EXTRA, VERSION } = require('./config');
+const { sendError, MIN_PASSWORD_LENGTH } = require('./util');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -15,6 +15,7 @@ const MIME = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.json': 'application/json; charset=utf-8',
+  '.ico': 'image/x-icon',
 };
 
 // A standalone build (a Node single executable) carries the page files
@@ -27,6 +28,12 @@ function seaAsset(name) {
   try { return Buffer.from(sea.getAsset(name)); } catch { return null; }
 }
 
+function etagMatches(req, etag) {
+  const hdr = req.headers['if-none-match'];
+  if (typeof hdr !== 'string' || !hdr) return false;
+  return hdr === '*' || hdr.split(',').some((t) => t.trim() === etag);
+}
+
 function serveStatic(req, res, pathname) {
   let file = pathname === '/' ? 'index.html' : pathname.slice(1);
   // No path traversal: compare against the directory with a trailing
@@ -37,15 +44,31 @@ function serveStatic(req, res, pathname) {
   if (sea) {
     const body = seaAsset('public/' + path.relative(PUBLIC_DIR, resolved).split(path.sep).join('/'));
     if (!body) { sendError(res, 404, 'not found'); return; }
+    const etag = 'W/"' + VERSION + '-' + body.length + '"';
     setSecurityHeaders(res);
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    if (etagMatches(req, etag)) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', ETag: etag, 'Cache-Control': 'no-cache' });
     res.end(body);
     return;
   }
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) { sendError(res, 404, 'not found'); return; }
+  let st;
+  try { st = fs.statSync(resolved); } catch { sendError(res, 404, 'not found'); return; }
+  if (!st.isFile()) { sendError(res, 404, 'not found'); return; }
+  const etag = 'W/"' + VERSION + '-' + st.size + '-' + Math.trunc(st.mtimeMs) + '"';
   setSecurityHeaders(res);
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-  fs.createReadStream(resolved).pipe(res);
+  if (etagMatches(req, etag)) {
+    res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+    res.end();
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', ETag: etag, 'Cache-Control': 'no-cache' });
+  // A read error after the headers went out (the file removed or locked)
+  // ends this response; it must not crash the server.
+  fs.createReadStream(resolved).on('error', () => res.destroy()).pipe(res);
 }
 
 // Security headers on every response: X-Frame-Options, nosniff and a
@@ -123,7 +146,6 @@ function describeAllowedHosts() {
 // host-side 127.0.0.1 mapping is the boundary); a warning for a password
 // under 12 characters. STANDBY_ALLOWED_HOSTS only widens access, so it
 // never silences a warning.
-const MIN_PASSWORD_LENGTH = 12;
 function startupSecurityNotes({ bind, deployment, password, appPassword }) {
   const warnings = [];
   const info = [];
@@ -177,4 +199,4 @@ function saveMutation(mutator) {
   return fresh;
 }
 
-module.exports = { serveStatic, sendError, hostAllowed, describeAllowedHosts, startupSecurityNotes, MIN_PASSWORD_LENGTH, fetchSiteAllowed, csrfAllowed, saveMutation, setSecurityHeaders, CSP };
+module.exports = { serveStatic, sendError, hostAllowed, describeAllowedHosts, startupSecurityNotes, fetchSiteAllowed, csrfAllowed, saveMutation, setSecurityHeaders, CSP };

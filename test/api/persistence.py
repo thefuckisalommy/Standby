@@ -18,6 +18,9 @@ def run():
         return [x.get('code') for x in (w or [])]
     def data_files():
         return os.listdir(DATA)
+    def node_out(script):
+        rr = subprocess.run(['node', '-e', script], cwd=APP, capture_output=True, text=True, timeout=20)
+        return rr.stdout.strip(), rr.stderr.strip()
     today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
     check('20 warnings: /api/state carries a warnings array',
           isinstance(state_warnings(), list))
@@ -166,6 +169,46 @@ def run():
           not os.path.exists(os.path.join(DATA, 'state.json')))
     write_text(os.path.join(DATA, 'state.json'), good2, mode='wb')
     check('20 missing: app recovers once a good state file is restored', restart())
+    # (b3) On lib/store.js directly: a null settings or checkin section is
+    # damage, recovered from the backup; a save never copies a damaged
+    # state file over the backup.
+    nd = TMP + '/standby-test-nullsec'
+    good_doc = json.loads(good2)
+    for sec in ('settings', 'checkin'):
+        shutil.rmtree(nd, ignore_errors=True)
+        os.makedirs(nd)
+        write_json(os.path.join(nd, 'state.json.bak'), good_doc)
+        write_json(os.path.join(nd, 'state.json'), dict(good_doc, **{sec: None}))
+        out, err = node_out("const s=require('./lib/store');const st=s.loadState(%s);"
+                            "console.log(typeof st.%s === 'object' && st.%s !== null ? 'OBJECT' : 'NULL');"
+                            % (json.dumps(nd), sec, sec))
+        check('20 null %s: recovered from the backup, not loaded as null' % sec,
+              out == 'OBJECT' and any(f.startswith('state.json.corrupt.') for f in os.listdir(nd)), out + err)
+    shutil.rmtree(nd, ignore_errors=True)
+    os.makedirs(nd)
+    write_json(os.path.join(nd, 'state.json.bak'), good_doc)
+    write_text(os.path.join(nd, 'state.json'), 'GARBAGE{{{not json\n')
+    out, err = node_out("const s=require('./lib/store');s.saveState(%s, %s);console.log('SAVED');"
+                        % (json.dumps(nd), json.dumps(good_doc)))
+    bak_ok = False
+    try:
+        bak_ok = read_json(os.path.join(nd, 'state.json.bak')).get('version') == good_doc.get('version')
+    except Exception:
+        pass
+    check('20 rotate: a save leaves the backup alone when the current file is damaged',
+          out == 'SAVED' and bak_ok and not any(f.endswith('.tmp') for f in os.listdir(nd)), out + err)
+    shutil.rmtree(nd, ignore_errors=True)
+    # (b3) Recovery skips a backup this version would refuse (too old):
+    # the next usable one is recovered, rather than the old one being
+    # written over state.json and then refused.
+    os.makedirs(nd)
+    write_text(os.path.join(nd, 'state.json'), 'GARBAGE{{{not json\n')
+    write_json(os.path.join(nd, 'state.json.bak'), dict(good_doc, recipient={}))
+    write_json(os.path.join(nd, 'state.json.bak.2026-11-30'), good_doc)
+    out, err = node_out("const s=require('./lib/store');try{s.loadState(%s);console.log('LOADED');}catch(e){console.log('REFUSED');}"
+                        % json.dumps(nd))
+    check('20 recover: a too-old backup is skipped for the next usable one', out == 'LOADED', out + err)
+    shutil.rmtree(nd, ignore_errors=True)
     # (c) Startup key sync: state has keys + receiver missing ->
     # rewritten from state.
     s, r = req('POST', '/api/checkin-keys', {'label': '20 sync key'})
@@ -355,6 +398,13 @@ def run():
             tx.pop('broadcasted', None)
             tx['release'] = None
             tx['history'] = [e for e in (tx.get('history') or []) if e.get('type') != 'broadcast']
+    # The set's fired mark too: with it, the next tick sends again (a
+    # fired set keeps sending; the node's "already known" heals it). This
+    # section checks the other healer, the dry run's own-txid check.
+    for st_set in stj.get('bitcoin', {}).get('sets', []):
+        if crash_id in (st_set.get('txIds') or []):
+            st_set.pop('firedAt', None)
+            st_set.pop('firedRuleTypes', None)
     save_state_file(stj)
     # The trigger no longer holds: stub price below the threshold
     # on both stubs (agreement still holds).
@@ -418,6 +468,22 @@ def run():
           _last.get('keyId') == key_id, _last)
     s, r = req('POST', '/checkin', {}, base=RBASE, headers={'X-Api-Key': key_plain or ''})
     check('21 auth: X-Api-Key header also works (200)', s == 200 and r.get('ok') is True, (s, r))
+    check('21 auth: last.json keeps the key\'s own entry (byKey)', key_id in (_last.get('byKey') or {}), _last)
+    # A check-in by a key the app no longer holds (revoked there, not yet
+    # at the receiver) is newer but must not hide the valid key's: the
+    # app merges the newest check-in by a key it still holds.
+    _valid_at = iso_ago(hours=1)
+    stj = load_state_file()
+    stj['checkin']['lastCheckinAt'] = iso_ago(days=3)
+    save_state_file(stj)
+    write_json(os.path.join(CHECKIN_DIR, 'last.json'), {
+        'lastCheckinAt': iso_now(), 'keyId': 'key_revoked_elsewhere', 'label': 'revoked',
+        'byKey': {key_id: {'lastCheckinAt': _valid_at, 'label': '21 auth'},
+                  'key_revoked_elsewhere': {'lastCheckinAt': iso_now(), 'label': 'revoked'}}})
+    s, st = req('GET', '/api/state')
+    check('21 auth: the valid key\'s check-in counts though a revoked key checked in after it',
+          (st.get('checkin') or {}).get('lastCheckinAt') == _valid_at, (st.get('checkin') or {}).get('lastCheckinAt'))
+    check('21 auth: app restarted (a fresh heartbeat for the later sections)', restart())
     s, r = req('POST', '/checkin', {}, base=RBASE, headers={'Authorization': 'Bearer badkey-123'})
     check('21 auth: unknown key rejected (401)', s == 401, (s, r))
     s, r = req('POST', '/checkin', {}, base=RBASE)
@@ -646,6 +712,10 @@ def run():
     sig_name = 'SIGBREAK' if os.name == 'nt' else 'SIGTERM'
     sig_app = start(['node', 'server.js'], env=sig_env, cwd=APP, log=LOG, signal_group=True)
     check('34 sigterm: instance comes up', wait_up(sig_base))
+    # The flush only follows a tick that judged the grace: wait for the
+    # first one (it writes the heartbeat), then take the file away.
+    check('34 sigterm: the first tick ran (heartbeat written)',
+          wait_until(lambda: os.path.exists(os.path.join(sig_data, 'heartbeat.json')), deadline=10))
     try:
         os.remove(os.path.join(sig_data, 'heartbeat.json'))
     except OSError:
@@ -676,9 +746,6 @@ def run():
     write_json(os.path.join(hb_dir, 'state.json'), hb_seed, indent=2)
     write_text(os.path.join(hb_dir, 'heartbeat.json'), '{not json')
 
-    def node_out(script):
-        rr = subprocess.run(['node', '-e', script], cwd=APP, capture_output=True, text=True, timeout=20)
-        return rr.stdout.strip(), rr.stderr.strip()
     node_load = ("const s=require('./lib/store');"
                  "console.log(s.loadState(%s).checkin.lastOnlineAt);" % json.dumps(hb_dir))
     out, err = node_out(node_load)
@@ -936,6 +1003,40 @@ def run():
     check('47 one copy: a lock left by a dead copy is taken over', wait_up('http://127.0.0.1:3440'))
     stop(one_app)
     check('47 one copy: port 3440 closed again', port_closed(3440))
+    # Containers: every copy runs as pid 1, so a lock with this copy's own
+    # pid but another id is another container's. While that one keeps
+    # refreshing it, this copy refuses; once it stops, this copy takes over.
+    lockf = os.path.join(one_data, 'standby.lock')
+    same_pid = ("const fs = require('fs'); fs.writeFileSync(" + json.dumps(lockf) + ", JSON.stringify({ pid: process.pid, "
+                "id: 'other-container', refreshedAt: new Date().toISOString() })); require('./server.js');")
+    keep = {'on': True}
+
+    def refresh_other():
+        while keep['on']:
+            try:
+                cur = read_json(lockf)
+                if cur.get('id') == 'other-container':
+                    cur['refreshedAt'] = datetime.now(timezone.utc).isoformat()
+                    write_json(lockf, cur)
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.2)
+    refresher = threading.Thread(target=refresh_other, daemon=True)
+    refresher.start()
+    try:
+        pid1 = subprocess.run(['node', '-e', same_pid], env=dict(os.environ, **dict(one_env, STANDBY_TEST_MODE='1', STANDBY_TEST_LOCK_REFRESH_MS='1000')),
+                              cwd=APP, capture_output=True, text=True, timeout=30)
+        pid1_out = (pid1.returncode, pid1.stdout + pid1.stderr)
+    except subprocess.TimeoutExpired:
+        pid1_out = (None, 'still running after 30 s: it took the other container\'s lock')
+    keep['on'] = False
+    refresher.join()
+    check('47 containers: a lock with this pid, refreshed by another container, is not taken (refuses to start)',
+          pid1_out[0] == 1 and 'another copy is already running on this data folder' in pid1_out[1], (pid1_out[0], pid1_out[1][-300:]))
+    one_app = start(['node', '-e', same_pid], env=dict(one_env, STANDBY_TEST_LOCK_REFRESH_MS='1000'), cwd=APP, log=one_log)
+    check('47 containers: once it stops refreshing, the lock is taken over', wait_up('http://127.0.0.1:3440'))
+    stop(one_app)
+    check('47 containers: port 3440 closed again', port_closed(3440))
 
     # --- 47b. the lock under pressure (refresh every second) ---
     fast_env = dict(one_env, STANDBY_TEST_LOCK_REFRESH_MS='1000')

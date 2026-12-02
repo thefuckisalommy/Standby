@@ -751,3 +751,22 @@ def run():
     check('16 vacation: the check-in tx broadcasts once vacation is off',
           s == 200 and res.get(v16, {}).get('action') == 'broadcast', res.get(v16))
     delete_all_txs()
+
+    # --- C5. a stop before the first tick keeps the outage ------------
+    # After a 10-day outage the app is stopped before its first tick has
+    # judged the grace: the shutdown must not stamp liveness, so the next
+    # start still sees the gap and starts a grace.
+    stop_app()
+    stj = load_state_file()
+    stj['checkin']['lastOnlineAt'] = iso_ago(days=10)
+    save_state_file(stj)  # also drops heartbeat.json
+    early = start(['node', 'server.js'], env=dict(APP_ENV, STANDBY_TEST_STARTUP_TICK_MS='30000'), cwd=APP, log=LOG)
+    check('C5 the app comes up with its first tick 30 s away', wait_up(BASE))
+    stop(early)
+    hb = os.path.join(DATA, 'heartbeat.json')
+    check('C5 stopping before that tick writes no heartbeat', not os.path.exists(hb), read_text(hb) if os.path.exists(hb) else '')
+    check('C5 app restarted normally', restart())
+    s, st = req('GET', '/api/state')
+    check('C5 the 10-day outage still starts a grace', (st.get('grace') or {}).get('active') is True, st.get('grace'))
+    s, r = req('POST', '/api/grace/resume', {})
+    check('C5 cleanup: resumed', s == 200, (s, r))

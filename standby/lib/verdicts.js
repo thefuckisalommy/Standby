@@ -27,7 +27,7 @@ function findingFor(tx, r, { staleOnly = false } = {}) {
   if (r.spent && r.spent.length) {
     f.stale = { method, error: 'inputs spent: ' + outpoints(r.spent) };
   } else if (staleOnly) {
-    return f.stale ? f : null;
+    return null;
   } else if (r.own && r.own.length) {
     f.own = { method, blockHeight: r.own[0].blockHeight != null ? r.own[0].blockHeight : null };
   } else if (r.conflict && r.conflict.length) {
@@ -76,7 +76,9 @@ function recordFindings(findings, now, kind) {
           t.release = { status: 'broadcast', kind, trigger: releaseTriggerFor(f, t), txid: t.txid, method: a.own.method, broadcastedAt: at };
         }
       } else if (a.conflict) {
-        if (isStale) continue;
+        // A stale or Slipstream-pending record stands: 'conflict' would
+        // lose the spent inputs or MARA's copy.
+        if (isStale || (t.release && t.release.status === 'submitted-slipstream')) continue;
         t.release = { status: 'conflict', kind, trigger: releaseTriggerFor(f, t), txid: t.txid, method: a.conflict.method, lastAttemptAt: at, error: a.conflict.error };
         pushHistory(t, 'conflict', a.conflict.error);
         forwardMemberHistory(f, t, 'conflict', a.conflict.error);

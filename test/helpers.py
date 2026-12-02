@@ -100,13 +100,14 @@ def set_of(base, tx_id):
 
 
 def craft_prev(prev_txid, vout, value=100000):
-    """A one-input, one-output transaction spending prev_txid:vout (empty
-    signature: the app does not verify signatures).
+    """A one-input, one-output transaction spending prev_txid:vout, with a
+    one-byte placeholder scriptSig (OP_1): the app refuses an input with
+    no signature at all but does not verify signatures.
     """
     tx = b'\x01\x00\x00\x00' + b'\x01'
     tx += bytes.fromhex(prev_txid)[::-1]
     tx += vout.to_bytes(4, 'little')
-    tx += b'\x00' + b'\xff\xff\xff\xff'
+    tx += b'\x01\x51' + b'\xff\xff\xff\xff'
     tx += b'\x01'
     tx += value.to_bytes(8, 'little')
     script = b'\x76\xa9\x14' + b'\x00' * 20 + b'\x88\xac'

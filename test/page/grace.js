@@ -182,6 +182,26 @@ section('grace', async () => {
   check('grace card: the held count reads "' + heldBefore + '" again after re-arming',
     elText(els['grace-held']) === heldBefore,
     elText(els['grace-held']));
+  // The 1-second tick keeps a bar held by grace as drawn (it used to turn
+  // red, "Due now", a second after every render).
+  // A bar is held by grace once its check-in is past due: the clock goes
+  // 40 days back for this check, then is put back.
+  const stG = await readState();
+  const ckBefore = stG.checkin.lastCheckinAt;
+  stG.checkin.lastCheckinAt = new Date(Date.now() - 40 * 86400000).toISOString();
+  await writeState(stG);
+  await rerender();
+  const graceBarLabels = () => (checkinBars() || []).filter((b) => /held by grace/.test(b.caption)).map((b) => b.label);
+  const graceBarsBefore = graceBarLabels();
+  const tick = liveTickFn();
+  if (tick) tick();
+  check('grace bar: the 1-second tick keeps bars held by grace as they were',
+    graceBarsBefore.length > 0 && JSON.stringify(graceBarLabels()) === JSON.stringify(graceBarsBefore),
+    JSON.stringify([graceBarsBefore, graceBarLabels()]));
+  const stG2 = await readState();
+  stG2.checkin.lastCheckinAt = ckBefore;
+  await writeState(stG2);
+  await rerender();
   // Under a day left reads "less than a day left". triggeredAt is 6.5 days
   // back so the duration is exactly 7 days (6 days back sits on the
   // rounding boundary).

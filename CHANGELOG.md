@@ -4,6 +4,13 @@ What changed in each Standby release, newest first. The newest few also appear i
 
 Code comments describe how the app works now; the history of why it changed lives here and in git.
 
+## 0.8.32
+
+- Safety release from two audits. A fully signed P2WSH PSBT (multisig or single key) now finalizes correctly; before, nodes would have rejected it. An unsigned transaction is refused when added.
+- No unexpected broadcasts: an unreadable trigger loads as Manual and disarmed, a trigger changed during a check is not acted on, shortening or arming a check-in rule near its deadline asks and resets first, and a second container cannot run beside the first.
+- No missed broadcasts: once a set's conditions are met it keeps sending until every transaction is out; only disarming or changing the set stops it, and only while nothing has gone out. The last check before a send reads fresh spend data, and clock steps, node outages or odd node replies no longer delay a send or corrupt its record.
+- Reliability and the page: outages keep their grace, backups and the data file recover more safely, and the check-in receiver limits rejected check-ins. On the page, a refused Settings save keeps its values, several MARA transactions can go public at once, a set whose transactions all failed reads Failed, and Lock covers every tab. Page tests now run in a real browser, a new safety group checks what is and isn't sent, and release builds run the tests first.
+
 ## 0.8.30
 
 - Cleanup release: removes unused and duplicate code, making the app about 1,370 lines smaller. Every transaction now belongs to one trigger set, so there is a single code path instead of separate ones for transactions and sets.

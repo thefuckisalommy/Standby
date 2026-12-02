@@ -153,7 +153,7 @@ module.exports = async function stateRoutes(ctx) {
     let file = null;
     try { if (LOG_FILE && fs.statSync(LOG_FILE).isFile()) file = path.basename(LOG_FILE); } catch { /* none yet */ }
     const after = new URL(req.url, 'http://x').searchParams.get('after');
-    return sendJson(res, 200, { lines: applog.recent(after), max: applog.MAX_LINES, file });
+    return sendJson(res, 200, { lines: applog.recent(after), max: applog.MAX_LINES, file, boot: applog.BOOT });
   }
 
   // GET /api/logs/app/file — the log file itself (the downloads), as text.

@@ -272,12 +272,6 @@ var TRIGGER_TYPE_OPTIONS = [
   { value: 'manual', label: 'Manual only — no trigger' },
 ];
 var ruleLists = { set: { op: 'OR', panels: [], nextIdx: 0 } };
-function mkEl(tag, cls, text) {
-  var e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null) e.textContent = text;
-  return e;
-}
 function mkOption(value, label, selected) {
   var o = document.createElement('option');
   o.value = value;
@@ -683,7 +677,10 @@ async function checkNewTxs(newTxs, base) {
   }
   return { shared: shared };
 }
+// One save at a time: a second click while one runs does nothing.
+var setSaving = false;
 $('btn-set-save').addEventListener('click', async function () {
+  if (setSaving) return;
   var adding = setAdding;
   var verb = adding ? 'Add' : 'Save';
   var sres = ruleSetFromForm('set');
@@ -709,6 +706,12 @@ $('btn-set-save').addEventListener('click', async function () {
   var label = $('set-label').value;
   var armed = $('set-enabled').checked;
   function doSave(triggerConfirmed) {
+    if (setSaving) return Promise.resolve();
+    setSaving = true;
+    $('btn-set-save').disabled = true;
+    return doSaveOnce(triggerConfirmed).finally(function () { setSaving = false; $('btn-set-save').disabled = false; });
+  }
+  function doSaveOnce(triggerConfirmed) {
     return (async function () {
       var created = [];
       var setId = editingSetId;
@@ -724,7 +727,6 @@ $('btn-set-save').addEventListener('click', async function () {
         if (r && r.triggerWarning) triggerWarning = r.triggerWarning;
       }
       try {
-        if (adding) await saveBitcoinSettings();
         if (!adding) {
           var body = setEditLocked ? { label: label } : { label: label, trigger: trig, enabled: armed && !replaceAll };
           if (!setEditLocked && pickedVia) { body.broadcastVia = pickedVia; body.publicFallbackDays = newFb; }
@@ -822,35 +824,43 @@ $('btn-set-save').addEventListener('click', async function () {
   }
   setDeleteConfirmed = false;
   setSharedConfirmed = false;
-  // Adding to an armed set whose check-in rule is inside its danger zone
-  // resets the check-in on the server (it could fire soon), so confirm
-  // first; an unarmed set resets nothing. With several check-in rules,
-  // the soonest measures the window.
-  if (newTxs.length && armed) {
+  // A price, UTXO, height, date or fee rule that is already satisfied
+  // would fire on the next evaluation: ask the server once and confirm
+  // first. Confirming sends triggerConfirmed. Runs after the check-in
+  // reset confirm too, so confirming the reset does not skip it.
+  async function checkSatisfiedThenSave() {
+    if (triggerChanged && trig.rules.some(function (r) { return r.type === 'price' || r.type === 'utxo' || r.type === 'blockheight' || r.type === 'setdate' || r.type === 'feemarket'; })) {
+      try {
+        var chk = await api('POST', '/api/triggers/check', { trigger: trig });
+        if (chk && chk.warning) {
+          showConfirm(satisfiedTitle, chk.warning + ' ' + verb + ' it anyway?', function () { doSave(true); }, verb + ' anyway');
+          return;
+        }
+      } catch (e) { /* the save proceeds — the server gates the price, UTXO, block-height, set-date, and fee-market cases */ }
+    }
+    doSave();
+  }
+  // Adding to an armed set, arming a set, or changing an armed set's
+  // trigger, while its check-in rule is inside its danger zone resets the
+  // check-in on the server (it could fire soon), so confirm first; an
+  // unarmed set resets nothing. With several check-in rules, the soonest
+  // measures the window, from the set's own clock (frozen time counts
+  // out, as on the server).
+  var arming = !!(editingSetId && oldSet && oldSet.enabled === false);
+  if (armed && (newTxs.length || (editingSetId && (triggerChanged || arming)))) {
     var ckTh = minSetCheckinThreshold(trig);
-    var dz = ckTh === null ? null : dangerZone(ckTh);
+    var dz = ckTh === null ? null : dangerZone(ckTh, oldSet ? liveOffsetMs(oldSet) : 0);
     if (dz) {
+      var doing = newTxs.length ? 'Adding it' : (arming && !triggerChanged ? 'Arming it' : 'Saving this trigger');
       showConfirm('Reset your check-in?',
         dz.overdue
-          ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago, so an armed transaction would broadcast on the next check. Adding it will reset your check-in to today and restart the countdown.'
-          : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. Adding it will reset your check-in to today and restart the countdown.',
-        function () { doSave(); }, 'Add and reset');
+          ? 'The release is due — your last check-in was ' + dz.daysSince + ' day' + (dz.daysSince === 1 ? '' : 's') + ' ago, so an armed transaction would broadcast on the next check. ' + doing + ' will reset your check-in to today and restart the countdown.'
+          : 'Only ' + dz.daysLeft + ' day' + (dz.daysLeft === 1 ? '' : 's') + ' left until the release is due. ' + doing + ' will reset your check-in to today and restart the countdown.',
+        function () { checkSatisfiedThenSave(); }, newTxs.length ? 'Add and reset' : (arming && !triggerChanged ? 'Arm and reset' : 'Save and reset'));
       return;
     }
   }
-  // A price, UTXO, height, date or fee rule that is already satisfied
-  // would fire on the next evaluation: ask the server once and confirm
-  // first. Confirming sends triggerConfirmed.
-  if (triggerChanged && trig.rules.some(function (r) { return r.type === 'price' || r.type === 'utxo' || r.type === 'blockheight' || r.type === 'setdate' || r.type === 'feemarket'; })) {
-    try {
-      var chk = await api('POST', '/api/triggers/check', { trigger: trig });
-      if (chk && chk.warning) {
-        showConfirm(satisfiedTitle, chk.warning + ' ' + verb + ' it anyway?', function () { doSave(true); }, verb + ' anyway');
-        return;
-      }
-    } catch (e) { /* the save proceeds — the server gates the price, UTXO, block-height, set-date, and fee-market cases */ }
-  }
-  doSave();
+  await checkSatisfiedThenSave();
 });
 
 // What deleting a transaction does, for the prompts: for an active one it
@@ -911,6 +921,8 @@ async function saveBitcoinSettings() {
     secondaryEnabled: $('btc-secondary-enabled').checked,
   });
   S.settings = s;
+  // Dry-run lines were checked on the old nodes.
+  dryRunResults = {};
 }
 
 $('btn-btc-save-nodes').addEventListener('click', async function () {
@@ -936,10 +948,25 @@ $('btn-btc-test-conn').addEventListener('click', async function () {
 // nodes.
 $('btc-secondary-enabled').addEventListener('change', syncSecondaryEnabled);
 // Show/hide on every password box.
-['btc-primary-rpc-password', 'btc-secondary-rpc-password', 'login-password', 'backup-password', 'backup-password2', 'restore-password',
-  'setup-pw1', 'setup-pw2', 'login-new1', 'login-new2', 'login-cur', 'login-chg1', 'login-chg2', 'fresh-password'].forEach(function (id) {
+var PASSWORD_BOXES = ['btc-primary-rpc-password', 'btc-secondary-rpc-password', 'login-password', 'backup-password', 'backup-password2', 'restore-password',
+  'setup-pw1', 'setup-pw2', 'login-new1', 'login-new2', 'login-cur', 'login-chg1', 'login-chg2', 'fresh-password'];
+// Back to hidden (when its pop-up closes or the box is cleared), so a
+// shown password does not stay shown next time.
+function hidePassword(id) {
+  var input = $(id);
+  var btn = $(id + '-show');
+  if (!input || !btn || input.type === 'password') return;
+  input.type = 'password';
+  btn.classList.remove('on');
+  btn.title = 'Show password';
+  btn.setAttribute('aria-label', btn.title);
+}
+// The eye (show) and crossed eye (hide) icons, once for every box.
+var EYE_ICONS = '<svg class="eye-show" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-hide" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+PASSWORD_BOXES.forEach(function (id) {
   var btn = $(id + '-show');
   if (!btn) return;
+  btn.innerHTML = EYE_ICONS;
   btn.addEventListener('click', function () {
     var input = $(id);
     var show = input.type === 'password';

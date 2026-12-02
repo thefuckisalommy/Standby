@@ -9,10 +9,14 @@ const instance = require('../instance');
 const { appendBroadcastLog } = require('../store');
 const { mempoolHostLabel, mempoolReq } = require('./nodes');
 
-// "Already in mempool" counts as broadcast: if the reply to an accepted
-// broadcast was lost, the retry sees this and must not call it a failure.
+// Core's "already known" answers count as broadcast: if the reply to an
+// accepted broadcast was lost, the retry sees one of these and must not
+// call it a failure. REST nodes pass Core's own wording through.
+// Whole phrases only: "conflicting transaction already in mempool" is a
+// rejection, not ours being out.
+const ALREADY_OUT = /(?<![a-z] )transaction already in mempool|txn-already-in-mempool|txn-already-known|transaction already in block chain|transaction outputs already in utxo set/i;
 function isAlreadyOut(err) {
-  return /already in mempool/i.test(err && err.message ? err.message : String(err || ''));
+  return ALREADY_OUT.test(err && err.message ? err.message : String(err || ''));
 }
 
 // Mempool API: POST /api/tx with the raw hex. Returns the txid as
@@ -190,4 +194,4 @@ async function broadcastTx(dataDir, { hex, txid, endpoints, notePrefix }) {
   throw new Error(errText);
 }
 
-module.exports = { DEFAULT_SLIPSTREAM_API_URL, broadcastViaSlipstream, getSlipstreamTxStatus, broadcastTx };
+module.exports = { isAlreadyOut, DEFAULT_SLIPSTREAM_API_URL, broadcastViaSlipstream, getSlipstreamTxStatus, broadcastTx };

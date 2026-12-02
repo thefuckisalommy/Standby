@@ -195,14 +195,17 @@ function readExternalCheckin() {
     }
     const at = new Date(doc.lastCheckinAt);
     if (Number.isNaN(at.getTime())) return { status: 'error', error: 'last.json check-in time is not a valid date' };
-    return {
-      status: 'ok',
-      at,
-      raw: doc.lastCheckinAt,
-      keyId: typeof doc.keyId === 'string' ? doc.keyId : null,
-      keyLabel: typeof doc.label === 'string' ? doc.label : null,
-      sourceIp: typeof doc.sourceIp === 'string' ? doc.sourceIp : null,
-    };
+    const entry = (keyId, e) => ({
+      at: new Date(e.lastCheckinAt), raw: e.lastCheckinAt, keyId,
+      keyLabel: typeof e.label === 'string' ? e.label : null,
+      sourceIp: typeof e.sourceIp === 'string' ? e.sourceIp : null,
+    });
+    // Every key's latest check-in (byKey), else the single newest one.
+    const entries = (doc.byKey && typeof doc.byKey === 'object' && !Array.isArray(doc.byKey))
+      ? Object.entries(doc.byKey).filter(([, e]) => e && typeof e.lastCheckinAt === 'string' && !Number.isNaN(new Date(e.lastCheckinAt).getTime()))
+        .map(([id, e]) => entry(id, e))
+      : [entry(typeof doc.keyId === 'string' ? doc.keyId : null, doc)];
+    return { status: 'ok', entries };
   } catch (e) {
     return { status: 'error', error: e.message };
   }
@@ -213,12 +216,16 @@ function readExternalCheckin() {
 // the future, or not newer); 'error' when unreadable. Release callers must
 // treat 'error' as do not proceed.
 function mergeExternalCheckin(state, now) {
-  const ext = readExternalCheckin();
-  if (ext.status === 'error') return 'error';
-  if (ext.status === 'missing') return false;
-  // State is authoritative even if publication to the receiver failed.
-  if (!ext.keyId || !(state.checkinKeys || []).some((k) => k.id === ext.keyId)) return false;
-  if (ext.at.getTime() > now.getTime() + 5 * 60 * 1000) return false;
+  const read = readExternalCheckin();
+  if (read.status === 'error') return 'error';
+  if (read.status === 'missing') return false;
+  // State is authoritative even if publication to the receiver failed:
+  // the newest check-in by a key the app still holds counts.
+  const active = new Set((state.checkinKeys || []).map((k) => k.id));
+  const ext = read.entries
+    .filter((e) => e.keyId && active.has(e.keyId) && e.at.getTime() <= now.getTime() + 5 * 60 * 1000)
+    .sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+  if (!ext) return false;
   const last = state.checkin.lastCheckinAt ? new Date(state.checkin.lastCheckinAt) : null;
   if (last && ext.at.getTime() <= last.getTime()) return false;
   state.checkin.lastCheckinAt = ext.raw;
@@ -332,7 +339,9 @@ function checkinClears(release) {
 function startCheckinCycle(state, now, clearRecords) {
   for (const s of (state.bitcoin.sets || [])) {
     if (!store.hasTriggerType(s, 'checkin')) continue;
-    if (clearRecords) {
+    // A set that has fired keeps its records (and their retry wait): a
+    // check-in does not stop it.
+    if (clearRecords && !s.firedAt) {
       for (const t of (state.bitcoin.txs || [])) {
         if ((s.txIds || []).includes(t.id) && checkinClears(t.release)) t.release = null;
       }
@@ -460,9 +469,12 @@ function checkinStatus(state, now) {
       }
       const clock = checkinClock(state, now, th, off);
       // Past due while a grace is active reads 'grace', not 'release-due'
-      // — the rule is held, it cannot fire.
-      const st = (isGraceActive(state, now) && clock.state === 'release-due') ? 'grace' : clock.state;
-      checkinTxs.push({ id: set.id, txIds: [...set.txIds], label: set.label || '', ruleIndex, thresholdDays: th, daysSince: clock.daysSince, windowDays: clock.windowDays, nextDue: clock.nextDue, state: st, enabled: !!set.enabled });
+      // — the rule is held, it cannot fire. An armed set that has fired is
+      // still sending (see the release loop): due, whatever the clock,
+      // check-in, grace or vacation say.
+      const fired = !!(set.enabled && typeof set.firedAt === 'string' && set.firedAt);
+      const st = fired ? 'release-due' : (isGraceActive(state, now) && clock.state === 'release-due') ? 'grace' : clock.state;
+      checkinTxs.push({ id: set.id, txIds: [...set.txIds], label: set.label || '', ruleIndex, thresholdDays: th, daysSince: clock.daysSince, windowDays: clock.windowDays, nextDue: clock.nextDue, state: st, enabled: !!set.enabled, fired });
     });
   }
   // The top level comes from armed entries only; with none armed, due is
@@ -476,6 +488,7 @@ function checkinStatus(state, now) {
     windowDays: soonest ? soonest.windowDays : null,
     checkinTxs,
   };
+  if (armedEntries.some((c) => c.fired)) return { ...base, state: 'release-due', label: 'Release due' };
   if (s.vacationMode) {
     return { ...base, state: 'vacation', label: 'Vacation mode', vacationUntil: s.vacationUntil || null };
   }

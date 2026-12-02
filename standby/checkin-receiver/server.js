@@ -32,6 +32,11 @@ server.on('error', (e) => {
   }
   throw e;
 });
+// Exit on a stop signal (as PID 1 in a container nothing else handles
+// it, and Docker would wait 10 s and then kill it).
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => { server.close(); process.exit(0); });
+}
 server.listen(PORT, BIND, () => {
   console.log(`Standby check-in receiver listening on ${BIND}:${PORT} (checkin dir: ${CHECKIN_DIR})`);
   console.log('Standby receiver allowed Hosts: ' + describeAllowedHosts());
