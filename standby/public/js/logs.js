@@ -30,7 +30,7 @@ function logsBlogItem(e) {
   var via = e.method ? methodLabel(e.method) : '';
   if (e.kind === 'dry-run') {
     var map = {
-      'would-broadcast': ['ready, nothing broadcast', 'Ready', 'ok'],
+      'would-broadcast': ['Ready', 'Ready', 'ok'],
       spent: ['an input is already spent', 'Spent', 'bad'],
       conflict: ['an input is spent by an unconfirmed transaction', 'Conflict', 'warn'],
       timelocked: ['timelocked, the node would refuse it for now', 'Timelocked', 'warn'],

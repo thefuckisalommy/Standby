@@ -684,9 +684,6 @@ button.btn-checkin-big { width: auto; flex: 0 0 auto; padding: 12px 22px; font-s
 .alerts-none { padding: 16px; color: var(--muted); font-size: 13.5px; }
 #appbar-brand { cursor: pointer; }
 @media (max-width: 720px) {
-  /* The tabs are at the bottom, so the top bar scrolls away with the
-     page. */
-  header.appbar { position: static; }
   .alerts-panel { position: fixed; left: 12px; right: 12px; top: 62px; width: auto; }
 }
 

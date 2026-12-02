@@ -343,8 +343,7 @@ const BASE = 'http://127.0.0.1:3478';
   // At phone width the tabs are a bar fixed along the bottom of the
   // screen (icons over labels), above the content, with an opaque
   // background; the page leaves room at the bottom so its last lines are
-  // not hidden behind it. The top bar scrolls away with the page (the
-  // tabs are at the bottom).
+  // not hidden behind it. The top bar stays sticky across the top.
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(300);
   const tabBar = await page.evaluate(() => {
@@ -376,8 +375,8 @@ const BASE = 'http://127.0.0.1:3478';
     tabBar ? 'padding=' + tabBar.mainPadBottom + ' bar=' + tabBar.tabsHeight : 'no main');
   check('width tabs: every tab shows its icon on a phone',
     !!tabBar && tabBar.iconsShown === 4, tabBar ? 'icons=' + tabBar.iconsShown : 'no tabs');
-  check('width tabs: at 390px the top bar scrolls away with the page (not sticky)',
-    !!tabBar && tabBar.appbarPosition === 'static',
+  check('width tabs: at 390px the top bar is sticky across the top',
+    !!tabBar && tabBar.appbarPosition === 'sticky',
     tabBar ? 'position=' + tabBar.appbarPosition : 'no appbar');
   // All four tabs on one row, equal widths.
   const tabRows = await page.evaluate(() => {
@@ -395,15 +394,21 @@ const BASE = 'http://127.0.0.1:3478';
   await page.waitForTimeout(400);
   const tabBarScrolled = await page.evaluate(() => {
     const tabs = document.querySelector('nav.tabs');
-    if (!tabs) return null;
+    const bar = document.querySelector('header.appbar');
+    if (!tabs || !bar) return null;
     const tr = tabs.getBoundingClientRect();
-    return { scrollY: Math.round(window.scrollY), tabsBottom: Math.round(tr.bottom * 10) / 10, viewH: window.innerHeight };
+    const br = bar.getBoundingClientRect();
+    return { scrollY: Math.round(window.scrollY), tabsBottom: Math.round(tr.bottom * 10) / 10, viewH: window.innerHeight,
+      barTop: Math.round(br.top * 10) / 10 };
   });
   check('width tabs: scrolled 800px, the page actually scrolled',
     !!tabBarScrolled && tabBarScrolled.scrollY >= 700, tabBarScrolled ? 'scrollY=' + tabBarScrolled.scrollY : 'no tabs');
   check('width tabs: scrolled, the tab bar stays along the bottom of the screen',
     !!tabBarScrolled && Math.abs(tabBarScrolled.tabsBottom - tabBarScrolled.viewH) <= 1,
     tabBarScrolled ? 'bottom=' + tabBarScrolled.tabsBottom + '/' + tabBarScrolled.viewH : 'no tabs');
+  check('width tabs: scrolled, the top bar stays across the top of the screen',
+    !!tabBarScrolled && Math.abs(tabBarScrolled.barTop) <= 1,
+    tabBarScrolled ? 'top=' + tabBarScrolled.barTop : 'no appbar');
   await checkPage('width tabs: document has no horizontal overflow with the bottom tab bar');
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(200);

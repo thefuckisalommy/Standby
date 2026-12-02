@@ -352,7 +352,7 @@ $('btn-btc-test-all').addEventListener('click', async function () {
     // only when a tx errored.
     var anyTimelocked = (r.results || []).some(function (one) { return one.verdict === 'timelocked'; });
     var anyError = (r.results || []).some(function (one) { return one.error; });
-    setMsg($('btc-all-msg'), 'Dry-run: ' + (r.note || '') + ' Nothing was broadcast.', r.wouldBroadcast ? true : (anyError ? false : (anyTimelocked ? 'warn' : true)));
+    setMsg($('btc-all-msg'), 'Dry-run: ' + (r.note || ''), r.wouldBroadcast ? true : (anyError ? false : (anyTimelocked ? 'warn' : true)));
     await load();
     // The ones this run found spent move to Archived — pop up a
     // notice naming them (only the ones that moved in this run).

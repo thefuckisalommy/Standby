@@ -372,7 +372,7 @@ section('nodes prices', async () => {
   const drySec = priceCard3 && kidsWith(priceCard3, 'txv-sec').find((x) => elText(kidWith(kidWith(x, 'txv-sh'), 'txv-k')).indexOf('Last dry run') === 0);
   const dryLine = drySec ? elText(kidWith(drySec, 'txv-checks')) : '';
   check('dry-run source detail: the Dom Price detail shows its last dry run',
-    dryLine.indexOf('ready, nothing broadcast') !== -1, dryLine || 'no dry-run section');
+    dryLine.indexOf('Ready · checked on the primary node') !== -1, dryLine || 'no dry-run section');
   // Degraded: clear the price cache, then a release check shows one source
   // down.
   const failCg2 = await realFetch('http://127.0.0.1:18275/__test__/price', { method: 'POST', headers: { 'Content-Type': 'application/json' },
