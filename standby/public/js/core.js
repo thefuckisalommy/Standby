@@ -61,6 +61,18 @@ if (themeMediaQuery) {
   else if (typeof themeMediaQuery.addListener === 'function') themeMediaQuery.addListener(onThemeMediaChange);
 }
 applyTheme(getThemePref());
+// Track the live visible viewport height so fixed modals never clip behind
+// mobile browser chrome (URL/bottom bars) or the on-screen keyboard.
+if (typeof window !== 'undefined' && window.visualViewport && typeof document !== 'undefined' && document.documentElement) {
+  var syncVisualViewport = function () {
+    var vv = window.visualViewport;
+    if (vv.height > 0) document.documentElement.style.setProperty('--vvh', Math.round(vv.height) + 'px');
+    document.documentElement.style.setProperty('--vv-top', Math.max(0, Math.round(vv.offsetTop || 0)) + 'px');
+  };
+  syncVisualViewport();
+  window.visualViewport.addEventListener('resize', syncVisualViewport);
+  window.visualViewport.addEventListener('scroll', syncVisualViewport);
+}
 // A new element with an optional class and text (the page's one helper
 // for building DOM).
 function mkEl(tag, cls, text) {
