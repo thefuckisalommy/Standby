@@ -91,6 +91,7 @@ function renderSettings() {
   }
   renderApiKeys();
   renderAmountsCard();
+  renderAppearance();
   setvRefresh();
 }
 
@@ -906,3 +907,26 @@ $('btn-update-now').addEventListener('click', async function () {
   setMsg($('update-msg'), 'Checking…', true);
   try { updateInfo = await api('POST', '/api/update/check'); renderUpdate(); } catch (e) { setMsg($('update-msg'), e.message, false); }
 });
+
+// Appearance (Dark / Light / System): saved per browser, applies immediately.
+function renderAppearance() {
+  var pref = getThemePref();
+  var seg = $('theme-seg');
+  if (!seg) return;
+  Array.prototype.forEach.call(seg.querySelectorAll('button[data-theme-pref]'), function (btn) {
+    var active = btn.dataset.themePref === pref;
+    btn.classList.toggle('on', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+var themeSegEl = $('theme-seg');
+if (themeSegEl) {
+  Array.prototype.forEach.call(themeSegEl.querySelectorAll('button[data-theme-pref]'), function (btn) {
+    btn.addEventListener('click', function () {
+      setThemePref(btn.dataset.themePref);
+      renderAppearance();
+      setvRefresh();
+    });
+  });
+  renderAppearance();
+}

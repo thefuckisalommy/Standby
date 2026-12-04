@@ -11,10 +11,10 @@ function escapeHtml(s) {
 }
 var confirmPending = null;
 var confirmCancel = null;
-function showConfirm(title, body, onProceed, proceedLabel, onCancel) {
+function showConfirm(title, body, onProceed, proceedLabel, onCancel, detailsHtml) {
   $('confirm-title').textContent = title;
   $('confirm-body').textContent = body;
-  $('modal-details').innerHTML = '';
+  $('modal-details').innerHTML = detailsHtml || '';
   $('confirm-proceed').style.display = '';
   $('confirm-proceed').textContent = proceedLabel || 'Proceed';
   $('confirm-cancel').textContent = 'Cancel';
@@ -61,6 +61,21 @@ $('confirm-modal').addEventListener('click', function (e) {
 // or the backdrop).
 var modalX = $('modal-x');
 if (modalX) modalX.addEventListener('click', hideConfirm);
+// Escape closes the topmost open dialog (#confirm-modal stacks over #set-modal).
+document.addEventListener('keydown', function (e) {
+  if (!e || e.key !== 'Escape') return;
+  var cm = $('confirm-modal');
+  if (cm && cm.classList.contains('open')) {
+    if (e.preventDefault) e.preventDefault();
+    hideConfirm();
+    return;
+  }
+  var sm = $('set-modal');
+  if (sm && sm.classList.contains('open')) {
+    if (e.preventDefault) e.preventDefault();
+    cancelSet();
+  }
+});
 
 // The receiver address comes from the host this page was opened on (that
 // host is this device); the server cannot know its LAN address from

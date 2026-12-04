@@ -4,6 +4,10 @@ What changed in each Standby release, newest first. The newest few also appear i
 
 Code comments describe how the app works now; the history of why it changed lives here and in git.
 
+## 0.8.34
+
+Warning checklist, dropzone and sticky modal, unified trigger bars, dark/light/system theme, and mobile modal viewport fit.
+
 ## 0.8.33
 
 Transaction validity checks with testmempoolaccept, BIP 68 relative timelocks, P2SH-P2WSH PSBT finalization, bounded outspend cache, and audit fixes.
