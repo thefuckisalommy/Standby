@@ -55,17 +55,33 @@ function renderFingerprint() {
     .map((e) => (e.type === 'checkbox' || e.type === 'radio' ? (e.checked ? '1' : '0') : e.value));
   return d.body.innerHTML + '\u0001' + fields.join('\u0002');
 }
+// The boot render is done when the app has state (S, set in
+// applyFullLoad), showed the state-error view, posted a load-failure
+// notice, or is asking to log in; the skeleton satisfies none of these.
+function bootRendered() {
+  const w = appWin();
+  if (!w) return false;
+  if (w.S != null) return true;
+  if (w.stateErrorShown) return true;
+  if (loadError()) return true;
+  const m = doc() && doc().getElementById('login-modal');
+  return !!m && m.classList.contains('open');
+}
 // Wait until no fetch is in flight and the page is stable for one 50 ms
-// sample. A page that has not settled within deadlineMs fails a check
-// naming the section and the caller.
+// sample — and the app has actually rendered (the skeleton is stable too,
+// so fingerprint equality alone can't tell it from a finished render). A
+// page that has not settled within deadlineMs fails a check naming the
+// section and the caller.
 let currentSection = '';
 async function waitForRender(deadlineMs = 900) {
   const end = Date.now() + deadlineMs;
   let prev = null;
   while (Date.now() < end) {
-    const fp = appWin().__inflight === 0 ? renderFingerprint() : null;
-    if (fp !== null && fp === prev) return;
-    if (fp !== null) prev = fp;
+    if (bootRendered()) {
+      const fp = appWin().__inflight === 0 ? renderFingerprint() : null;
+      if (fp !== null && fp === prev) return;
+      if (fp !== null) prev = fp;
+    }
     await new Promise((r) => setTimeout(r, 50));
   }
   const caller = (new Error().stack.split('\n')[2] || '').trim().replace(/^at /, '').replace(location.origin + '/__checks/', '');
