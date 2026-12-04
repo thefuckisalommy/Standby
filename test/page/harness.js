@@ -42,7 +42,8 @@ async function pageScript() {
 }
 // The load-failure notice main.js puts first in <main>, or undefined.
 function loadError() {
-  const n = doc().querySelector('main > .notice.bad');
+  const d = doc();
+  const n = d && d.querySelector('main > .notice.bad');
   return n && /^Could not load Standby state/.test(n.textContent) ? n.textContent : undefined;
 }
 function tabButton(name) { return doc().querySelector('#tabs button[data-tab="' + name + '"]'); }

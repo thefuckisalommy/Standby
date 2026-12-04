@@ -367,10 +367,12 @@ def run():
 
     # --- 21. crash recovery, receiver auth, untested endpoints ---
     # The §20 reset restored the default nodes; point them back at the
-    # stubs.
+    # stubs, then restart so the startup tick settles before seeding a
+    # firing tx (the broken boot in §20 returned early before its tick).
     s, r = req('PUT', '/api/settings', {'primaryApiUrl': 'http://127.0.0.1:18235',
                                         'secondaryApiUrl': 'http://127.0.0.1:18236'})
     check('21 crash: node urls re-pointed at the stubs after the §20 reset', s == 200, (s, r))
+    check('21 crash: app restarted cleanly after the §20 reset', restart())
     # (a) Broadcast-then-crash: the node accepted the tx but the
     # record was never written. The dry run's own-txid check must heal
     # it to broadcast, never stale. Simulated by stripping the record
@@ -969,10 +971,42 @@ def run():
             pass
     one_env = dict(APP_ENV)
     one_env.update({'PORT': '3440', 'DATA_DIR': one_data, 'CHECKIN_DIR': one_data + '/checkin', 'STANDBY_LOG_FILE': one_file})
+    lockf = os.path.join(one_data, 'standby.lock')
+    # Read or atomically replace the lock file with retries: on Windows,
+    # opening or swapping standby.lock while a live copy refreshes it briefly
+    # raises PermissionError (matching readLock/renameReplacing in the app).
+    def lock_now(path=lockf):
+        for attempt in range(20):
+            try:
+                return read_json(path)
+            except FileNotFoundError:
+                return {}
+            except (OSError, ValueError):
+                if attempt == 19:
+                    return {}
+                time.sleep(0.05)
+        return {}
+    def write_lock(obj, path=lockf):
+        tmp = '%s.test.%d.tmp' % (path, threading.get_ident())
+        for attempt in range(20):
+            try:
+                with open(tmp, 'w') as f:
+                    json.dump(obj, f)
+                os.replace(tmp, path)
+                return
+            except OSError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+            finally:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
     check('47 one copy: port 3440 free', port_closed(3440))
     one_app = start(['node', 'server.js'], env=one_env, cwd=APP, log=one_log)
     check('47 one copy: first copy comes up', wait_up('http://127.0.0.1:3440'))
-    lock = read_json(os.path.join(one_data, 'standby.lock'))
+    lock = lock_now()
     check('47 one copy: the lock names the running copy', lock.get('pid') == one_app.pid, lock)
     # A second copy on the same data folder (another port) refuses.
     two = subprocess.run(['node', 'server.js'], env=dict(os.environ, **dict(one_env, PORT='3441', STANDBY_TEST_MODE='1')),
@@ -997,8 +1031,7 @@ def run():
           re.search(r'^\d{4}-\d\d-\d\dT[\d:.]+Z INFO Standby \S+ listening on ', log_text, re.M) is not None, log_text[:300])
     # A lock left by a dead copy is taken over.
     stop(one_app)
-    with open(os.path.join(one_data, 'standby.lock'), 'w') as f:
-        json.dump({'pid': 999999, 'refreshedAt': datetime.now(timezone.utc).isoformat()}, f)
+    write_lock({'pid': 999999, 'refreshedAt': datetime.now(timezone.utc).isoformat()})
     one_app = start(['node', 'server.js'], env=one_env, cwd=APP, log=one_log)
     check('47 one copy: a lock left by a dead copy is taken over', wait_up('http://127.0.0.1:3440'))
     stop(one_app)
@@ -1006,20 +1039,19 @@ def run():
     # Containers: every copy runs as pid 1, so a lock with this copy's own
     # pid but another id is another container's. While that one keeps
     # refreshing it, this copy refuses; once it stops, this copy takes over.
-    lockf = os.path.join(one_data, 'standby.lock')
     same_pid = ("const fs = require('fs'); fs.writeFileSync(" + json.dumps(lockf) + ", JSON.stringify({ pid: process.pid, "
                 "id: 'other-container', refreshedAt: new Date().toISOString() })); require('./server.js');")
     keep = {'on': True}
 
     def refresh_other():
         while keep['on']:
-            try:
-                cur = read_json(lockf)
-                if cur.get('id') == 'other-container':
-                    cur['refreshedAt'] = datetime.now(timezone.utc).isoformat()
-                    write_json(lockf, cur)
-            except (OSError, ValueError):
-                pass
+            cur = lock_now(lockf)
+            if cur.get('id') == 'other-container':
+                cur['refreshedAt'] = datetime.now(timezone.utc).isoformat()
+                try:
+                    write_lock(cur, lockf)
+                except OSError:
+                    pass
             time.sleep(0.2)
     refresher = threading.Thread(target=refresh_other, daemon=True)
     refresher.start()
@@ -1042,11 +1074,6 @@ def run():
     fast_env = dict(one_env, STANDBY_TEST_LOCK_REFRESH_MS='1000')
     fast_env.pop('STANDBY_LOG_FILE', None)
     shutil.rmtree(one_data, ignore_errors=True)
-    def lock_now():
-        try:
-            return read_json(os.path.join(one_data, 'standby.lock'))
-        except Exception:
-            return {}
     def serving(port):
         try:
             return req('GET', '/api/health', base='http://127.0.0.1:%d' % port, timeout=2)[0] == 200
@@ -1055,8 +1082,15 @@ def run():
     # Two copies started at the same moment: exactly one runs.
     pa = start(['node', 'server.js'], env=dict(fast_env, PORT='3440'), cwd=APP, log=one_log)
     pb = start(['node', 'server.js'], env=dict(fast_env, PORT='3441'), cwd=APP, log=one_log)
-    time.sleep(5)
-    up = [p for p, port in ((pa, 3440), (pb, 3441)) if p.poll() is None and serving(port)]
+    race_deadline = time.time() + 15
+    race_settle = time.time() + 3
+    up = []
+    while time.time() < race_deadline:
+        up = [p for p, port in ((pa, 3440), (pb, 3441)) if p.poll() is None and serving(port)]
+        still_booting = [p for p in (pa, pb) if p.poll() is None and p not in up]
+        if time.time() >= race_settle and not still_booting:
+            break
+        time.sleep(0.25)
     check('47b race: two copies started together — exactly one runs', len(up) == 1,
           [(p.poll(), serving(port)) for p, port in ((pa, 3440), (pb, 3441))])
     winner = up[0] if up else pa
@@ -1071,20 +1105,34 @@ def run():
     pc = start(['node', 'server.js'], env=dict(fast_env, PORT='3440'), cwd=APP, log=one_log)
     check('47b crash: a new copy takes over the dead copy\'s lock', wait_up('http://127.0.0.1:3440') and lock_now().get('pid') == pc.pid, lock_now())
     # A live copy whose lock looks old (just woken from sleep) keeps it: the
-    # new copy waits one interval, sees it refresh, and refuses.
+    # new copy waits one interval, sees it refresh, and refuses. Give the new
+    # copy a 3 s refresh (4.5 s watch window, 9 s stale threshold) against
+    # pc's 1 s refresh so runner jitter cannot outrun one tick while the
+    # 10-minute-old lock still exercises the watch loop.
     held = lock_now()
-    held['refreshedAt'] = iso_ago(minutes=10)
-    with open(os.path.join(one_data, 'standby.lock'), 'w') as f:
-        json.dump(held, f)
-    woke = subprocess.run(['node', 'server.js'], env=dict(os.environ, **dict(fast_env, PORT='3441', STANDBY_TEST_MODE='1')),
-                          cwd=APP, capture_output=True, text=True, timeout=30)
+    if held.get('pid') == pc.pid and held.get('id'):
+        held['refreshedAt'] = iso_ago(minutes=10)
+        write_lock(held)
+        try:
+            woke = subprocess.run(
+                ['node', 'server.js'],
+                env=dict(os.environ, **dict(fast_env, PORT='3441', STANDBY_TEST_MODE='1',
+                                            STANDBY_TEST_LOCK_REFRESH_MS='3000')),
+                cwd=APP, capture_output=True, text=True, timeout=30)
+            woke_code = woke.returncode
+            woke_detail = (woke_code, pc.poll(), lock_now(), (woke.stdout + woke.stderr)[-300:])
+        except subprocess.TimeoutExpired:
+            woke_code = None
+            woke_detail = ('still running after 30 s: it took the live copy\'s lock', pc.poll(), lock_now())
+    else:
+        woke_code = None
+        woke_detail = ('could not read pc lock before sleep check', pc.pid, held)
     check('47b sleep: a live copy with an old lock keeps it (the new copy refuses)',
-          woke.returncode == 1 and pc.poll() is None and lock_now().get('pid') == pc.pid, (woke.returncode, lock_now()))
+          woke_code == 1 and pc.poll() is None and lock_now().get('pid') == pc.pid, woke_detail)
     stop(pc)
     # A pid reused by another program (alive, but no Standby refreshing the
     # lock) is taken over after one interval.
-    with open(os.path.join(one_data, 'standby.lock'), 'w') as f:
-        json.dump({'pid': os.getpid(), 'id': 'not-standby', 'refreshedAt': iso_ago(minutes=10)}, f)
+    write_lock({'pid': os.getpid(), 'id': 'not-standby', 'refreshedAt': iso_ago(minutes=10)})
     pd = start(['node', 'server.js'], env=dict(fast_env, PORT='3440'), cwd=APP, log=one_log)
     check('47b reuse: a reused pid (alive, never refreshing) is taken over', wait_up('http://127.0.0.1:3440') and lock_now().get('pid') == pd.pid, lock_now())
     # A paused copy is taken over; when it resumes it exits before it can
@@ -1102,6 +1150,7 @@ def run():
             pd_code = pd.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pd_code = None
+            stop(pd)
         check('47b paused: on resuming, the old copy sees the lock is gone and exits', pd_code == 1, pd_code)
         check('47b paused: the new copy keeps running', pe.poll() is None and serving(3441))
         stop(pe)
