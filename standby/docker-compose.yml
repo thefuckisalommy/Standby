@@ -7,7 +7,7 @@ services:
       APP_PORT: 3100
 
   web:
-    image: ghcr.io/thefuckisalommy/standby:0.8.34
+    image: ghcr.io/thefuckisalommy/standby:0.8.34@sha256:b6da5d13e97a4ffef59dd02143863bbdebf866533c7a9981031e673108af726f
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 1m30s
@@ -47,7 +47,7 @@ services:
   # a newer timestamp from last.json on every status read and on the
   # hourly tick.
   checkin:
-    image: ghcr.io/thefuckisalommy/standby:0.8.34
+    image: ghcr.io/thefuckisalommy/standby:0.8.34@sha256:b6da5d13e97a4ffef59dd02143863bbdebf866533c7a9981031e673108af726f
     command: ["node", "checkin-receiver/server.js"]
     user: "1000:1000"
     restart: on-failure
