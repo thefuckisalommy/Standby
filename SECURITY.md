@@ -1,6 +1,6 @@
 # Security
 
-Standby holds presigned Bitcoin transactions. Read this before arming one.
+Standby holds presigned Bitcoin transactions. Read this before arming one. For day-to-day usage, settings, and feature caveats, see [HOWTO.md](HOWTO.md).
 
 ## Signed transactions are bearer
 
@@ -35,15 +35,13 @@ A request a browser marks as coming from another site or another port (another U
 
 ## Broadcasts are real
 
-Dry runs never broadcast; a release does. Before each release the inputs are re-checked and a transaction whose input was spent elsewhere is never sent. A false release moves real funds. Disarming stops automatic release only; a disarmed transaction can still be broadcast by hand. If the device is down, nothing broadcasts.
+Dry runs never broadcast; a release does. Before each release the inputs are re-checked and a transaction whose input was spent elsewhere is never sent. A false release moves real funds. Disarming stops automatic release only; a disarmed transaction can still be broadcast by hand. If the device is down, nothing broadcasts. See [HOWTO.md](HOWTO.md#5-trigger-sets-rules--transaction-lifecycle) for trigger behavior, retries, and safety holds.
 
 ## Check-in keys
 
-A key can only record a check-in: it cannot read transactions, broadcast or change settings. A stolen key can still keep check-in triggers from ever firing, so revoke it at once if you suspect a leak, and give each service its own key. Keys are stored only as hashes.
+A key can only record a check-in: it cannot read transactions, broadcast or change settings. However, whoever holds a key can check in for you, which keeps check-in triggers from ever firing. Treat each key like a password: give each device or service its own key, revoke any key immediately if you suspect a leak, and check caller addresses in **Logs** to spot unrecognized check-ins. Keys are stored only as hashes.
 
-The receiver (port 3101) is plain HTTP and has two routes (`GET /health`, `POST /checkin`), access only to the check-in directory, and a generic 401 for every bad key. On Docker and Umbrel it is a separate container that cannot see the transactions. The download and a plain run serve the same two routes from the app itself, on their own port, only while **Accept check-ins from other devices** is on (off by default); the app's own port stays on `localhost`.
-
-A check-in key cannot read or send anything, but whoever holds it can check in for you, which keeps check-in triggers from firing. Treat each key like a password: give each device its own key, and revoke any key you think has leaked (each check-in's caller address is in the log, to spot one you do not recognise). Keep it on your LAN or Tailscale; never expose it to the internet. Each check-in records the caller's address in the log.
+The receiver (port 3101) is plain HTTP and has two routes (`GET /health`, `POST /checkin`), access only to the check-in directory, and a generic 401 for every bad key. On Docker and Umbrel it is a separate container that cannot see the transactions. The download and a plain run serve the same two routes from the app itself, on their own port, only while **Accept check-ins from other devices** is on (off by default); the app's own port stays on `localhost`. Keep port 3101 on your LAN or Tailscale; never expose it to the internet.
 
 ## Bitcoin Core RPC
 
@@ -58,7 +56,7 @@ RPC is plain HTTP unless you put TLS in front of it: keep it on your LAN or Tail
 
 ## Backups
 
-A backup contains every signed transaction, your settings (RPC login included), the check-in clock and key hashes, and recent logs.
+A backup contains every signed transaction, your settings (RPC login included), the check-in clock and key hashes, and recent logs. See [HOWTO.md](HOWTO.md#security-and-data) for what a restore re-checks and what local preferences it preserves.
 
 - **Encrypted** (default): useless without the password, which Standby cannot recover. Encryption happens on the device.
 - **Unencrypted:** treat the file like the transactions themselves.

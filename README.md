@@ -4,6 +4,8 @@ Presigned Bitcoin transactions, broadcast when a condition you set is met. You s
 
 Runs on Umbrel (community app store), on any Linux machine with Docker (arm64 and amd64), or as a single download for Windows (x64) and Linux (x64 and arm64) with nothing else to install.
 
+**Docs:** [How to Use Standby](HOWTO.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+
 ## Features
 
 - **Store signed transactions**: paste raw hex, or import a hex file or a fully signed PSBT.
@@ -95,36 +97,21 @@ All optional; see `standby/lib/config.js`.
 
 ## Check-ins
 
-Create a key in the Check-in API keys card (shown once). On the download or a plain run, also switch on **Accept check-ins from other devices** there: Standby then opens port 3101 for check-ins only (nothing else in Standby can be reached through it). On Docker and Umbrel the separate receiver does this. Then:
+Create an API key in **Settings → Check-in → Check-in API keys** (shown once). On the download or a plain run, also switch on **Accept check-ins from other devices** to open port 3101 for check-ins only (Docker and Umbrel run a separate receiver container). Then:
 
 ```sh
 curl -X POST http://<host>:3101/checkin -H "Authorization: Bearer <key>"
 ```
 
-The receiver is plain HTTP: keep port 3101 on your LAN or Tailscale.
+The receiver is plain HTTP: keep port 3101 on your LAN or Tailscale. See [HOWTO.md](HOWTO.md#check-in) for key revocation, receiver sync, and clock-check details.
 
-Revoking a key immediately prevents it from resetting Standby's check-in clock. The receiver acknowledges the updated key list through the shared check-in directory. If it is stopped, outdated, or cannot access that directory, Standby reports **receiver confirmation pending** and retries publication when the interface refreshes. Update both the app and the separate receiver together; desktop builds include both components.
+## Using Standby (triggers, nodes, Slipstream, backups)
 
-## Recovery and backups
+- **Nodes:** Supports a primary and optional secondary mempool/Esplora API or Bitcoin Core RPC (with `txindex=1` and a restricted RPC user — see [SECURITY.md](SECURITY.md#bitcoin-core-rpc)).
+- **Slipstream:** Optional private broadcast through MARA's mempool, with an opt-in 1–90 day public fallback.
+- **Recovery and backups:** Encrypted backups by default (up to 16 MiB); automatic recovery from a missing or damaged state file starts a 7-day recovery grace period while you review.
 
-Automatic recovery of a missing or damaged state file starts a seven-day recovery grace period, even when offline grace is disabled. Standby displays a recovery notice and holds new automatic releases while you review the recovered sets and settings. Use the existing Resume control to end the hold sooner. Previously submitted Slipstream transactions retain their authorized public fallback.
-
-Restoring a backup keeps this computer's remote-check-in, start-at-login, update-check and login preferences; the completion popup lists what was restored and what was kept. Restore accepts up to 16 MiB. Export reserves space for an encryption password and refuses oversized backups with an explanation, rather than omitting data.
-
-**Arm all active / Disarm all active** changes only the Active category. Pending and Archived sets, including unsent siblings in a Pending set, are left unchanged.
-
-## Nodes
-
-Settings → Bitcoin nodes holds a primary and an optional secondary, tried in that order. Each node is either:
-
-- **A mempool API**: mempool.space and blockstream.info by default, or your own mempool or Esplora. The public services rate-limit; your own instance avoids that.
-- **Bitcoin Core RPC**: turn on the node's RPC toggle and enter the RPC address (e.g. `http://umbrel.local:8332`), username and password. Use `txindex=1` on the node: without it, Standby cannot tell when an input was spent in a block, so it cannot mark that transaction stale or fire a UTXO rule. A restricted RPC user is recommended (see [SECURITY.md](SECURITY.md)).
-
-**Test connection** checks each node's broadcast, fee estimates, block height and output lookup, and reads OK, CAUTION (works, with a limit it names, such as txindex off) or FAIL.
-
-## Slipstream
-
-Each transaction broadcasts through the public mempool (default) or Slipstream, MARA's private mempool. A Slipstream transaction stays private until MARA mines it; MARA is about 5% of hashrate, so it can take time, and Slipstream rejects fees below its minimum. It reads "Slipstream Pending" until public nodes see it. Optional **Public fallback**: if it is not public within 1–90 days, Standby broadcasts it publicly. A pending one can also be broadcast publicly by hand.
+For the full day-to-day guide — every screen, setting, trigger rule, action button, and caveat — see **[HOWTO.md](HOWTO.md)**.
 
 ## Warning
 
@@ -132,6 +119,7 @@ Standby is a helper, not an inheritance plan. It runs on one device that can fai
 
 ## More
 
+- [HOWTO.md](HOWTO.md): how to use every feature, setting, and button, plus caveats.
 - [SECURITY.md](SECURITY.md): read before arming a transaction.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
 - [LICENSE](LICENSE): MIT.
