@@ -11,14 +11,14 @@
 // the app merges.
 
 const http = require('http');
-const { PORT, BIND, VERSION, DATA_DIR, PUBLIC_DIR, CHECKIN_DIR, LOG_FILE, STARTUP_TICK_MS, DEPLOYMENT, PASSWORD, MEMPOOL_OVERRIDE, IGNORED_TEST_OVERRIDES, OPEN_BROWSER, STANDALONE, BACKGROUND } = require('./lib/config');
+const { PORT, BIND, VERSION, DATA_DIR, PUBLIC_DIR, CHECKIN_DIR, LOG_FILE, STARTUP_TICK_MS, STAGED_FRESHNESS_MS, DEPLOYMENT, PASSWORD, MEMPOOL_OVERRIDE, IGNORED_TEST_OVERRIDES, OPEN_BROWSER, STANDALONE, BACKGROUND } = require('./lib/config');
 require('./lib/logfile').install(LOG_FILE);
 require('./lib/applog').install();
 const instance = require('./lib/instance');
 const { requireWritable } = require('./lib/startup');
 const store = require('./lib/store');
 const { verifyCheckinKeyStore } = require('./lib/checkin');
-const { runFullTick, runHourlyTick, refreshCurrentFeesIfStale, recomputeStoredFees, rearmFullTick, hasJudgedLiveness } = require('./lib/release');
+const { runFullTick, runHourlyTick, runStagedFreshnessTick, refreshCurrentFeesIfStale, recomputeStoredFees, rearmFullTick, hasJudgedLiveness } = require('./lib/release');
 const { refreshPriceIfStale } = require('./lib/prices');
 const { handleApi } = require('./lib/api');
 const { serveStatic, sendError, setSecurityHeaders, hostAllowed, describeAllowedHosts, startupSecurityNotes } = require('./lib/http');
@@ -192,13 +192,15 @@ function desktopWelcome() {
 }
 
 // Timers: the full tick runs shortly after startup and every check
-// cadence; the hourly tick shortly after startup and hourly; the stored-
-// fee recompute once at startup. The startup delays are STARTUP_TICK_MS (5
-// s; 500 ms in tests).
+// cadence; the hourly tick shortly after startup and hourly; staged
+// transaction freshness at startup and every STAGED_FRESHNESS_MS (5 min);
+// the stored-fee recompute once at startup. The startup delays are
+// STARTUP_TICK_MS (5 s; 500 ms in tests).
 setTimeout(runFullTick, STARTUP_TICK_MS);
 setTimeout(runHourlyTick, STARTUP_TICK_MS);
 setTimeout(recomputeStoredFees, STARTUP_TICK_MS);
 setTimeout(refreshCurrentFeesIfStale, 2000);
 setTimeout(refreshPriceIfStale, 2000); // so a price rule's "currently $X" line is live on first load
 setInterval(runHourlyTick, 60 * 60 * 1000);
+setInterval(runStagedFreshnessTick, STAGED_FRESHNESS_MS);
 rearmFullTick();

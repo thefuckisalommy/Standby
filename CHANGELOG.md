@@ -4,6 +4,10 @@ What changed in each Standby release, newest first. The newest few also appear i
 
 Code comments describe how the app works now; the history of why it changed lives here and in git.
 
+## 0.8.35
+
+Staged freshness sweep: every staged transaction is re-checked every 5 minutes and at startup, so confirmed foreign spends are marked stale, unconfirmed mempool conflicts are flagged (and cleared when resolved), transactions broadcast elsewhere are healed to broadcast, and missing fees are filled in once parents are reachable. Also adds a HOWTO guide covering day-to-day operation.
+
 ## 0.8.34
 
 Warning checklist, dropzone and sticky modal, unified trigger bars, dark/light/system theme, and mobile modal viewport fit.
