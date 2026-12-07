@@ -16,12 +16,15 @@ function outpoints(inputs) {
 }
 
 // One finding per checked tx, from a dry-run or checkInputsUnspent
-// result. staleOnly (the hourly check) records a confirmed foreign
+// result. staleOnly (the broadcast pre-check) records a confirmed foreign
 // spend and nothing else: the broadcast-time gate owns the rest.
 function findingFor(tx, r, { staleOnly = false } = {}) {
   const f = { id: tx.id, txid: tx.txid };
   if (!staleOnly && r.fee && typeof r.fee.feeSats === 'number') {
-    f.fee = { feeSats: r.fee.feeSats, feeRateSatVb: typeof r.fee.feeRateSatVb === 'number' ? r.fee.feeRateSatVb : null };
+    const rate = typeof r.fee.feeRateSatVb === 'number' ? r.fee.feeRateSatVb : null;
+    if (tx.feeSats !== r.fee.feeSats || tx.feeRateSatVb !== rate) {
+      f.fee = { feeSats: r.fee.feeSats, feeRateSatVb: rate };
+    }
   }
   const method = r.checkedVia || 'primary';
   if (r.spent && r.spent.length) {
@@ -34,9 +37,14 @@ function findingFor(tx, r, { staleOnly = false } = {}) {
     const lead = r.conflict.some((i) => i.unverified)
       ? 'inputs spent by another transaction (the node cannot say whether that spend is confirmed): '
       : 'inputs spent by an unconfirmed transaction: ';
-    f.conflict = { method, error: lead + outpoints(r.conflict) };
-  } else if (r.verdict === 'ready') {
-    // Only a clean verdict clears a conflict; 'unknown' proves nothing.
+    const err = lead + outpoints(r.conflict);
+    if (!(tx.release && tx.release.status === 'conflict' && tx.release.error === err)) {
+      f.conflict = { method, error: err };
+    }
+  } else if ((r.verdict === 'ready' || (r.verdict === undefined && r.checked > 0 && !(r.unknown && r.unknown.length)))
+      && tx.release && tx.release.status === 'conflict') {
+    // Only a clean answer (every input verified unspent) clears a conflict;
+    // 'unknown' proves nothing.
     f.clearConflict = true;
   }
   return (f.fee || f.stale || f.own || f.conflict || f.clearConflict) ? f : null;
@@ -77,8 +85,10 @@ function recordFindings(findings, now, kind) {
         }
       } else if (a.conflict) {
         // A stale or Slipstream-pending record stands: 'conflict' would
-        // lose the spent inputs or MARA's copy.
+        // lose the spent inputs or MARA's copy. An unchanged conflict is
+        // skipped so periodic checks never duplicate history entries.
         if (isStale || (t.release && t.release.status === 'submitted-slipstream')) continue;
+        if (t.release && t.release.status === 'conflict' && t.release.error === a.conflict.error) continue;
         t.release = { status: 'conflict', kind, trigger: releaseTriggerFor(f, t), txid: t.txid, method: a.conflict.method, lastAttemptAt: at, error: a.conflict.error };
         pushHistory(t, 'conflict', a.conflict.error);
         forwardMemberHistory(f, t, 'conflict', a.conflict.error);

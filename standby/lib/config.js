@@ -118,6 +118,13 @@ const LOCK_REFRESH_MS = (() => {
   const ms = TEST_MODE ? parseInt(process.env.STANDBY_TEST_LOCK_REFRESH_MS || '', 10) : NaN;
   return Number.isFinite(ms) && ms > 0 ? ms : 30 * 1000;
 })();
+// How often staged transactions (armed and disarmed) are re-checked for
+// spent inputs, unconfirmed conflicts, external broadcasts and missing
+// fees (lib/release.js); STANDBY_TEST_FRESHNESS_MS shortens it in tests.
+const STAGED_FRESHNESS_MS = (() => {
+  const ms = TEST_MODE ? parseInt(process.env.STANDBY_TEST_FRESHNESS_MS || '', 10) : NaN;
+  return Number.isFinite(ms) && ms > 0 ? ms : 5 * 60 * 1000;
+})();
 // Test-only endpoint overrides (test mode only): PRICE_API_URL points every
 // built-in price provider at one stub, which outside tests would collapse
 // the two-source agreement into one source. SLIPSTREAM_API_URL likewise.
@@ -138,7 +145,7 @@ const ALLOWED_HOSTS_EXTRA = (process.env.STANDBY_ALLOWED_HOSTS || '').split(',')
 
 module.exports = {
   STANDALONE, BACKGROUND, OPEN_BROWSER, DATA_FOLDER_HINT, CHECKIN_PORT, UPDATE_URL,
-  PORT, BIND, DEPLOYMENT, PASSWORD, TEST_MODE, STARTUP_TICK_MS, RESTORE_CHECK_MS, OFFLINE_REFRESH_MS, LOCK_REFRESH_MS, DATA_DIR, PUBLIC_DIR,
+  PORT, BIND, DEPLOYMENT, PASSWORD, TEST_MODE, STARTUP_TICK_MS, RESTORE_CHECK_MS, OFFLINE_REFRESH_MS, LOCK_REFRESH_MS, STAGED_FRESHNESS_MS, DATA_DIR, PUBLIC_DIR,
   CHECKIN_DIR, LOG_FILE, VERSION, MAX_BODY, MEMPOOL_OVERRIDE, PRICE_API_URL_OVERRIDE,
   SLIPSTREAM_API_URL_OVERRIDE, IGNORED_TEST_OVERRIDES, ALLOWED_HOSTS_EXTRA,
 };

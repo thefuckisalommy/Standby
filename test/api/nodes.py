@@ -588,8 +588,10 @@ def run():
           (p1, s1, bp1, bs1) == (p0, s0, bp0, bs0), ((p0, s0, bp0, bs0), (p1, s1, bp1, bs1)))
     delete_all_txs()
     # (b2) One watched output of a funding tx: (0.8.10) the
-    # batch first — one batch request, no singular.
-    s, r = add_tx('UTXO 25e', {'type': 'utxo', 'params': {'outpoint': SECOND + ':0', 'confirmations': 1}}, 111504)
+    # batch first — one batch request, no singular. Spend SECOND:0 too so
+    # staged-freshness reuses the same single funding tx.
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(SECOND, 0, 111504), 'label': 'UTXO 25e', 'notes': '',
+                                            'trigger': {'type': 'utxo', 'params': {'outpoint': SECOND + ':0', 'confirmations': 1}}})
     check('25 single: lone-output tx adds', s == 201, (s, r))
     utxo_e = r['tx']['id'] if s == 201 else None
     s, r = put_set(set_of(utxo_e), {'enabled': False})
@@ -1040,14 +1042,19 @@ def run():
           wait_until(lambda: ((state_tx(t46) or {}).get('release') or {}).get('status') == 'stale', deadline=20),
           (state_tx(t46) or {}).get('release'))
     check('46 offline: the log says so', 'back online after a silence' in read_log())
-    # A short gap does not re-check: a restart with fresh stamps leaves a
-    # new disarmed stale-input tx alone.
+    # A short gap does not trigger the offline dry-run: a restart with fresh
+    # stamps does not log another "back online after a silence" sweep (the
+    # staged freshness check still refreshes the disarmed tx).
+    offline_runs = read_log().count('back online after a silence')
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft(0, 115501), 'label': 'Online 46', 'trigger': {'type': 'manual', 'params': {}}})
     t46b = r['tx']['id'] if s == 201 else None
     put_set(set_of(t46b), {'enabled': False})
     check('46 online: app restarted after a short gap', restart())
-    time.sleep(3)
-    check('46 online: no re-check after a short gap (still not stale)',
-          ((state_tx(t46b) or {}).get('release') or {}).get('status') != 'stale', (state_tx(t46b) or {}).get('release'))
+    time.sleep(2)
+    check('46 online: no offline re-check after a short gap',
+          read_log().count('back online after a silence') == offline_runs, read_log().count('back online after a silence'))
+    check('46 online: staged freshness still marks the disarmed tx stale',
+          wait_until(lambda: ((state_tx(t46b) or {}).get('release') or {}).get('status') == 'stale', deadline=5),
+          (state_tx(t46b) or {}).get('release'))
     delete_all_txs()
 

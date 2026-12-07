@@ -4,7 +4,7 @@ const store = require('./store');
 const bitcoin = require('./bitcoin');
 const { caches } = require('./caches');
 const { applyGrace, expireVacation, mergeExternalCheckin } = require('./checkin');
-const { DATA_DIR, OFFLINE_REFRESH_MS } = require('./config');
+const { DATA_DIR, OFFLINE_REFRESH_MS, STAGED_FRESHNESS_MS } = require('./config');
 const instance = require('./instance');
 const { firedDetail, forwardMemberHistory, noteSetMemberStale, pushHistory, shortTxid } = require('./history');
 const { checkCadenceSecondsOf, fetchTipHeightsCached, refreshPriceIfStale } = require('./prices');
@@ -18,6 +18,8 @@ const { dryRunAndRecord, findingFor, recordFindings } = require('./verdicts');
 // caller gets an 'already in progress' skip. Set and cleared around the
 // awaited work with no await in between, in a finally, so it never sticks.
 let releaseEvaluationInFlight = false;
+let releaseEvaluationDone = null;
+let fullTickDone = null;
 // Broadcast backoff: one hour between automatic attempts after a failure.
 // Fixed: it is a safety property, not a setting.
 const BROADCAST_BACKOFF_MS = 60 * 60 * 1000;
@@ -47,6 +49,8 @@ async function evaluateRelease(options) {
     return { action: 'skipped', reason: 'release evaluation already in progress', results: [] };
   }
   releaseEvaluationInFlight = true;
+  let markEvalDone;
+  releaseEvaluationDone = new Promise((resolve) => { markEvalDone = resolve; });
   try {
     // Merge a receiver check-in first (harmless if repeated: only a newer
     // timestamp applies). If the receiver's file is unreadable, or the
@@ -79,6 +83,8 @@ async function evaluateRelease(options) {
     return _r;
   } finally {
     releaseEvaluationInFlight = false;
+    releaseEvaluationDone = null;
+    markEvalDone();
   }
 }
 
@@ -403,37 +409,75 @@ async function refreshConfirmations(state, maxAgeSec) {
   return out;
 }
 
-// Staged freshness: the hourly tick re-checks every live staged tx's
-// inputs (a UTXO rule watches the owner's outpoint, not the tx's own
-// inputs). A confirmed foreign spend marks it stale through
-// lib/verdicts.js; anything else is left to the broadcast-time gate. No
-// live txs, no requests. Returns the txs marked.
+let stagedFreshnessInFlight = false;
+let lastStagedFreshnessAt = 0;
+
+// Staged freshness: re-checks every active staged transaction's inputs
+// (both armed and disarmed — a UTXO rule watches the owner's outpoint,
+// not the tx's own inputs). Records confirmed foreign spends (stale),
+// unconfirmed conflicts (and clears them once resolved), external
+// broadcasts of our own txid, and missing fee calculations through
+// lib/verdicts.js. Runs at startup and every STAGED_FRESHNESS_MS (5 min).
+// No active txs, no requests.
 async function refreshStagedFreshness(state) {
-  const endpoints = bitcoin.endpointsFor(state.settings);
-  const now = new Date();
-  // Live staged txs only: never broadcast, not terminal, and armed (a
-  // member through its set). Disarmed ones are checked after re-arming.
-  const setByTxId = new Map();
-  for (const set of (state.bitcoin.sets || [])) {
-    for (const id of (set.txIds || [])) setByTxId.set(id, set);
+  if (stagedFreshnessInFlight) return [];
+  stagedFreshnessInFlight = true;
+  try {
+    const endpoints = bitcoin.endpointsFor(state.settings);
+    const now = new Date();
+    // Every non-terminal, non-broadcast staged tx (armed or disarmed).
+    const live = (state.bitcoin.txs || []).filter((tx) => {
+      if (tx.broadcasted) return false;
+      if (terminalSkipReason(tx)) return false;
+      return true;
+    });
+    lastStagedFreshnessAt = Date.now();
+    if (!live.length) return [];
+    const ttlMs = Math.min(
+      checkCadenceSecondsOf(state.settings) * 1000,
+      Math.max(1000, Math.floor(STAGED_FRESHNESS_MS / 2)),
+    );
+    const findings = [];
+    for (const tx of live) {
+      let parsed;
+      try { parsed = bitcoin.parseTx(tx.hex); }
+      catch (e) { console.error('staged freshness parse failed for', (tx.label || tx.id) + ':', e.message); continue; }
+      let chk = null;
+      try { chk = await bitcoin.checkInputsUnspent(parsed, endpoints, ttlMs); }
+      catch (e) { console.error('staged freshness check failed for', (tx.label || tx.id) + ':', e.message); continue; }
+      let fee = null;
+      if (tx.feeSats == null || tx.feeRateSatVb == null) {
+        try {
+          const cf = await bitcoin.computeFee(parsed, endpoints);
+          if (cf && typeof cf.feeSats === 'number') fee = cf;
+        } catch { /* parent still unreachable; retry on a later freshness tick */ }
+      }
+      const f = chk && findingFor(tx, fee ? { ...chk, fee } : chk);
+      if (f) findings.push(f);
+    }
+    recordFindings(findings, now, 'release');
+    return findings.map((f) => ({
+      id: f.id,
+      txid: f.txid,
+      action: f.stale ? 'stale' : f.own ? 'broadcast' : f.conflict ? 'conflict' : f.clearConflict ? 'cleared-conflict' : 'fee',
+      error: (f.stale && f.stale.error) || (f.conflict && f.conflict.error) || undefined,
+    }));
+  } finally {
+    stagedFreshnessInFlight = false;
   }
-  const live = (state.bitcoin.txs || []).filter((tx) => {
-    if (tx.broadcasted) return false;
-    if (terminalSkipReason(tx)) return false;
-    const set = setByTxId.get(tx.id);
-    return !!(set && set.enabled);
-  });
-  if (!live.length) return [];
-  const findings = [];
-  for (const tx of live) {
-    let chk = null;
-    try { chk = await bitcoin.checkInputsUnspent(bitcoin.parseTx(tx.hex), endpoints, checkCadenceSecondsOf(state.settings) * 1000); }
-    catch (e) { console.error('staged freshness check failed for', (tx.label || tx.id) + ':', e.message); continue; }
-    const f = chk && findingFor(tx, chk, { staleOnly: true });
-    if (f) findings.push(f);
-  }
-  recordFindings(findings, now, 'release');
-  return findings.map((f) => ({ id: f.id, txid: f.txid, action: 'stale', error: f.stale.error }));
+}
+
+async function runStagedFreshnessTick() {
+  if (stagedFreshnessInFlight) return;
+  if (lastStagedFreshnessAt && within(lastStagedFreshnessAt, Math.floor(STAGED_FRESHNESS_MS / 2))) return;
+  if (fullTickDone) await fullTickDone;
+  if (releaseEvaluationDone) await releaseEvaluationDone;
+  if (stagedFreshnessInFlight) return;
+  if (lastStagedFreshnessAt && within(lastStagedFreshnessAt, Math.floor(STAGED_FRESHNESS_MS / 2))) return;
+  try {
+    const st = store.loadState(DATA_DIR);
+    await refreshStagedFreshness(st);
+  } catch (e) { console.error('staged freshness refresh failed:', e); }
 }
 
 // MARA-waiting txs ('submitted-slipstream'): (a) visible on the public
@@ -662,46 +706,54 @@ let livenessJudged = false;
 function hasJudgedLiveness() { return livenessJudged; }
 
 async function runFullTick() {
-  const now = new Date();
-  // Judge the grace on the liveness stamp before this tick refreshes it
-  // (refreshing first would hide the gap), then refresh it, even when the
-  // evaluation is skipped.
+  let markTickDone;
+  const myDone = new Promise((resolve) => { markTickDone = resolve; });
+  fullTickDone = myDone;
   try {
-    const st0 = store.loadState(DATA_DIR);
-    mergeExternalCheckin(st0, now);
-    applyGrace(st0, now); // the grace for all triggers — judged on the same stale stamp, before it is refreshed; the save below persists it when it sets one
-    // A dated vacation ends at the end of its last day; checked on every
-    // tick and evaluation.
-    expireVacation(st0, now);
-    // The grace is saved first, then liveness is stamped in the heartbeat
-    // file (at most every 5 minutes; merged on read). The other way round,
-    // a failed save after a fresh stamp would lose the gap and the grace.
-    mergeNodeStamps(st0);
-    store.saveState(DATA_DIR, st0);
-    store.touchHeartbeat(DATA_DIR, now.toISOString());
-    livenessJudged = true;
-  } catch (e) {
-    // Fail closed: no evaluation on a grace that could not be saved; the
-    // next tick tries again.
-    console.error('grace / lastOnlineAt update failed — skipping this evaluation:', e);
-    return;
-  }
-  try { await runOfflineRefresh(now); } catch (e) { console.error('offline refresh failed:', e); }
-  // Merge a receiver check-in before evaluating, and refresh prices first
-  // so the "currently $X" line stays fresh even under a grace.
-  try {
-    await refreshPriceIfStale();
-    const st = store.loadState(DATA_DIR);
-    // Any set with a non-manual rule keeps the tick evaluating (armed or
-    // not); a manual-only setup makes no extra calls.
-    const hasWork = (st.bitcoin.sets || []).some((s) => store.triggerOf(s).rules.some((r) => r.type !== 'manual'));
-    if (!hasWork) return;
-    const r = await evaluateRelease({ automatic: true });
-    if (r.action !== 'skipped') {
-      const sum = (r.results || []).map((x) => x.action + ':' + (x.txid || '').slice(0, 8)).join(', ');
-      console.log('full tick:', r.action, sum || r.reason || '');
+    const now = new Date();
+    // Judge the grace on the liveness stamp before this tick refreshes it
+    // (refreshing first would hide the gap), then refresh it, even when the
+    // evaluation is skipped.
+    try {
+      const st0 = store.loadState(DATA_DIR);
+      mergeExternalCheckin(st0, now);
+      applyGrace(st0, now); // the grace for all triggers — judged on the same stale stamp, before it is refreshed; the save below persists it when it sets one
+      // A dated vacation ends at the end of its last day; checked on every
+      // tick and evaluation.
+      expireVacation(st0, now);
+      // The grace is saved first, then liveness is stamped in the heartbeat
+      // file (at most every 5 minutes; merged on read). The other way round,
+      // a failed save after a fresh stamp would lose the gap and the grace.
+      mergeNodeStamps(st0);
+      store.saveState(DATA_DIR, st0);
+      store.touchHeartbeat(DATA_DIR, now.toISOString());
+      livenessJudged = true;
+    } catch (e) {
+      // Fail closed: no evaluation on a grace that could not be saved; the
+      // next tick tries again.
+      console.error('grace / lastOnlineAt update failed — skipping this evaluation:', e);
+      return;
     }
-  } catch (e) { console.error('full tick failed:', e); }
+    try { await runOfflineRefresh(now); } catch (e) { console.error('offline refresh failed:', e); }
+    // Merge a receiver check-in before evaluating, and refresh prices first
+    // so the "currently $X" line stays fresh even under a grace.
+    try {
+      await refreshPriceIfStale();
+      const st = store.loadState(DATA_DIR);
+      // Any set with a non-manual rule keeps the tick evaluating (armed or
+      // not); a manual-only setup makes no extra calls.
+      const hasWork = (st.bitcoin.sets || []).some((s) => store.triggerOf(s).rules.some((r) => r.type !== 'manual'));
+      if (!hasWork) return;
+      const r = await evaluateRelease({ automatic: true });
+      if (r.action !== 'skipped') {
+        const sum = (r.results || []).map((x) => x.action + ':' + (x.txid || '').slice(0, 8)).join(', ');
+        console.log('full tick:', r.action, sum || r.reason || '');
+      }
+    } catch (e) { console.error('full tick failed:', e); }
+  } finally {
+    if (fullTickDone === myDone) fullTickDone = null;
+    markTickDone();
+  }
 }
 
 // The hourly tick: housekeeping only (node tests, confirmations, MARA and
@@ -718,10 +770,7 @@ async function runHourlyTick() {
     await refreshConfirmations(st, 0);
   } catch (e) { console.error('confirmations refresh failed:', e); }
   // Staged freshness (see refreshStagedFreshness).
-  try {
-    const st = store.loadState(DATA_DIR);
-    await refreshStagedFreshness(st);
-  } catch (e) { console.error('staged freshness refresh failed:', e); }
+  await runStagedFreshnessTick();
   // MARA-waiting txs, refreshed whatever the clock.
   try {
     const st = store.loadState(DATA_DIR);
@@ -786,6 +835,7 @@ async function runOfflineRefresh(now) {
   const txs = st.bitcoin.txs || [];
   if (!txs.length) return;
   const results = await dryRunAndRecord(st, txs, now);
+  lastStagedFreshnessAt = Date.now();
   console.log('back online after a silence: re-checked', results.length, 'transaction(s)');
 }
 
@@ -862,4 +912,4 @@ function rearmFullTick() {
   fullTickTimer = setInterval(runFullTick, seconds * 1000);
 }
 
-module.exports = { hasJudgedLiveness, evaluateRelease, refreshConfirmations, refreshMaraWaiting, refreshPublicFallbacks, refreshCurrentFeesIfStale, currentFeesForState, feePeakForState, runFullTick, runHourlyTick, mergeNodeStamps, testNodes, recomputeStoredFees, rearmFullTick };
+module.exports = { hasJudgedLiveness, evaluateRelease, refreshConfirmations, refreshMaraWaiting, refreshPublicFallbacks, refreshCurrentFeesIfStale, currentFeesForState, feePeakForState, runFullTick, runHourlyTick, runStagedFreshnessTick, mergeNodeStamps, testNodes, recomputeStoredFees, rearmFullTick };

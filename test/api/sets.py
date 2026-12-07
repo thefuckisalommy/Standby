@@ -1405,46 +1405,70 @@ def run():
     setting({'checkCadenceSeconds': 60})
     delete_all_txs()
 
-    # --- 30. staged txs go stale on the hourly refresh ---
-    # A confirmed spend marks a live staged tx stale (kind 'release',
-    # one history event, a note on its set); an unconfirmed spend
-    # changes nothing; an already-stale tx is not re-checked.
+    # --- 30. staged freshness (armed + disarmed, conflicts, own-txid, fees, periodic tick) ---
+    # Staged freshness checks every active staged tx (armed and disarmed) at
+    # startup and every STAGED_FRESHNESS_MS (5 min): confirmed foreign spends
+    # mark stale; unconfirmed conflicts record once and clear when resolved;
+    # external broadcasts of our own txid heal to broadcast; missing fees are
+    # filled in; already-stale txs are not re-checked.
     CONFLICT = 'cc' * 32
     setting({'checkCadenceSeconds': 3600})
     check('30 setup: caches cleared for a cold cache', clear_caches())
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 0, 113000), 'label': 'Stale staged', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
     check('30 stale: the FINNEY:0 staged tx adds', s == 201, (s, r))
     stale30 = r['tx']['id'] if s == 201 else None
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 0, 113005), 'label': 'Disarmed stale', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
+    check('30 disarmed: the disarmed FINNEY:0 staged tx adds', s == 201, (s, r))
+    disarmed30 = r['tx']['id'] if s == 201 else None
+    check('30 disarmed: disarmed before refresh', put_set(set_of(disarmed30), {'enabled': False})[0] == 200)
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 1, 113001), 'label': 'Live staged', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
     check('30 live: the FINNEY:1 staged tx adds', s == 201, (s, r))
     live30 = r['tx']['id'] if s == 201 else None
     s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(CONFLICT, 0, 113002), 'label': 'Conflict staged', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
     check('30 conflict: the CONFLICT:0 staged tx adds', s == 201, (s, r))
     conflict30 = r['tx']['id'] if s == 201 else None
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 1, 113006), 'label': 'Clearing conflict', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
+    check('30 clear-conflict: the FINNEY:1 staged tx adds', s == 201, (s, r))
+    clear30 = r['tx']['id'] if s == 201 else None
+    clear30_txid = (r.get('tx') or {}).get('txid', '') if s == 201 else ''
     # A set with one stale and one live member: the stale one is noted
     # on its own and the set's history; the set stays live.
     s, x, (sm30, lm30) = add_set('Set 30', [craft_prev(FINNEY, 0, 113003), craft_prev(FINNEY, 1, 113004)], trigger={'type': 'manual', 'params': {}})
     check('30 set: a set of a stale-to-be and a live member is built (201)', s == 201, (s, x))
     set30 = x.get('id') if s == 201 else None
-    check('30 setup: app restarted (startup hourly tick is the refresh)', restart())
+
+    def seed30():
+        set_tx_fate(clear30, release={'status': 'conflict', 'kind': 'release', 'trigger': 'manual',
+                                      'txid': clear30_txid,
+                                      'method': 'primary', 'lastAttemptAt': iso_ago(minutes=10),
+                                      'error': 'inputs spent by an unconfirmed transaction: old'})
+    check('30 setup: app restarted (startup freshness tick is the refresh)', restart(before_start=seed30))
     # Poll until the tx is marked stale.
     wait_until(lambda: ((state_tx(stale30) or {}).get('release') or {}).get('status') == 'stale', deadline=5)
     t = state_tx(stale30)
-    check('30 stale: the staged tx is marked stale by the hourly refresh',
+    check('30 stale: the staged tx is marked stale by the freshness refresh',
           t is not None and (t.get('release') or {}).get('status') == 'stale'
           and (t.get('release') or {}).get('kind') == 'release'
           and (t.get('release') or {}).get('method') == 'primary'
           and (t.get('release') or {}).get('error', '').startswith('inputs spent: '), (t or {}).get('release'))
     check('30 stale: exactly one stale history event',
           t is not None and [e.get('type') for e in t.get('history', [])].count('stale') == 1, (t or {}).get('history'))
+    t = state_tx(disarmed30)
+    check('30 disarmed: a disarmed staged tx with spent inputs is also marked stale automatically',
+          t is not None and (t.get('release') or {}).get('status') == 'stale'
+          and [e.get('type') for e in t.get('history', [])].count('stale') == 1, (t or {}).get('release'))
     t = state_tx(live30)
     check('30 live: the unspent staged tx is untouched (no release record, no stale event)',
           t is not None and not t.get('release')
           and 'stale' not in [e.get('type') for e in t.get('history', [])], t)
     t = state_tx(conflict30)
-    check('30 conflict: the unconfirmed spend changes nothing (no release record, no stale event)',
-          t is not None and not t.get('release')
-          and 'stale' not in [e.get('type') for e in t.get('history', [])], t)
+    check('30 conflict: the unconfirmed spend records conflict (warning, never stale)',
+          t is not None and (t.get('release') or {}).get('status') == 'conflict'
+          and [e.get('type') for e in t.get('history', [])].count('conflict') == 1
+          and 'stale' not in [e.get('type') for e in t.get('history', [])], (t or {}).get('release'))
+    t = state_tx(clear30)
+    check('30 clear-conflict: a resolved unconfirmed conflict clears back to ready automatically',
+          t is not None and not t.get('release'), (t or {}).get('release'))
     t = state_tx(sm30)
     check('30 set: the stale member is marked stale on its own history',
           t is not None and (t.get('release') or {}).get('status') == 'stale'
@@ -1456,14 +1480,78 @@ def run():
     t = state_tx(lm30)
     check('30 set: the live member is untouched, so the set stays live',
           t is not None and not t.get('release'), t)
+    # Conflict idempotence: a second freshness refresh with the same
+    # unconfirmed conflict must NOT duplicate the conflict history event.
+    check('30 conflict-idempotent: app restarted with the same conflict still in mempool', restart())
+    time.sleep(1)
+    t = state_tx(conflict30)
+    check('30 conflict-idempotent: still exactly one conflict history event after a second refresh',
+          t is not None and (t.get('release') or {}).get('status') == 'conflict'
+          and [e.get('type') for e in t.get('history', [])].count('conflict') == 1, (t or {}).get('history'))
+    # Own-txid healing: a staged (even disarmed) tx whose own txid is seen
+    # on the node heals automatically to broadcast, never stale.
+    own_hex30 = craft_prev('ee' * 32, 0, 113007)
+    own_txid30 = txid_of(own_hex30)
+    s, r = req('POST', '/api/bitcoin/txs', {'txHex': own_hex30, 'label': 'Own external 30', 'notes': '', 'trigger': {'type': 'manual', 'params': {}}})
+    check('30 own: staged tx adds', s == 201, (s, r))
+    own30 = r['tx']['id'] if s == 201 else None
+    put_set(set_of(own30), {'enabled': False})
+    restart_stubs(own=own_txid30)
+    check('30 own: app restarted with stubs reporting our own txid', restart())
+    wait_until(lambda: bool((state_tx(own30) or {}).get('broadcasted')), deadline=5)
+    t = state_tx(own30)
+    check('30 own: freshness heals an externally broadcast disarmed tx to broadcast, never stale',
+          t is not None and bool(t.get('broadcasted')) and (t.get('release') or {}).get('status') == 'broadcast', t)
+    restart_stubs()
+    # Periodic freshness tick + missing fee recovery: using a short
+    # STANDBY_TEST_FRESHNESS_MS, a disarmed tx added AFTER startup (with
+    # spent inputs, plus a live tx with missing feeSats) updates on its own
+    # without clicking Dry-run all or restarting.
+    fresh_data = TMP + '/standby-test-freshness'
+    fresh_log = TMP + '/standby-test-freshness.log'
+    shutil.rmtree(fresh_data, ignore_errors=True)
+    fresh_env = dict(APP_ENV, PORT='3440', DATA_DIR=fresh_data, CHECKIN_DIR=fresh_data + '/checkin',
+                     STANDBY_TEST_FRESHNESS_MS='1500')
+    fresh_app = start(['node', 'server.js'], env=fresh_env, cwd=APP, log=fresh_log)
+    fresh_base = 'http://127.0.0.1:3440'
+    try:
+        check('30 periodic: scratch app comes up', wait_up(fresh_base))
+        s, r = req('PUT', '/api/settings', {'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S, 'checkCadenceSeconds': 3600}, base=fresh_base)
+        check('30 periodic: node endpoints set', s == 200, (s, r))
+        # Wait past startup tick so only the periodic interval can catch the next tx.
+        time.sleep(1.0)
+        s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(FINNEY, 0, 113008), 'label': 'Periodic disarmed stale',
+                                                'notes': '', 'trigger': {'type': 'manual', 'params': {}}}, base=fresh_base)
+        p_stale = r['tx']['id'] if s == 201 else None
+        s2, _ = req('PUT', '/api/bitcoin/sets/' + set_of(p_stale, base=fresh_base), {'enabled': False}, base=fresh_base)
+        check('30 periodic: disarmed spent tx added after startup', s == 201 and s2 == 200, (s, s2))
+        # Add a tx while the node is unreachable so feeSats starts as null,
+        # then point nodes back at the stubs and let the periodic freshness
+        # tick populate feeSats automatically.
+        req('PUT', '/api/settings', {'primaryApiUrl': 'http://127.0.0.1:1', 'secondaryEnabled': False}, base=fresh_base)
+        s, r = req('POST', '/api/bitcoin/txs', {'txHex': craft_prev(SECOND, 0, 113009), 'label': 'Periodic missing fee',
+                                                'notes': '', 'trigger': {'type': 'manual', 'params': {}}}, base=fresh_base)
+        p_fee = r['tx']['id'] if s == 201 else None
+        check('30 periodic: tx added while node unreachable starts with null feeSats',
+              s == 201 and (r.get('tx') or {}).get('feeSats') is None, r)
+        req('PUT', '/api/settings', {'primaryApiUrl': STUB_BASE_P, 'secondaryApiUrl': STUB_BASE_S, 'secondaryEnabled': True}, base=fresh_base)
+        check('30 periodic: periodic freshness tick marks the disarmed tx stale without Dry-run all',
+              wait_until(lambda: ((state_tx(p_stale, base=fresh_base) or {}).get('release') or {}).get('status') == 'stale', deadline=8, interval=0.3),
+              (state_tx(p_stale, base=fresh_base) or {}).get('release'))
+        check('30 periodic: periodic freshness tick fills in the missing feeSats once node is reachable',
+              wait_until(lambda: isinstance((state_tx(p_fee, base=fresh_base) or {}).get('feeSats'), int), deadline=8, interval=0.3),
+              state_tx(p_fee, base=fresh_base))
+    finally:
+        stop(fresh_app)
+        shutil.rmtree(fresh_data, ignore_errors=True)
     # No re-check: with only the stale tx left, the next startup tick
     # makes no outspend request.
-    for sid in {set_of(t) for t in (live30, conflict30, sm30, lm30)} - {None}:
+    for sid in {set_of(t) for t in (disarmed30, live30, conflict30, clear30, sm30, lm30, own30)} - {None}:
         delete_set(sid)
     p0, s0, bp0, bs0 = outspend_counts()
     check('30 no-recheck: app restarted with only the stale tx left', restart())
     p1, s1, bp1, bs1 = outspend_counts()
-    check('30 no-recheck: the second hourly tick costs ZERO outspend requests for the already-stale tx',
+    check('30 no-recheck: the second freshness tick costs ZERO outspend requests for the already-stale tx',
           (p1, s1, bp1, bs1) == (p0, s0, bp0, bs0), ((p0, s0, bp0, bs0), (p1, s1, bp1, bs1)))
     t = state_tx(stale30)
     check('30 no-recheck: still exactly one stale history event after the second tick',
