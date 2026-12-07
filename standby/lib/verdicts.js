@@ -70,6 +70,9 @@ function recordFindings(findings, now, kind) {
         // firing for the rest.
         noteSetMemberStale(f, t, a.stale.error);
       } else if (a.own) {
+        // A stale record stands: a racing sweep must not overwrite a
+        // confirmed foreign spend with a broadcast record.
+        if (isStale) continue;
         // Recognition, not a re-send: the node already has our tx.
         const line = 'txid ' + shortTxid(t.txid);
         t.broadcasted = { txid: t.txid, broadcastedAt: at, method: a.own.method, confirmations: null, blockHeight: a.own.blockHeight, found: true, checkedAt: at };

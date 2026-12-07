@@ -471,6 +471,23 @@ let receiver;
   assert.equal(ncGot.singAfterNewest, 0, 'newest outspend entry stays cached');
   assert.equal(ncGot.singAfterOldest, 1, 'oldest outspend entry was evicted past 5000 cap');
   console.log('PASS outspendCache evicts oldest entries past 5000');
+
+  // recordFindings must not let a racing own-txid finding overwrite a fresh stale record.
+  {
+    const { recordFindings } = mod('verdicts');
+    const st = store.defaultState();
+    const tx = { id: 'tx_stale_own', txid: 'aa'.repeat(32), hex: '01000000', label: 'Stale race',
+      release: { status: 'stale', kind: 'release', trigger: 'manual', txid: 'aa'.repeat(32), method: 'primary', lastAttemptAt: new Date().toISOString(), error: 'inputs spent: 111111111111:0' },
+      history: [{ ts: new Date().toISOString(), type: 'stale', detail: 'inputs spent: 111111111111:0' }] };
+    st.bitcoin.txs = [tx];
+    st.bitcoin.sets = [{ id: 'set_stale_own', label: 'Stale race', enabled: true, txIds: ['tx_stale_own'], trigger: { op: 'OR', rules: [{ type: 'manual', params: {} }] }, history: [] }];
+    store.saveState(data, st);
+    recordFindings([{ id: 'tx_stale_own', txid: 'aa'.repeat(32), own: { method: 'primary', blockHeight: 900000 } }], new Date(), 'release');
+    const after = store.loadState(data).bitcoin.txs[0];
+    assert.equal(after.release.status, 'stale', 'stale status must stand against racing own finding');
+    assert.ok(!after.broadcasted, 'stale tx must not be marked broadcasted by racing own finding');
+    console.log('PASS recordFindings does not let own-txid overwrite a stale record');
+  }
 })().catch((e) => { console.error(e); process.exitCode = 1; }).finally(async () => {
   if (receiver) await new Promise((resolve) => receiver.close(resolve));
   fs.rmSync(data, { recursive: true, force: true });
